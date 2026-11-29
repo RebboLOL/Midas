@@ -1,5 +1,12 @@
 # Midas – Changelog
 
+## 1.3.10 – 2026-11-29
+- **Click shortcuts: right mouse button, and outside Midas.** Each shortcut now has a key and a mouse button in Settings > Interface, and both work on items in your bags, on chat links, in the auction house list and at a vendor: post the price card, or open the item's chart in Midas.
+- **Help: a searchable Help tab.** Ten topics explain the workflow, every slash command and click and the usual fixes, the search also finds matching settings, and a click puts a command into your chat box.
+- **Watchlist: Quick Scan (WoW Forever).** A Quick Scan button next to Scan AH refreshes the prices of your watchlist items alone, without a full scan and its cooldown.
+- **Charts: Crafted tick box in the header.** The Crafted tick box of the Charts tab now sits in the header next to Fair, as in the Watchlist and Trades previews.
+- **Click shortcuts: fixed a bug where moving the search shortcut to another key moved the price card post with it.** Each shortcut now keeps its own key.
+
 ## 1.3.9 – 2026-11-28
 - **Settings: reworked and searchable.** The options sit in eight groups with their explanation under each one, a search box finds any option by its name, a word for it or its slash command, and Changed lists everything that differs from a fresh install with a Reset for each.
 - **Charts: neutral auction house line.** With Neutral AH line in Settings > Charts, the big chart shows the lowest price of your own scans at Booty Bay, Gadgetzan or Everlook for each day as a rose line next to your faction's prices.

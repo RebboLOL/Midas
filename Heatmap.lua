@@ -428,10 +428,10 @@ function M.BuildHeat(panel)
     end
   end)
   hv.titleBtn:SetScript("OnLeave", function() GameTooltip:Hide() end)
-  hv.titleBtn:SetScript("OnClick", function()
+  hv.titleBtn:SetScript("OnClick", function(_, mouse)
     if not hv.key then return end
-    if M.ModPostDown and M.ModPostDown() then M.PostItemStats(hv.key)
-    elseif M.ModSearchDown and M.ModSearchDown() then M.ItemShiftAction(hv.key)
+    if M.ModPostDown and M.ModPostDown(mouse) then M.PostItemStats(hv.key)
+    elseif M.ModSearchDown and M.ModSearchDown(mouse) then M.ItemShiftAction(hv.key)
     else GameTooltip:Hide(); if M.ItemMenu then M.ItemMenu(hv.key) end end
   end)
   local back = T.Button(hv, "< back", 88, 22)

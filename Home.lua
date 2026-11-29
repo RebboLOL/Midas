@@ -561,8 +561,8 @@ end
 local function itemClick(self, mouse)
   local key = self.key
   if not key then return end
-  if M.ModPostDown and M.ModPostDown() then M.PostItemStats(key); return end
-  if M.ModSearchDown and M.ModSearchDown() then M.ItemShiftAction(key); return end
+  if M.ModPostDown and M.ModPostDown(mouse) then M.PostItemStats(key); return end
+  if M.ModSearchDown and M.ModSearchDown(mouse) then M.ItemShiftAction(key); return end
   if mouse == "RightButton" then
     M.ToggleWatch(key)
     if M.HideTip then M.HideTip() end
@@ -677,8 +677,8 @@ do
     b:SetScript("OnLeave", HideTip)
     b:SetScript("OnClick", function(_, mouse)
       if not b.key then return end
-      if M.ModPostDown() then M.PostItemStats(b.key); return end
-      if M.ModSearchDown() then M.ItemShiftAction(b.key); return end
+      if M.ModPostDown(mouse) then M.PostItemStats(b.key); return end
+      if M.ModSearchDown(mouse) then M.ItemShiftAction(b.key); return end
       if mouse == "RightButton" then
         M.ToggleWatch(b.key)
         if M.RefreshHome then M.RefreshHome() end
@@ -1669,7 +1669,7 @@ local function tileClick(self, mouse)
     M.RefreshHome()
     return
   end
-  if it and mouse == "RightButton" and not (M.ModPostDown and M.ModPostDown()) and not (M.ModSearchDown and M.ModSearchDown()) then
+  if it and mouse == "RightButton" and not (M.ModPostDown and M.ModPostDown(mouse)) and not (M.ModSearchDown and M.ModSearchDown(mouse)) then
     M.ToggleWatch(it.key)
     M.home.unwatched[it.key] = true
     if M.HideTip then M.HideTip() end

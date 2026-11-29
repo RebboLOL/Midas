@@ -576,13 +576,13 @@ T.HELP = {
   fair = { "Fair price", {
     "What the item is really worth right now: the average of the cheapest daily prices over the last 14 days, where recent days count more. Days on which only overpriced stock was listed are ignored - such asks sit in the AH without demand and must not inflate the value.",
     "",
-    "When your own sales prove that buyers pay more, Fair is lifted by up to 10%, based on your real sold-vs-expired history (aiming for ~50% odds that one 48h auction sells) - but never beyond what your sales actually cleared at. It is never pushed below the market level: if the odds stay low even at Fair, the item is oversupplied - post fewer, don't price lower." } },
+    "When the measured sell odds prove that buyers pay more, Fair is lifted by up to 10% - real sold and expired auctions of items that sell as fast, refined by your own history (aiming for ~50% odds that one 48h auction sells) - but never far past where sales actually cleared. It is never pushed below the market level: if the odds stay low even at Fair, the item is oversupplied - post fewer, don't price lower." } },
   vsfair = { "vs Fair", {
-    "Current lowest price vs the Fair price. Green = cheap (below Fair), red = expensive (above), grey = within +/-10%." } },
+    "Current lowest price vs the Fair price. Green = cheap (15% or more below Fair), red = expensive (15% or more above), grey = in between - the same line as the BUY / SELL signal." } },
   liq = { "Liquidity / sell speed", {
     "How fast the item moves, from market supply and your own sell rate. Rule of thumb: don't post more than ~N/day or auctions expire - low sell-through is usually oversupply, not price." } },
   quick = { "Quick-sell", {
-    "At or just below the current floor: sells fast (near-certain odds) at the cost of margin. For when you want gold now." } },
+    "2% under the lower of Current and Fair: sells faster than at Fair, at the cost of margin. For when you want gold now." } },
   rating = { "Sell rating", {
     "Share of your auctions that sold vs. expired (last 60 days)." } },
   odds = { "Sell odds", {

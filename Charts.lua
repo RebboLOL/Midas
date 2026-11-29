@@ -1066,8 +1066,8 @@ function M.RenderAllTime(canvas, key)
     end
   end
   -- what it costs to MAKE (Crafting tab, newest prices, make or buy per
-  -- material): a mint line in the big chart. The Charts tab's "Crafted" toggle
-  -- (config.chartCraft) hides it, Settings "Craft lines" too together with the
+  -- material): a mint line in the big chart. The header's "Crafted" toggle on
+  -- the Charts tab (config.chartCraft) hides it, Settings "Craft lines" too with the
   -- tooltip lines, the Crafting (beta) switch together with everything crafting.
   -- On a day range it follows the cost over time (craftByDay): every earlier
   -- day of the chart priced with that day's materials (Crafting.lua
@@ -1336,7 +1336,7 @@ function M.RenderAllTime(canvas, key)
   -- The Y scale is stretched above to include trade prices; clampY stays as a
   -- safety net only.
   local legend = false
-  -- on the Charts tab the button row (Crafted / ALERT / offer book /
+  -- on the Charts tab the button row (ALERT / offer book /
   -- timeframe, UI.lua) lies over the plot's upper edge: text at the top of
   -- the plot stays under it (ceilY)
   local ceilY = bottom + ph
@@ -2387,15 +2387,12 @@ end
 
 -- ===== Help-tab example charts (static, illustrative data) ==================
 -- Drawn with the same primitives as the real charts so they look native.
-function M.RenderHelpFair(canvas)
-  ResetPools(canvas)
-  local W, H = canvas:GetWidth(), canvas:GetHeight()
-  if W < 50 then return end
-  local left, right, top, bottom = gut(30), 8, 14, gut(16)
-  local pw, ph = W - left - right, H - top - bottom
-  -- 14 example daily lows in gold; day 5 is a 30g no-demand spike (trimmed)
-  local lows = { 10, 11, 9.5, 10.5, 30, 10, 11, 12, 10.5, 11, 11.5, 10.5, 11, 11.5 }
-  local nl = #lows
+-- The numbers of the Fair example, shared with the Help text that explains it
+-- (Help.lua): 14 daily lows in gold, day 5 a 30g no-demand spike; returns
+-- lows, the trim cap, base and Fair (all in gold) and the half-life used.
+local HELP_LOWS = { 10, 11, 9.5, 10.5, 30, 10, 11, 12, 10.5, 11, 11.5, 10.5, 11, 11.5 }
+function M.HelpFairExample()
+  local lows, nl = HELP_LOWS, #HELP_LOWS
   -- base exactly as DemandBase builds it: days above median x FAIR_TRIM drop
   -- out, the rest weigh 0.5^(age / the Fair half-life set in Settings)
   local sorted = {}
@@ -2414,7 +2411,17 @@ function M.RenderHelpFair(canvas)
   local base = vsum / wsum
   -- the example's sales lift Fair to 11g (the odds example below uses the same
   -- 11g); Fair never sits under the base
-  local fair = math.max(11, base)
+  return lows, cap, base, math.max(11, base), hl
+end
+
+function M.RenderHelpFair(canvas)
+  ResetPools(canvas)
+  local W, H = canvas:GetWidth(), canvas:GetHeight()
+  if W < 50 then return end
+  local left, right, top, bottom = gut(30), 8, 14, gut(16)
+  local pw, ph = W - left - right, H - top - bottom
+  local lows, cap, base, fair = M.HelpFairExample()
+  local nl = #lows
   local lo, hi = 9, 13.5                      -- y-scale ignores the spike
   local function X(i) return left + (i - 1) / (nl - 1) * pw end
   local function Y(g)

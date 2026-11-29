@@ -50,6 +50,11 @@ auctions, price alerts, watchlist and the stock in your bags, bank and mail (up 
 prices land in today's chart point; every other item keeps its last scan and is never marked as not
 listed because of it. `/midas quick` turns the price scan and the quick scan off and on.
 
+**Quick Scan of the watchlist (WoW Forever).** The Quick Scan button in the Watchlist tab (bottom right,
+next to Scan AH) scans only the prices of your watchlist items, any time the auction house is open and
+without the full scan's cooldown. The prices land in today's chart point like a quick scan's; weapons and
+armor are left out and priced by the full scan.
+
 **Scans of other addons (WoW Forever).** A full scan or a scan of all prices that another addon runs at
 the auction house is stored like a Midas scan; `/run MidasDB.config.captureScans = false` turns that off.
 After a full scan of its own Midas also reads the price list of the auction house once, so addons that
@@ -63,14 +68,18 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
   inside Midas – **posts its price card into chat**: current price, fair (± vs fair),
   7-day floor and the 60-day low with its date, sent to your last-used chat channel (a whisper
   answers the same person). The one-click answer to a guildmate's "price check?".
-  The Alt/Shift shortcuts start switched off on a new install – turn them on in **Settings > Interface**
-  ("Click shortcuts", with a key for each) or bind them with `/midas keys`.
+- **Shift-click any item** – in your bags, a chat link or the AH list – **opens its chart in Midas**;
+  on a row inside Midas it searches the item at the AH (or opens the chart when the AH is closed).
+  Both shortcuts start switched off on a new install – turn them on in **Settings > Interface**
+  ("Click shortcuts", with a key and a mouse button for each, e.g. Alt + right-click) or bind them
+  with `/midas keys search alt right`. Auctionator's result lists pass only Shift + left-click on.
 - **Right-click any item inside Midas** – a list row, a card in the crafting tree, the name on the
   chart – for the **item menu**: its chart, craft tree, offer book, your trades and your stock, plus
   add to / remove from the watchlist, post its price to chat and (at the AH) search it. On the Start
   page and in the Watchlist tab right-click keeps toggling the watchlist. See *Item pages and links*.
 - `/midas` – open/close the window (ESC closes too)
 - `/midas help` – print this command list in-game (any unknown command shows it too)
+- `/midas help <word>` – open the Help tab and search it (`/midas help fair`)
 - `/midas set <word>` – open the Settings tab and search it (`/midas set` alone just opens it)
 - `/midas scan` – run a full AH scan now (must be at the auction house)
 - `/midas auto` – toggle automatic scan on AH open (off by default; the Midas Scan button is the normal way)
@@ -199,8 +208,16 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    **Advanced** the sync log, price imports, archive cleanup and a performance check.
    `/midas set <word>` opens the tab with that search (`/midas set coin`).
 
-9. **Help** – how the numbers are made, for humans: Fair and the sell odds explained with a
-   worked example and two illustrative charts, plus a one-line glossary of every figure in the UI.
+9. **Help** – ten topics on the left (**Start here, Prices & signals, Selling, The tabs, Item pages,
+   Scans & data, Commands & keys, Troubleshooting, Glossary, Community**), each a few short articles:
+   Midas in six steps with the tour and the release notes, Fair and the sell odds with a worked
+   example and two illustrative charts (the Fair text reads its numbers from its chart, so both
+   follow the half-life you set), what every tab and item page is for, where the prices come from,
+   every slash command – **click one to put it into your chat box**, Enter runs it – answers to the
+   common problems and a one-line glossary of every figure. Links open the tab, the Settings option
+   or the article they name; the **‹ Back** pill returns to Help. The **search box** finds an article
+   by its title, its text, its command or the words people use for it, says why it matched and also
+   lists the matching **Settings** options. `/midas help <word>` opens the tab with that search.
 
 Also: **item tooltips** show current price, the **Fair price** (with its sell odds), sell speed, a
 quick-sell price, your estimated **sell odds at the current price**, what **you paid on average** for the
@@ -247,8 +264,8 @@ outcomes.**
   what it is – and how likely the market is to take it.
 - Fair is **never pushed below the market level**: if the odds stay low even at Fair, the item is
   oversupplied (or the market too thin) and **posting less beats pricing lower**.
-- **vs Fair** is green when the current price is below Fair (cheap), red when above (pricey), grey within
-  ±10%. The BUY/SELL "Today" call uses the same basis (±15%).
+- **vs Fair** is green from 15 % under Fair (cheap), red from 15 % over it (pricey) and grey in between –
+  the same line as the BUY/SELL "Today" call.
 - **Sell speed / liquidity** (Fast / Steady / Slow / Illiquid, plus ~N sold per day for items you trade)
   is shown as well, because the main reason things don't sell is **over-supply, not price** – so don't
   post more than the market absorbs per day.
@@ -410,9 +427,9 @@ each from the game's own data tables, so changed Forever recipes show as they ar
 - **Charts** – the market line shows **Crafted** (what it costs to make now, with its distance to Current)
   next to Current and Fair. The big chart draws it as a mint line over time: each earlier day priced with
   that day's materials (on 1D each scan with the materials' prices at that moment), so you see what got cheaper
-  or dearer to make; a point at which a material had no price yet stays empty. The *Crafted* tick box left of
-  the alert fields hides the line. The preview charts of the Watchlist and Trades tabs draw the same line by
-  day; the *Crafted* tick box in the window header, left of *Fair*, hides it there. Hover the underlined value
+  or dearer to make; a point at which a material had no price yet stays empty. The *Crafted* tick box in the
+  window header, left of *Fair*, hides the line. The preview charts of the Watchlist and Trades tabs draw the
+  same line by day; there the same tick box hides it, and Midas remembers both choices apart. Hover the underlined value
   or the *Craft tree* chip next to the name for a small preview of the tree, click to open it.
 - **Beta switch** – crafting is in beta. **Enable crafting** next to the BETA plaque in the tab (or Settings >
   *Crafting (beta)*) turns all of it off: the tree, the Crafted price and line in Charts, the tooltip craft

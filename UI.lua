@@ -72,6 +72,8 @@ M.HideTip = HideTip
 -- (Nav.lua). Returns true when it handled the click.
 local function ItemMenuClick(mouse, key)
   if mouse ~= "RightButton" or not key then return false end
+  -- a click shortcut on the right button goes first (Settings > Interface)
+  if (M.ModPostDown and M.ModPostDown(mouse)) or (M.ModSearchDown and M.ModSearchDown(mouse)) then return false end
   HideTip()
   if M.ItemMenu then M.ItemMenu(key) end
   return true
@@ -254,26 +256,28 @@ function M.EnsureUI()
     T.HelpTip(fairToggle, "Fair line", T.HELP.fair[2])
   end
 
-  -- "Crafted" toggle, leftmost: the mint Crafted line in the preview charts of
-  -- the Watchlist and Trades cards (CreateChartCard opts.craft). Default on,
-  -- persisted on its own (config.watchCraft = false hides it); the Charts tab
-  -- keeps its Crafted box in the button row (config.chartCraft). Shown on those
-  -- two tabs only, and only while Crafting and Settings "Craft lines" are on
-  -- (M.UpdateChartToggles) - otherwise no chart draws a Crafted line anyway.
+  -- "Crafted" toggle, leftmost: the mint Crafted line. On the Charts tab it
+  -- rules the big chart (config.chartCraft), on the Watchlist and Trades tabs
+  -- the preview cards (CreateChartCard opts.craft, config.watchCraft) - two
+  -- choices kept apart, both default on (false hides). Shown only where a
+  -- chart can draw the line, while Crafting and Settings "Craft lines" are on:
+  -- the Charts tab for an item with a crafting cost (M._chartCraftCan, set by
+  -- M.RefreshCharts), the Watchlist and Trades By Item (M.UpdateChartToggles).
+  local function craftKey() return (M.curTab == TAB.Charts) and "chartCraft" or "watchCraft" end
   local craftToggle = T.Checkbox(f, "Crafted", function(on)
     if M.db and M.db.config then
-      if on then M.db.config.watchCraft = nil else M.db.config.watchCraft = false end
+      if on then M.db.config[craftKey()] = nil else M.db.config[craftKey()] = false end
     end
     M.RerenderCharts()
   end)
   craftToggle:SetPoint("RIGHT", fairToggle, "LEFT", -14, 0)
-  craftToggle:SetChecked(not (M.db and M.db.config and M.db.config.watchCraft == false))
+  craftToggle:SetChecked(not (M.db and M.db.config and M.db.config[craftKey()] == false))
   craftToggle:Hide()
   M.headCraftToggle = craftToggle
   if T.HelpTip then
     T.HelpTip(craftToggle, "Crafted line", {
-      "Shows the mint Crafted line in the preview charts of the Watchlist and Trades tabs: what a craftable item cost to make on each day, from that day's material prices (each material bought or made, whichever was cheaper).",
-      "A day on which a material had no price yet stays empty. The Charts tab has its own Crafted tick box; Midas remembers both." })
+      "Shows the mint Crafted line: what a craftable item cost to make on each day, from that day's material prices (each material bought or made, whichever was cheaper). On the Charts tab's 1D view it follows every scan of the day.",
+      "A point at which a material had no price yet stays empty. Midas remembers the choice for the Charts tab and for the Watchlist and Trades previews separately." })
   end
   -- nine tabs share the row with the four toggles: in a narrow window the tab
   -- padding shrinks until the bar ends before the first toggle (again after a
@@ -330,10 +334,37 @@ function M.EnsureUI()
       "Runs a full auction-house scan and stores today's lowest buyout and quantity per item in your permanent archive.",
       "Works only while the auction house is open; full (GetAll) scans are rate-limited by the server to roughly one per 15 minutes." })
   end
-  -- quiet community link left of the scan button: muted, accent on hover,
+  -- Watchlist tab only, left of Scan AH (WoW Forever): "Quick Scan" prices
+  -- just the watchlist items (ScannerModern M.WatchScan) - no full scan, no
+  -- cooldown. The Classic AH has no item search for it: no button there.
+  local qsBtn
+  if M.WatchScan then
+    qsBtn = T.Button(f, "Quick Scan", 100, 22)
+    qsBtn:SetPoint("RIGHT", scanBtn, "LEFT", -8, 0)
+    qsBtn:SetScript("OnClick", function() M.WatchScan(); M.RefreshUI() end)
+    qsBtn:Hide()
+    if T.HelpTip then
+      T.HelpTip(qsBtn, "Quick Scan", {
+        "Scans only the prices of your watchlist items - in seconds and without the full scan's 15-minute cooldown. Works while the auction house is open.",
+        "The prices become today's chart point of each item; every other item keeps its last scan. Weapons and armor are left out (a search sees one random suffix only) - the full scan prices them." })
+    end
+    -- the button follows a running watchlist scan (ScannerModern watchState)
+    M.WatchScanState = function(on)
+      qsBtn.text:SetText(on and "Scanning\226\128\166" or "Quick Scan")
+    end
+  end
+  -- quiet community link left of the scan button(s): muted, accent on hover,
   -- click opens the copy box; the tab hint stops short of it
   local dc = T.Text(f, T.SIZE.tiny, "muted", T.FONT_MED)
   dc:SetPoint("RIGHT", scanBtn, "LEFT", -14, 0)
+  -- Quick Scan shows on the Watchlist tab only; the link moves left of it there
+  M.UpdateWatchScanBtn = function()
+    if not qsBtn then return end
+    local on = (M.curTab == TAB.Watchlist)
+    qsBtn:SetShown(on)
+    dc:ClearAllPoints()
+    dc:SetPoint("RIGHT", on and qsBtn or scanBtn, "LEFT", -14, 0)
+  end
   dc:SetText("Discord \194\183 " .. M.DISCORD_URL:gsub("^https://", ""))
   local dcBtn = CreateFrame("Button", nil, f)
   dcBtn:SetAllPoints(dc)
@@ -366,7 +397,14 @@ function M.EnsureUI()
     note:SetPoint("TOPLEFT", 4, -8)
     note:SetText("Restart the game once to load the Settings tab - /reload does not load new addon files.")
   end
-  M.BuildHelp(M.panels[TAB.Help])
+  -- Help.lua is new as well: same restart note when only a /reload loaded the update
+  if M.BuildHelp then
+    M.BuildHelp(M.panels[TAB.Help])
+  else
+    local note = T.Text(M.panels[TAB.Help], T.SIZE.body, "sub")
+    note:SetPoint("TOPLEFT", 4, -8)
+    note:SetText("Restart the game once to load the Help tab - /reload does not load new addon files.")
+  end
   -- start on tab 1 WITHOUT filling it: the window is still hidden here and
   -- every caller shows it and fills it right after (Toggle, SelectTab, Go).
   -- Filling the hidden window doubled the work of the first open.
@@ -406,14 +444,19 @@ function M.UpdateChartToggles()
   if M.maToggle then M.maToggle:SetShown(showCtl) end
   if M.trToggle then M.trToggle:SetShown(showCtl) end
   if M.fairToggle then M.fairToggle:SetShown(showCtl) end
-  -- Crafted: only where a preview card draws the line (Watchlist, Trades By
-  -- Item); the Charts tab has its own box in the button row
+  -- Crafted: only where a chart draws the line - the Charts tab for an item
+  -- with a crafting cost (config.chartCraft), the preview cards of the
+  -- Watchlist and Trades By Item (config.watchCraft)
   local ht = M.headCraftToggle
   if ht then
     local cfg = M.db and M.db.config
     local craftOn = (not M.CraftingOn or M.CraftingOn()) and not (cfg and cfg.tooltipCraft == false)
-    ht:SetShown(craftOn and ((t == TAB.Watchlist) or (t == TAB.Trades and M.tradeView ~= "log")) and true or false)
-    ht:SetChecked(not (cfg and cfg.watchCraft == false))
+    local onCharts = (t == TAB.Charts)
+    local here
+    if onCharts then here = (M._chartCraftCan == true)
+    else here = (t == TAB.Watchlist) or (t == TAB.Trades and M.tradeView ~= "log") end
+    ht:SetShown(craftOn and here and true or false)
+    ht:SetChecked(not (cfg and cfg[onCharts and "chartCraft" or "watchCraft"] == false))
   end
 end
 
@@ -431,6 +474,7 @@ function M.RefreshUI()
   end
   local t = M.curTab
   if M.UpdateChartToggles then M.UpdateChartToggles() end
+  if M.UpdateWatchScanBtn then M.UpdateWatchScanBtn() end
   local hint = "/midas scan to update   \194\183   /midas help lists every command"
   if t == TAB.Start and M.db and M.db.config and M.db.config.homeView == "classic" then
     hint = "click a card for its tab   \194\183   right-click an item to watch it   \194\183   alt: post stats to chat"
@@ -455,7 +499,7 @@ function M.RefreshUI()
   elseif t == TAB.Settings then
     hint = "search finds any option by name or word   \194\183   /midas set <word> from chat"
   elseif t == TAB.Help then
-    hint = "how Midas prices things   \194\183   hover any column header in the other tabs for per-metric help"
+    hint = "search finds any topic by name or word   \194\183   /midas help <word> from chat"
   end
   M.footer:SetText(hint)
   if t == TAB.Start and M.RefreshHome then M.RefreshHome()
@@ -608,70 +652,156 @@ end
 -- ===== Configurable click shortcuts =========================================
 -- Two item shortcuts run through here: "post" (default ALT = post the price
 -- card to chat) and "search" (default SHIFT = AH search / open the chart).
--- Each can be moved to ALT/CTRL/SHIFT or OFF via /midas keys; the Settings
+-- Each is a modifier (ALT/CTRL/SHIFT or OFF) plus a mouse button (LEFT or
+-- RIGHT, default LEFT), set in Settings or via /midas keys; the Settings
 -- checkbox (config.modClicks == false) is a master off switch for both.
 -- ModKey returns the RAW configured key so /midas keys can still report the
 -- binding while the master toggle is off; pass true for the effective key.
+-- The field name is picked first: "post and cfg.modPost or cfg.modSearch"
+-- handed an unset post key the search key.
 function M.ModKey(which, effective)
   local cfg = (M.db and M.db.config) or {}
   if effective and cfg.modClicks == false then return "OFF" end
-  local v = (which == "post") and cfg.modPost or cfg.modSearch
+  local v = cfg[(which == "post") and "modPost" or "modSearch"]
   if v ~= "ALT" and v ~= "CTRL" and v ~= "SHIFT" and v ~= "OFF" then
     v = (which == "post") and "ALT" or "SHIFT"
   end
   return v
 end
 
-local MOD_CHECK = { ALT = IsAltKeyDown, CTRL = IsControlKeyDown, SHIFT = IsShiftKeyDown }
-
-function M.ModPostDown()
-  local f = MOD_CHECK[M.ModKey("post", true)]
-  return (f and f()) or false
+-- the mouse button of a shortcut (config.modPostBtn / modSearchBtn, nil = LEFT)
+function M.ModButton(which)
+  local cfg = (M.db and M.db.config) or {}
+  local v = cfg[(which == "post") and "modPostBtn" or "modSearchBtn"]
+  return (v == "RIGHT") and "RIGHT" or "LEFT"
 end
 
-function M.ModSearchDown()
-  local f = MOD_CHECK[M.ModKey("search", true)]
-  return (f and f()) or false
+local MOD_ONLY = {
+  ALT = function() return IsAltKeyDown() and not IsControlKeyDown() and not IsShiftKeyDown() end,
+  CTRL = function() return IsControlKeyDown() and not IsAltKeyDown() and not IsShiftKeyDown() end,
+  SHIFT = function() return IsShiftKeyDown() and not IsAltKeyDown() and not IsControlKeyDown() end,
+}
+local BTN_OF = { LeftButton = "LEFT", RightButton = "RIGHT", LEFT = "LEFT", RIGHT = "RIGHT" }
+
+-- the button of the click being handled: the handler's own argument, else
+-- the client's (GetMouseButtonClicked answers inside OnClick and link clicks)
+local function clickButton(mouse)
+  if mouse == nil and GetMouseButtonClicked then mouse = GetMouseButtonClicked() end
+  return BTN_OF[mouse]
 end
 
--- /midas keys post|search alt|ctrl|shift|off. If the new key collides with the
--- other shortcut, that one moves to the freed key - two shortcuts can never sit
--- on the same modifier, so a click stays unambiguous.
-function M.SetModKey(which, key)
-  which = tostring(which or ""):lower()
-  key = tostring(key or ""):upper()
-  local okWhich = (which == "post" or which == "search")
-  local okKey = (key == "ALT" or key == "CTRL" or key == "SHIFT" or key == "OFF")
-  if not (okWhich and okKey) then
-    M.Print("usage: /midas keys post|search alt|ctrl|shift|off")
-    return
-  end
+-- a shortcut matches when exactly its modifier is down (Ctrl+Shift is neither
+-- a Ctrl nor a Shift shortcut) and the click came from its mouse button; a
+-- click whose button nobody can tell counts as a left click
+local function shortcutDown(which, mouse)
+  local f = MOD_ONLY[M.ModKey(which, true)]
+  if not (f and f()) then return false end
+  return (clickButton(mouse) or "LEFT") == M.ModButton(which)
+end
+
+function M.ModPostDown(mouse) return shortcutDown("post", mouse) end
+function M.ModSearchDown(mouse) return shortcutDown("search", mouse) end
+
+-- "Alt-click", "Ctrl-right-click" ... for chat lines and Settings
+function M.ShortcutLabel(which)
+  local key = M.ModKey(which)
+  if key == "OFF" then return "off" end
+  local k = key:sub(1, 1) .. key:sub(2):lower()
+  return k .. ((M.ModButton(which) == "RIGHT") and "-right-click" or "-click")
+end
+
+-- after a change: two shortcuts can never share modifier AND button, so a
+-- click stays unambiguous; binding a real key is the clearest "I want this
+-- working" there is, so the master off switch goes too
+local function shortcutsChanged(which, moved)
   local cfg = M.db.config
-  local other = (which == "post") and "search" or "post"
-  local oldMine, otherKey = M.ModKey(which), M.ModKey(other)
-  cfg[(which == "post") and "modPost" or "modSearch"] = key
-  local moved
-  if key ~= "OFF" and key == otherKey then
-    moved = (oldMine ~= "OFF") and oldMine or ((key == "ALT") and "SHIFT" or "ALT")
-    cfg[(other == "post") and "modPost" or "modSearch"] = moved
-  end
-  -- binding a real key is the clearest "I want this working" there is: lift
-  -- the master off switch too, so the fresh key never sits dead behind it
   local reOn
-  if key ~= "OFF" and cfg.modClicks == false then
+  if M.ModKey(which) ~= "OFF" and cfg.modClicks == false then
     cfg.modClicks = nil
     reOn = true
     if M.RefreshSettings then M.RefreshSettings() end
   end
-  M.Print("click shortcut: " .. ((which == "post") and "post to chat" or "AH search/chart")
-    .. " = " .. key .. (moved and ("   (the other shortcut moved to " .. moved .. ")") or "")
+  local other = (which == "post") and "search" or "post"
+  M.Print("click shortcut: " .. ((which == "post") and "post to chat" or "chart/AH search")
+    .. " = " .. M.ShortcutLabel(which)
+    .. (moved and ("   (the other shortcut moved to " .. M.ShortcutLabel(other) .. ")") or "")
     .. (reOn and "   (shortcuts were OFF in Settings - switched back on)" or "")
     .. (cfg.modClicks == false and '   (master toggle is OFF in Settings)' or ""))
 end
 
--- Search-click an item in Midas (default SHIFT): at the auction house, type it
--- into the search box and search; otherwise drop its link into an open chat
--- edit box (standard).
+local KEY_FIELD = { post = "modPost", search = "modSearch" }
+local BTN_FIELD = { post = "modPostBtn", search = "modSearchBtn" }
+local KEYS_USAGE = "usage: /midas keys post|search alt|ctrl|shift|off [left|right]"
+
+-- Writes the key and/or the button of one shortcut, then settles a collision
+-- once: when the new click equals the other shortcut's, the other one takes
+-- this shortcut's old key and button (a swap; from OFF it gets Alt or Shift).
+-- Returns true when the other shortcut moved.
+local function setShortcut(which, k, b)
+  local cfg = M.db.config
+  local other = (which == "post") and "search" or "post"
+  local oldK, oldB = M.ModKey(which), M.ModButton(which)
+  if k then cfg[KEY_FIELD[which]] = k end
+  if b then cfg[BTN_FIELD[which]] = (b == "RIGHT") and "RIGHT" or nil end
+  local newK, newB = M.ModKey(which), M.ModButton(which)
+  if newK == "OFF" or newK ~= M.ModKey(other) or newB ~= M.ModButton(other) then return false end
+  if oldK ~= "OFF" then
+    cfg[KEY_FIELD[other]] = oldK
+    cfg[BTN_FIELD[other]] = (oldB == "RIGHT") and "RIGHT" or nil
+  else
+    cfg[KEY_FIELD[other]] = (newK == "ALT") and "SHIFT" or "ALT"
+  end
+  return true
+end
+
+-- /midas keys post|search alt|ctrl|shift|off
+function M.SetModKey(which, key, quiet)
+  which = tostring(which or ""):lower()
+  key = tostring(key or ""):upper()
+  local okKey = (key == "ALT" or key == "CTRL" or key == "SHIFT" or key == "OFF")
+  if not (KEY_FIELD[which] and okKey) then M.Print(KEYS_USAGE); return end
+  local moved = setShortcut(which, key, nil)
+  if not quiet then shortcutsChanged(which, moved) end
+  return moved
+end
+
+-- /midas keys post|search left|right
+function M.SetModButton(which, btn, quiet)
+  which = tostring(which or ""):lower()
+  btn = tostring(btn or ""):upper()
+  if not (BTN_FIELD[which] and (btn == "LEFT" or btn == "RIGHT")) then M.Print(KEYS_USAGE); return end
+  local moved = setShortcut(which, nil, btn)
+  if not quiet then shortcutsChanged(which, moved) end
+  return moved
+end
+
+-- one slash line: key, button or both, in either order ("/midas keys search ctrl right")
+function M.SetShortcut(which, key, btn)
+  which = tostring(which or ""):lower()
+  local k = key and tostring(key):upper()
+  local b = btn and tostring(btn):upper()
+  if k == "LEFT" or k == "RIGHT" then k, b = b, k end
+  local okKey = (k == nil) or k == "ALT" or k == "CTRL" or k == "SHIFT" or k == "OFF"
+  local okBtn = (b == nil) or b == "LEFT" or b == "RIGHT"
+  if not (KEY_FIELD[which] and okKey and okBtn and (k or b)) then M.Print(KEYS_USAGE); return end
+  shortcutsChanged(which, setShortcut(which, k, b))
+end
+
+-- a chat line is being typed (linking an item there must stay linking)
+local function chatTyping()
+  local f = (ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow())
+    or (ChatFrameUtil and ChatFrameUtil.GetActiveWindow and ChatFrameUtil.GetActiveWindow())
+  return f ~= nil
+end
+
+local function insertChatLink(link)
+  if ChatFrameUtil and ChatFrameUtil.InsertLink then return ChatFrameUtil.InsertLink(link) end
+  if ChatEdit_InsertLink then return ChatEdit_InsertLink(link) end
+end
+
+-- Search-click an item in Midas (default SHIFT-left): at the auction house,
+-- type it into the search box and search; while a chat line is being typed,
+-- drop its link there; otherwise open its chart.
 function M.ItemShiftAction(key)
   local id = (M.BaseID and M.BaseID(key)) or tonumber(tostring(key):match("(%d+)"))
   if not id then return end
@@ -701,7 +831,14 @@ function M.ItemShiftAction(key)
       return
     end
   end
-  if link and HandleModifiedItemClick then HandleModifiedItemClick(link) end
+  if link and chatTyping() then
+    -- the link-insert hooks below must not take this for a click elsewhere
+    M._selfClick = true
+    pcall(insertChatLink, link)
+    M._selfClick = nil
+    return
+  end
+  M.ShowChartFor(tostring(key))
 end
 
 -- Alt-click anywhere: post the item's price card into chat -- the one-click
@@ -760,56 +897,101 @@ function M.PostItemStats(key)
   end
 end
 
--- Reverse direction: shift-click an item AT the auction house -> show it in Midas.
--- We hook the standard link paths (HandleModifiedItemClick + the chat link-insert
--- functions), which is what the default AH *and* addons like Auctionator route
--- shift-clicks through (Auctionator itself hooks these same functions). Gated on:
--- AH open, no chat message being composed (so linking an item into chat isn't
--- hijacked), we have data for it, and a small de-dup so one click that trips
--- several hooks only opens once. Covers Auctionator's Selling/Shopping/Cancelling.
-if not M._shiftHooks then
-  M._shiftHooks = true
-  local function shiftToMidas(link)
-    if not link then return end
-    -- the client only routes SHIFT-clicks through these link paths, so this
-    -- reverse hook exists for the default binding only: it sleeps when the
-    -- search shortcut is off or moved to another key
-    if M.ModKey("search", true) ~= "SHIFT" then return end
-    if not (IsShiftKeyDown() and M.AHOpen) then return end
-    if ChatEdit_GetActiveWindow and ChatEdit_GetActiveWindow() then return end
-    local id = tonumber(tostring(link):match("item:(%d+)"))
-    if not (id and M.GetSeries and M.GetSeries(tostring(id))) then return end
-    local now = GetTime()
-    if M._shiftId == id and now - (M._shiftAt or 0) < 0.5 then return end
-    M._shiftId, M._shiftAt = id, now
-    M.ShowChartFor(tostring(id))
-  end
-  if type(HandleModifiedItemClick) == "function" then hooksecurefunc("HandleModifiedItemClick", shiftToMidas) end
-  if type(ChatEdit_InsertLink) == "function" then hooksecurefunc("ChatEdit_InsertLink", shiftToMidas) end
-  if ChatFrameUtil and type(ChatFrameUtil.InsertLink) == "function" then hooksecurefunc(ChatFrameUtil, "InsertLink", shiftToMidas) end
+-- ===== Click shortcuts outside Midas =========================================
+-- The game hands every modified click on an item to HandleModifiedItemClick:
+-- bags (bag addons on the Blizzard item button too), bank, character pane,
+-- loot, mail, merchant, trade, quest rewards, the default auction house - and
+-- item links in chat through SetItemRef. Both shortcuts work there with
+-- whatever key and mouse button Settings gives them: post = the price card to
+-- chat, search = the item's chart in Midas. Auctionator's result lists pass
+-- only the game's chat-link click (Shift-left) on, through the link-insert
+-- functions; that one opens the chart at the AH. Left alone: clicks Midas
+-- makes itself (M._selfClick), the chat-link click while a chat line is being
+-- typed (that links the item), a Shift click that splits a stack (bags, bank)
+-- or buys a quantity (merchant), and a second hook of the same click (0.5 s
+-- de-dup).
+local function clickedFrame()
+  local foci = GetMouseFoci and GetMouseFoci()
+  if type(foci) == "table" then return foci[1] end
+  return GetMouseFocus and GetMouseFocus() or nil
 end
 
--- Alt-click an item link anywhere the client routes it as a modified click
--- (a chat link via SetItemRef, a bag item, the AH): post its price card.
--- Shift keeps all its meanings (insert link / Midas chart); modifier combos
--- are left alone. Same 0.5s de-dup pattern as the shift hook above.
-if not M._altHooks then
-  M._altHooks = true
-  local function altToChat(link)
-    if not link then return end
-    -- same story as the shift hook: HandleModifiedItemClick is an ALT-click
-    -- path, so this sleeps when the post shortcut is off or moved
-    if M.ModKey("post", true) ~= "ALT" then return end
-    if not IsAltKeyDown() then return end
-    if IsShiftKeyDown() or IsControlKeyDown() then return end
-    local id = tonumber(tostring(link):match("item:(%d+)"))
-    if not id then return end
-    local now = GetTime()
-    if M._altId == id and now - (M._altAt or 0) < 0.5 then return end
-    M._altId, M._altAt = id, now
-    if M.PostItemStats then M.PostItemStats(tostring(id)) end
+-- the game opened its stack-split box for this button (it does so right
+-- after HandleModifiedItemClick returns, so the chart path asks a frame later)
+local function splitOpenFor(f)
+  local sf = _G.StackSplitFrame
+  return f ~= nil and sf ~= nil and sf.IsShown ~= nil and sf:IsShown() and sf.owner == f
+end
+
+-- the post path must stay inside the click (chat needs the hardware event),
+-- so it can only guess: Shift on a button that shows a stack
+local function postSplitsStack()
+  if not (IsModifiedClick and IsModifiedClick("SPLITSTACK")) then return false end
+  if CursorHasItem and CursorHasItem() then return false end
+  local f = clickedFrame()
+  return type(f) == "table" and type(f.count) == "number" and f.count > 1
+end
+
+-- quiet: no "no price data" line on the game's own Shift clicks (link,
+-- split, compare) that only happen to match
+local function chartFromOutside(id, quiet)
+  local key = tostring(id)
+  if M.GetSeries and M.GetSeries(key) then M.ShowChartFor(key); return end
+  if not quiet then
+    local _, link = M.GetItemInfo(id)
+    M.Print("no price data for " .. (link or ("item " .. id)) .. " yet - scan the AH first.")
   end
-  if type(HandleModifiedItemClick) == "function" then hooksecurefunc("HandleModifiedItemClick", altToChat) end
+end
+
+local function outsideClick(link, mouse)
+  if M._selfClick or not link then return end
+  local id = tonumber(tostring(link):match("item:(%d+)"))
+  if not id then return end
+  local b = clickButton(mouse)
+  if not b then return end                     -- not a click we can read
+  local which = (M.ModPostDown(b) and "post") or (M.ModSearchDown(b) and "search") or nil
+  if not which then return end
+  if IsModifiedClick and IsModifiedClick("CHATLINK") and chatTyping() then return end
+  if which == "post" and postSplitsStack() then return end
+  local now = GetTime()
+  if M._clickId == id and now - (M._clickAt or 0) < 0.5 then return end
+  M._clickId, M._clickAt = id, now
+  if which == "post" then
+    if M.PostItemStats then M.PostItemStats(tostring(id)) end
+    return
+  end
+  local quiet = IsShiftKeyDown()
+  local f = mouse == nil and clickedFrame() or nil   -- chat links never split
+  if f and IsModifiedClick and IsModifiedClick("SPLITSTACK") and C_Timer and C_Timer.After then
+    C_Timer.After(0, function()
+      if not splitOpenFor(f) then chartFromOutside(id, quiet) end
+    end)
+  else
+    chartFromOutside(id, quiet)
+  end
+end
+M._OutsideClick = outsideClick   -- tests
+
+if not M._clickHooks then
+  M._clickHooks = true
+  if type(HandleModifiedItemClick) == "function" then
+    hooksecurefunc("HandleModifiedItemClick", function(link) outsideClick(link) end)
+  end
+  -- chat links: SetItemRef carries the button itself, should the client not
+  -- say it inside the link click (the de-dup keeps it to one action)
+  if type(SetItemRef) == "function" then
+    hooksecurefunc("SetItemRef", function(link, _, button)
+      if IsModifiedClick and IsModifiedClick() then outsideClick(link, button) end
+    end)
+  end
+  -- Auctionator and other addons put a chat-link click straight into the
+  -- link-insert functions: at the AH that opens the item's chart
+  local function inserted(link)
+    if not (M.AHOpen and IsModifiedClick and IsModifiedClick("CHATLINK")) then return end
+    outsideClick(link)
+  end
+  if type(ChatEdit_InsertLink) == "function" then hooksecurefunc("ChatEdit_InsertLink", inserted) end
+  if ChatFrameUtil and type(ChatFrameUtil.InsertLink) == "function" then hooksecurefunc(ChatFrameUtil, "InsertLink", inserted) end
 end
 
 -- ===== "Midas Scan" button + progress bar on the Auction House frame ========
@@ -968,6 +1150,8 @@ local function ahBookPanel()
   hb:SetScript("OnClick", function(_, mouse)
     if not ahb._id then return end
     if ItemMenuClick(mouse, tostring(ahb._id)) then return end
+    if M.ModPostDown(mouse) then M.PostItemStats(tostring(ahb._id)); return end
+    -- the search shortcut opens the chart here too: the item is already the AH's
     if M.ShowChartFor then M.ShowChartFor(ahb._id) end
   end)
   hb:SetScript("OnEnter", function() if ahb._id and M.ShowItemTip then M.ShowItemTip(tostring(ahb._id)) end end)
@@ -1659,8 +1843,8 @@ local function wireItemBtn(b)
   b:SetScript("OnLeave", HideTip)
   b:SetScript("OnClick", function(_, mouse)
     if not b.key then return end
-    if M.ModPostDown() then M.PostItemStats(b.key); return end
-    if M.ModSearchDown() then M.ItemShiftAction(b.key); return end
+    if M.ModPostDown(mouse) then M.PostItemStats(b.key); return end
+    if M.ModSearchDown(mouse) then M.ItemShiftAction(b.key); return end
     if mouse == "RightButton" then
       M.ToggleWatch(b.key)
       if M.RefreshHome then M.RefreshHome() end
@@ -2191,8 +2375,8 @@ local function CreateRankTab(panel, opts)
         return
       end
       if not btn.key then return end
-      if M.ModPostDown() then M.PostItemStats(btn.key); return end
-      if M.ModSearchDown() then M.ItemShiftAction(btn.key); return end
+      if M.ModPostDown(mouse) then M.PostItemStats(btn.key); return end
+      if M.ModSearchDown(mouse) then M.ItemShiftAction(btn.key); return end
       if mouse == "RightButton" then M.ToggleWatch(btn.key); st.Refresh()
       elseif btn.addable then M.ToggleWatch(btn.key); st.Refresh()
       else GoChart(btn.key) end
@@ -2903,8 +3087,8 @@ function M.BuildTrades(panel)
     btn:SetScript("OnClick", function(_, mouse)
       if not btn.key then return end
       if ItemMenuClick(mouse, btn.key) then return end
-      if M.ModPostDown() then M.PostItemStats(btn.key); return end
-      if M.ModSearchDown() then M.ItemShiftAction(btn.key) else GoChart(btn.key) end
+      if M.ModPostDown(mouse) then M.PostItemStats(btn.key); return end
+      if M.ModSearchDown(mouse) then M.ItemShiftAction(btn.key) else GoChart(btn.key) end
     end)
     logRows[r] = btn
   end
@@ -3017,12 +3201,12 @@ function M.BuildTrades(panel)
       -- jumps to the full chart of that item; alt posts its price card;
       -- right-click opens the item menu; plain click expands/collapses.
       if ItemMenuClick(mouse, btn.key) then return end
-      if mouse == "RightButton" then return end
-      if M.ModPostDown() and btn.key then M.PostItemStats(btn.key); return end
-      if M.ModSearchDown() and btn.key then
+      if M.ModPostDown(mouse) and btn.key then M.PostItemStats(btn.key); return end
+      if M.ModSearchDown(mouse) and btn.key then
         GoChart(btn.key)
         return
       end
+      if mouse == "RightButton" then return end
       if btn.expandKey then
         st.expanded[btn.expandKey] = (not st.expanded[btn.expandKey]) or nil
         st.RefreshItem()
@@ -3698,8 +3882,8 @@ function M.BuildWealth(panel)
       local e = self.e; if not e then return end
       HideTip()
       if ItemMenuClick(mouse, tostring(e.id)) then return end
-      if M.ModPostDown() then M.PostItemStats(tostring(e.id)); return end
-      if M.ModSearchDown() then GoChart(tostring(e.id)); return end
+      if M.ModPostDown(mouse) then M.PostItemStats(tostring(e.id)); return end
+      if M.ModSearchDown(mouse) then GoChart(tostring(e.id)); return end
       if M.ShowItemWorth then M.ShowItemWorth(tostring(e.id), e.qH or 0) end
     end)
   end
@@ -4072,8 +4256,8 @@ function M.BuildWealth(panel)
       -- Shift-click = the full market chart; alt posts its price card;
       -- right-click = the item menu with every page
       if ItemMenuClick(mouse, btn.key) then return end
-      if M.ModPostDown() then M.PostItemStats(btn.key); return end
-      if M.ModSearchDown() then
+      if M.ModPostDown(mouse) then M.PostItemStats(btn.key); return end
+      if M.ModSearchDown(mouse) then
         GoChart(btn.key)
       elseif M.ShowItemWorth then
         HideTip(); M.ShowItemWorth(btn.key, btn.qty or 0, "this character")
@@ -4364,8 +4548,8 @@ function M.BuildWealth(panel)
     r.btn:SetScript("OnClick", function(self, mouse)
       if not self.key then return end
       if ItemMenuClick(mouse, self.key) then return end
-      if M.ModPostDown() then M.PostItemStats(self.key); return end
-      if M.ModSearchDown() then
+      if M.ModPostDown(mouse) then M.PostItemStats(self.key); return end
+      if M.ModSearchDown(mouse) then
         GoChart(self.key)
       elseif M.ShowItemWorth then
         HideTip(); M.ShowItemWorth(self.key, self.qty or 0)
@@ -4520,8 +4704,8 @@ function M.BuildWealth(panel)
       local e = self.e; if not e then return end
       HideTip()
       if ItemMenuClick(mouse, tostring(e.id)) then return end
-      if M.ModPostDown() then M.PostItemStats(tostring(e.id)); return end
-      if M.ModSearchDown() then GoChart(tostring(e.id)); return end
+      if M.ModPostDown(mouse) then M.PostItemStats(tostring(e.id)); return end
+      if M.ModSearchDown(mouse) then GoChart(tostring(e.id)); return end
       if M.ShowItemWorth then M.ShowItemWorth(tostring(e.id), e.qH or 0) end
     end)
     mo.rows[r] = btn
@@ -5292,8 +5476,8 @@ function M.BuildCharts(panel)
     b:SetScript("OnClick", function(_, mouse)
       if not b.key then return end
       if ItemMenuClick(mouse, b.key) then return end
-      if M.ModPostDown() then M.PostItemStats(b.key); return end
-      if M.ModSearchDown() then M.ItemShiftAction(b.key); return end
+      if M.ModPostDown(mouse) then M.PostItemStats(b.key); return end
+      if M.ModSearchDown(mouse) then M.ItemShiftAction(b.key); return end
       M.SetChartKey(b.key); M.RefreshCharts()
     end)
     M.chartBtns[r] = b
@@ -5333,10 +5517,10 @@ function M.BuildCharts(panel)
   titleBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   titleBtn:SetScript("OnEnter", function() if M.chartKey then ShowItemTip(M.chartKey) end end)
   titleBtn:SetScript("OnLeave", HideTip)
-  titleBtn:SetScript("OnClick", function()
+  titleBtn:SetScript("OnClick", function(_, mouse)
     if not M.chartKey then return end
-    if M.ModPostDown() then M.PostItemStats(M.chartKey)
-    elseif M.ModSearchDown() then M.ItemShiftAction(M.chartKey)
+    if M.ModPostDown(mouse) then M.PostItemStats(M.chartKey)
+    elseif M.ModSearchDown(mouse) then M.ItemShiftAction(M.chartKey)
     else HideTip(); if M.ItemMenu then M.ItemMenu(M.chartKey) end end
   end)
   M.chartTitleBtn = titleBtn
@@ -5586,26 +5770,8 @@ function M.BuildCharts(panel)
   end
   M.alertUI = { bar = alertBar, below = alertLo, above = alertHi }
 
-  -- "Crafted" toggle left of the alert fields: shows / hides the mint Crafted
-  -- line (its hover read-outs and label) in the big chart. Default on,
-  -- persisted (config.chartCraft = false hides it). Only there for an item
-  -- with a crafting cost while Crafting and Settings "Craft lines" are on -
-  -- otherwise the chart draws no Crafted line anyway (RefreshCharts).
-  local craftTog = T.Checkbox(panel, "Crafted", function(on)
-    if M.db and M.db.config then
-      if on then M.db.config.chartCraft = nil else M.db.config.chartCraft = false end
-    end
-    M.RerenderCharts()
-  end)
-  craftTog:SetPoint("RIGHT", alertBar, "LEFT", -18, 0)
-  craftTog:SetChecked(not (M.db and M.db.config and M.db.config.chartCraft == false))
-  craftTog:Hide()
-  M.chartCraftToggle = craftTog
-  if T.HelpTip then
-    T.HelpTip(craftTog, "Crafted line", {
-      "Shows the mint Crafted line in the chart: what the item cost to make on each day, from that day's material prices (each material bought or made, whichever was cheaper). On 1D it follows every scan of the day.",
-      "A point at which a material had no price yet stays empty. Midas remembers the choice." })
-  end
+  -- the big chart's Crafted line is switched in the window header, left of
+  -- Fair (M.headCraftToggle, config.chartCraft)
   if T.HelpTip then
     T.HelpTip(alertBar, "Price alert", {
       "Rings the raid-warning bell (plus a chat line) when this item's newest scanned or synced price reaches your limit: below = buy chance, above = sell moment.",
@@ -5632,10 +5798,10 @@ function M.BuildCharts(panel)
   dv.titleBtn:SetScript("OnEnter", function() if dv.key then ShowItemTip(dv.key) end end)
   dv.titleBtn:SetScript("OnLeave", HideTip)
   dv.titleBtn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-  dv.titleBtn:SetScript("OnClick", function()
+  dv.titleBtn:SetScript("OnClick", function(_, mouse)
     if not dv.key then return end
-    if M.ModPostDown() then M.PostItemStats(dv.key)
-    elseif M.ModSearchDown() then M.ItemShiftAction(dv.key)
+    if M.ModPostDown(mouse) then M.PostItemStats(dv.key)
+    elseif M.ModSearchDown(mouse) then M.ItemShiftAction(dv.key)
     else HideTip(); if M.ItemMenu then M.ItemMenu(dv.key) end end
   end)
   dv.sub = T.Text(dv, T.SIZE.small, "sub")
@@ -6535,8 +6701,8 @@ function M.BuildLedger(panel)
       if not d then return end
       if d.itemKey then
         if ItemMenuClick(mouse, d.itemKey) then return end
-        if M.ModPostDown() then M.PostItemStats(d.itemKey); return end
-        if M.ModSearchDown() then M.ItemShiftAction(d.itemKey); return end
+        if M.ModPostDown(mouse) then M.PostItemStats(d.itemKey); return end
+        if M.ModSearchDown(mouse) then M.ItemShiftAction(d.itemKey); return end
         GoChart(d.itemKey)
       elseif mouse == "RightButton" then
         return
@@ -6689,156 +6855,12 @@ function M.RefreshLedger()
   lg.FillTable()
 end
 
--- ===== Tab 8: Help -- how the numbers are made, for humans ==================
--- Layout is CHAINED: section 2 and 3 anchor to the measured bottom of what
--- sits above them (text or example chart, whichever is taller) -- fixed pixel
--- slots cropped the paragraphs on the first attempt.
-function M.BuildHelp(panel)
-  local h = {}
-  M.helpUI = h
-  -- scrollable: at the 980x560 minimum, section 3 used to fall below the panel
-  local scroll = CreateFrame("ScrollFrame", "MidasHelpScroll", panel, "UIPanelScrollFrameTemplate")
-  scroll:SetPoint("TOPLEFT", 0, 0); scroll:SetPoint("BOTTOMRIGHT", -24, 0)
-  local content = CreateFrame("Frame", nil, scroll)
-  content:SetSize(880, 800)   -- room for section 4 (Discord) under the glossary
-  scroll:SetScrollChild(content)
-  T.StyleScrollbar("MidasHelpScroll")
-
-  local title = T.Text(content, T.SIZE.h1, "text", T.FONT_SEMI)
-  title:SetPoint("TOPLEFT", 0, -2); title:SetText("How Midas prices things")
-
-  local gsb = T.Button(content, "Get started tour", 140, 22)
-  gsb:SetPoint("TOPLEFT", 420, 0)
-  gsb:SetScript("OnClick", function() if M.ShowGuide then M.ShowGuide() end end)
-
-  -- community: questions, bugs and ideas go to the Discord (copy box, WoW has no browser)
-  local dcb = T.Button(content, "Join the Discord", 130, 22)
-  dcb:SetPoint("LEFT", gsb, "RIGHT", 8, 0)
-  dcb:SetScript("OnClick", function() M.ShowLinkCopy(M.DISCORD_URL, "Midas Discord") end)
-
-  local function head(txt)
-    local fs = T.Text(content, T.SIZE.h2 + 1, "accent", T.FONT_SEMI)
-    fs:SetText(txt)
-    return fs
-  end
-  local function para(anchor, txt)
-    local fs = T.Text(content, T.SIZE.small, "sub")
-    fs:SetPoint("TOPLEFT", anchor, "BOTTOMLEFT", 2, -8)
-    fs:SetWidth(500); fs:SetJustifyH("LEFT"); fs:SetSpacing(4)
-    fs:SetWordWrap(true)   -- T.Text defaults to false (table cells ellipsize)
-    fs:SetText(txt)
-    return fs
-  end
-
-  h.head1 = head("1.  Fair \226\128\148 the price it actually clears at")
-  h.head1:SetPoint("TOPLEFT", 0, -30)
-  h.para1 = para(h.head1, "Every scan keeps each day's CHEAPEST price. Example:  10g \194\183 11g \194\183 9g \194\183 |cff70A3EB30g|r \194\183 10g \194\183 12g \194\183 11g.  The 30g day is trimmed \226\128\148 only overpriced stock was listed, nobody bought. Recent days weigh more (14-day window); the trimmed average is the BASE, here |cffE8E8E8~10g 60s|r. Your own sold-vs-expired record then lifts Fair toward what buyers really pay \226\128\148 at most +10%, never above your real sale prices: Fair |cffE8E8E8~11g|r.")
-  h.fairCanvas = CreateFrame("Frame", nil, content)
-  h.fairCanvas:SetPoint("TOPLEFT", h.para1, "TOPRIGHT", 22, 4)
-  h.fairCanvas:SetSize(330, 128)
-  h.cap1 = T.Text(content, T.SIZE.tiny, "muted", T.FONT_MED)
-  h.cap1:SetPoint("TOP", h.fairCanvas, "BOTTOM", 0, -3)
-  h.cap1:SetText("EXAMPLE \194\183 daily lows, one trimmed spike, base and Fair")
-
-  h.head2 = head("2.  Sell odds \226\128\148 will ONE auction sell?")
-  h.head2:SetPoint("TOPLEFT", 0, -190)   -- re-anchored dynamically in RefreshHelp
-  h.para2 = para(h.head2, "Every auction ends SOLD or EXPIRED; Midas logs both, with how far above the market floor you asked. Hundreds of outcomes draw the curve on the right \226\128\148 its x-axis is YOUR ASKING PRICE, not time. For an item whose floor is 10g: ask right at 10g and it nearly always sells; ask 13g (+30%) and only about 1 in 6 sells. \226\128\158~11% odds at this price\226\128\156 simply reads that curve at today's price; Fair (11g here) aims for the ~50% point.")
-  h.oddsCanvas = CreateFrame("Frame", nil, content)
-  h.oddsCanvas:SetPoint("TOPLEFT", h.para2, "TOPRIGHT", 22, 4)
-  h.oddsCanvas:SetSize(330, 128)
-  h.cap2 = T.Text(content, T.SIZE.tiny, "muted", T.FONT_MED)
-  h.cap2:SetPoint("TOP", h.oddsCanvas, "BOTTOM", 0, -3)
-  h.cap2:SetText("EXAMPLE \194\183 x-axis = your ASKING price (not time) \194\183 floor 10g")
-
-  h.head3 = head("3.  The rest, in one line each")
-  h.head3:SetPoint("TOPLEFT", 0, -352)   -- re-anchored dynamically in RefreshHelp
-  local GL = {
-    { "Current", "the cheapest buyout in the newest scan." },
-    { "Floor MA", "20-day average of the daily cheapest prices (blue line)." },
-    { "Quick-sell", "at/just under the floor \226\128\148 near-certain, less margin." },
-    { "Sells ~N/day", "your realized sales per day + the liquidity class." },
-    { "Sell-through", "sold / (sold + returned) of your auctions." },
-    { "Avg buy / sell", "your real average unit prices, from AH mail." },
-    { "Net", "sale proceeds after the AH cut, minus your buys." },
-    { "Fair \194\183 oversupplied", "even the trimmed market level misses the target sell chance \226\128\148 post fewer, not cheaper." },
-    { "Score", "margin x liquidity x confidence \226\128\148 the opportunity ranking on the Start page." },
-    { "vs Fair", "current price vs Fair; the BUY/SELL signal fires at +/-15%." },
-    { "Ledger (beta)", "every gold + item flow since install; gold counts when it lands in your bags (Trades dates sales by their mail)." },
-    { "Gold timer", "right-click the minimap coin: gold + loot value from that moment on, per hour; hover it for the sources." },
-    { "Crafting (beta)", "what a recipe item costs from its materials, now (gold) and at Fair (purple), buy or make per level; also disenchant value." },
-    { "Item pages", "right-click any item: chart, tree, offer book, trades, stock." },
-    { "Back", "the header pill returns from a jump to another tab." },
-  }
-  local glL, glT = {}, {}
-  for i, e in ipairs(GL) do
-    glL[i] = T.Text(content, T.SIZE.small, "text", T.FONT_MED)
-    glL[i]:SetText(e[1])
-    glT[i] = T.Text(content, T.SIZE.small, "muted")
-    glT[i]:SetJustifyH("LEFT")
-    glT[i]:SetText(e[2])
-  end
-  h.head4 = head("4.  Questions, bugs, ideas")
-  -- two glossary columns; row pitch and the text column follow the text size
-  -- (100 %: 16 px rows, text at +100, each column 440 wide)
-  local function layoutGL()
-    local pitch = math.max(16, math.ceil(T.Scaled(T.SIZE.small) * 1.3))
-    local tx = 100
-    if T.fontScale > 1 then
-      for i = 1, #GL do tx = math.max(tx, math.ceil(glL[i]:GetStringWidth() or 0) + 8) end
-    end
-    for i = 1, #GL do
-      local col = (i - 1) % 2
-      local y = -8 - math.floor((i - 1) / 2) * pitch
-      glL[i]:SetPoint("TOPLEFT", h.head3, "BOTTOMLEFT", 2 + col * 440, y)
-      glT[i]:SetPoint("TOPLEFT", h.head3, "BOTTOMLEFT", tx + col * 440, y)
-      glT[i]:SetWidth(430 - tx)
-    end
-    h.head4:SetPoint("TOPLEFT", h.head3, "BOTTOMLEFT", 0, -8 - math.ceil(#GL / 2) * pitch - 18)
-    -- the example charts grow with their labels
-    local ch = math.floor(128 * math.max(1, T.fontScale) + 0.5)
-    h.fairCanvas:SetHeight(ch); h.oddsCanvas:SetHeight(ch)
-  end
-  layoutGL()
-  T.OnFontScale(layoutGL)
-  h.para4 = para(h.head4, "Ask in #help, report bugs in #bug-reports (your Midas version and the "
-    .. "error text from \"/console scriptErrors 1\" help a lot) and suggest features - all on "
-    .. "the Midas Discord. Click the link to copy it, or type \"/midas discord\".")
-  h.link4 = T.Text(content, T.SIZE.body, "accent", T.FONT_MED)
-  h.link4:SetPoint("TOPLEFT", h.para4, "BOTTOMLEFT", 0, -8)
-  h.link4:SetText(M.DISCORD_URL)
-  local lb = CreateFrame("Button", nil, content)
-  lb:SetAllPoints(h.link4)
-  lb:SetScript("OnClick", function() M.ShowLinkCopy(M.DISCORD_URL, "Midas Discord") end)
-  lb:SetScript("OnEnter", function() h.link4:SetTextColor(C.text[1], C.text[2], C.text[3]) end)
-  lb:SetScript("OnLeave", function() h.link4:SetTextColor(C.accent[1], C.accent[2], C.accent[3]) end)
-  h.panel = content
-end
-
-function M.RefreshHelp()
-  local h = M.helpUI
-  if not h then return end
-  -- one frame later the font strings know their real heights: chain the
-  -- sections under whichever is taller, text or example chart
-  C_Timer.After(0, function()
-    if not (h.panel and h.panel:IsShown()) then return end
-    local top = h.panel:GetTop()
-    if not top then return end
-    local function bottomOf(...)
-      local b
-      for _, fs in ipairs({ ... }) do
-        local v = fs and fs:GetBottom()
-        if v and (not b or v < b) then b = v end
-      end
-      return b
-    end
-    local b1 = bottomOf(h.para1, h.cap1)
-    if b1 then h.head2:ClearAllPoints(); h.head2:SetPoint("TOPLEFT", 0, -(top - b1) - 16) end
-    local b2 = bottomOf(h.para2, h.cap2)
-    if b2 then h.head3:ClearAllPoints(); h.head3:SetPoint("TOPLEFT", 0, -(top - b2) - 16) end
-    if M.RenderHelpFair and h.fairCanvas then M.RenderHelpFair(h.fairCanvas) end
-    if M.RenderHelpOdds and h.oddsCanvas then M.RenderHelpOdds(h.oddsCanvas) end
-  end)
-end
+-- ===== Tab 9: Help ===========================================================
+-- Lives in Help.lua (M.BuildHelp, M.RefreshHelp, M.OpenHelp): ten topics with
+-- short articles, the two example charts of Charts.lua (M.RenderHelpFair,
+-- M.RenderHelpOdds), every slash command, troubleshooting and a glossary, with
+-- a search that also lists matching Settings options. A new article is one
+-- entry in Help.lua's list - nothing to place by hand.
 
 -- left-hand item list: renders M._chartListData at M.chartListOff (the mouse
 -- wheel scrolls entries the visible rows cannot hold)
@@ -6995,14 +7017,14 @@ function M.RefreshCharts()
       M.chartLine1:SetText("")
       if M.chartCraftHot then M.chartCraftHot:Hide() end
     end
-    -- the Crafted toggle only where the chart can draw a Crafted line
-    if M.chartCraftToggle then
+    -- the header's Crafted toggle only where the chart can draw a Crafted line
+    do
       local cid = M.BaseID and M.BaseID(key)
       local can = cid and M.CraftCost and (not M.CraftingOn or M.CraftingOn())
         and not (M.db.config and M.db.config.tooltipCraft == false)
       local cc = can and M.CraftCost(cid)
-      M.chartCraftToggle:SetShown((cc and cc.now and cc.now > 0) and true or false)
-      M.chartCraftToggle:SetChecked(not (M.db.config and M.db.config.chartCraft == false))
+      M._chartCraftCan = (cc and cc.now and cc.now > 0) and true or false
+      if M.UpdateChartToggles then M.UpdateChartToggles() end
     end
     -- 3) your own record, dimmed -- and simply absent when there is none
     local sid = (M.BaseID and M.BaseID(key) and tostring(M.BaseID(key))) or key
@@ -7065,7 +7087,8 @@ function M.RefreshCharts()
     end)
   else
     if M.alertUI then M.alertUI.bar:Hide() end
-    if M.chartCraftToggle then M.chartCraftToggle:Hide() end
+    M._chartCraftCan = false
+    if M.UpdateChartToggles then M.UpdateChartToggles() end
     M.chartTitle:SetText("No data \226\128\148 scan the AH first.")
     M.chartTitle:SetTextColor(T.Unpack(C.sub))
     if M.chartTitleIcon then M.chartTitleIcon:Hide() end
@@ -7382,7 +7405,9 @@ M.GUIDE = {
       .. "today's best opportunities. The Help tab explains every number.",
     where = "hover any item   \194\183   Watchlist columns   \194\183   Help tab",
     preview = "ttchart",
-    open = function() M.EnsureUI(); M.frame:Show(); M.SelectTab(TAB.Help) end,
+    open = function()
+      if M.OpenHelp then M.OpenHelp("fair") else M.EnsureUI(); M.frame:Show(); M.SelectTab(TAB.Help) end
+    end,
   },
   {
     kicker = "MIDAS \194\183 GET STARTED", title = "Check the wall before you price",

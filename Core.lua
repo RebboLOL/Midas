@@ -1,6 +1,6 @@
 -- Midas – Core: namespace, constants, helpers, events, slash, init
 local ADDON, M = ...
-M.version = "1.3.9"
+M.version = "1.3.10"
 -- community server: Help tab, the get-started tour, what's new and /midas discord
 M.DISCORD_URL = "https://discord.gg/CfZgeyxAn5"
 
@@ -824,6 +824,7 @@ function M.PrintHelp()
   M.Print("commands:")
   local lines = {
     "/midas  -  open / close the window",
+    "/midas help <word>  -  open the Help tab and search it (e.g. /midas help fair)",
     "/midas set <word>  -  open Settings and search them (e.g. /midas set coin)",
     "/midas scan  -  full AH scan (auction house must be open)",
     "/midas auto  -  toggle auto-scan when the AH opens",
@@ -837,6 +838,10 @@ function M.PrintHelp()
     "/midas timer  -  gold timer: gold + loot value per hour   (start, pause, reset, report)",
     "/midas tree [item]  -  (beta) crafting tree: material cost now / Fair, used in, disenchant value",
     "/midas lines  -  chart lines smooth (default) or crisp",
+    "/midas alerts  -  list your price alerts (set them in the Charts tab)",
+    "/midas keys  -  click shortcuts   (keys post||search alt||ctrl||shift||off [left||right] rebinds one)",
+    "/midas realms  -  every stored market (realm + faction)",
+    "/midas realmmerge <old name>  -  move a renamed realm's history into the current one",
     "/midas perf  -  measure for 15 seconds what Midas does in the background",
     "/midas vendor  -  number of known vendor-sold items",
     "/midas prune  -  drop archive days older than 2 years",
@@ -1218,14 +1223,14 @@ SlashCmdList["MIDAS"] = function(msg)
       end
     end
   elseif msg == "keys" or msg:match("^keys%s") then
-    local which, key = msg:match("^keys%s+(%a+)%s+(%a+)%s*$")
-    if which and key and M.SetModKey then
-      M.SetModKey(which, key)
-    elseif M.ModKey then
-      M.Print("click shortcuts: post to chat = " .. M.ModKey("post")
-        .. "   AH search/chart = " .. M.ModKey("search")
+    local which, key, btn = msg:match("^keys%s+(%a+)%s+(%a+)%s*(%a*)%s*$")
+    if which and key and M.SetShortcut then
+      M.SetShortcut(which, key, (btn ~= "") and btn or nil)
+    elseif M.ModKey and M.ShortcutLabel then
+      M.Print("click shortcuts: post to chat = " .. M.ShortcutLabel("post")
+        .. "   chart/AH search = " .. M.ShortcutLabel("search")
         .. (M.db.config.modClicks == false and '   (master toggle OFF in Settings)' or ""))
-      M.Print("rebind with: /midas keys post|search alt|ctrl|shift|off")
+      M.Print("rebind with: /midas keys post|search alt|ctrl|shift|off [left|right]")
     end
   elseif msg == "alerts" then
     local al = M.db and M.db.alerts and M.db.alerts[M.RealmKey()]

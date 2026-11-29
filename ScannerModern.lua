@@ -6,7 +6,9 @@
 -- -> M.CommitScan(acc). Only active when Compat detected the modern AH.
 -- While the snapshot is slow (or on cooldown) a price scan reads every item's
 -- price from an empty browse search (see "Price scan" below); where that is not
--- possible a quick scan fetches current prices for your own items.
+-- possible a quick scan fetches current prices for your own items. The
+-- Watchlist tab's "Quick Scan" button runs that quick scan for the watchlist
+-- alone, whenever the AH is open (M.WatchScan).
 local ADDON, M = ...
 if not M.MODERN_AH then return end
 
@@ -35,8 +37,10 @@ local QUICK_MAX = 200       -- items per quick scan
 local QUICK_BATCH = 50      -- item keys per browse request
 local QUICK_WAIT = 8        -- seconds to wait for one answer
 local QUICK_FOLLOW = 30     -- item lists for stackable non-commodities
+local WATCH_MAX = 500       -- items per watchlist scan (Watchlist tab "Quick Scan")
 local quick                 -- the running quick scan (nil = none)
-local passive               -- a whole-market list another addon asked for (see "Scans other addons run")
+local price                 -- the running price scan (nil = none, see "Price scan")
+local passive              -- a whole-market list another addon asked for (see "Scans other addons run")
 
 local function quickAvailable()
   return AH.SearchForItemKeys ~= nil and AH.GetBrowseResults ~= nil
@@ -115,6 +119,22 @@ function M.QuickItemKeys()
   return out
 end
 
+-- The watchlist items for the Watchlist tab's "Quick Scan", in ID order, at
+-- most WATCH_MAX. Gear is left out here too; the second value counts it.
+function M.WatchItemKeys()
+  local out, gear, ids = {}, 0, {}
+  for k, v in pairs((M.db and M.db.watch) or {}) do
+    local id = (v == true) and tonumber(k)
+    if id and id > 0 then ids[#ids + 1] = id end
+  end
+  table.sort(ids)
+  for _, id in ipairs(ids) do
+    if isGear(id) then gear = gear + 1
+    elseif #out < WATCH_MAX then out[#out + 1] = id end
+  end
+  return out, gear
+end
+
 local function itemKey(id)
   if AH.MakeItemKey then
     local ok, k = pcall(AH.MakeItemKey, id)
@@ -138,7 +158,12 @@ local function quickProgress(q)
 end
 
 local function quickLabel(q)
-  return string.format("Your items %d/%d", count(q.updated), #q.keys)
+  return string.format(q.watch and "Watchlist %d/%d" or "Your items %d/%d", count(q.updated), #q.keys)
+end
+
+-- the Watchlist tab's button follows a running watchlist scan (UI.lua)
+local function watchState(q, on)
+  if q and q.watch and M.WatchScanState then M.WatchScanState(on) end
 end
 
 -- Store what the quick scan found as today's rows (Data.lua M.CommitQuick: the
@@ -165,6 +190,7 @@ end
 local function quickStop(keep)
   local q = quick
   quick = nil
+  watchState(q, false)
   if q and keep then return quickCommit(q) end
   return 0
 end
@@ -175,9 +201,17 @@ local function quickDone()
   local q = quick
   if not q then return end
   quick = nil
+  watchState(q, false)
   local n = quickCommit(q)
   local gone = #q.keys - count(q.listed)
   local rest = gone > 0 and string.format(" (%d not listed right now)", gone) or ""
+  if q.watch then
+    M.scanning = false
+    if M.ScanUIState then M.ScanUIState(false) end
+    M.Print(string.format("Quick Scan: today's prices for %d of %d watchlist items stored%s.", n, #q.keys, rest)
+      .. (q.gear > 0 and string.format(" %d weapons and armor are left out - the full scan prices them.", q.gear) or ""))
+    return
+  end
   local what = string.format("Quick scan: today's prices for %d of your items stored%s", n, rest)
   if q.standalone then
     M.scanning = false
@@ -291,7 +325,7 @@ local function onQuickBrowse()
     q.listed[id] = true
     if not unit or unit(id) then
       q.updated[id] = true
-    elseif q.followN < QUICK_FOLLOW then
+    elseif q.followN < q.followMax then
       -- browse shows a stack price here: the item list has the unit price
       q.followN = q.followN + 1
       q.jobs[#q.jobs + 1] = { kind = "item", id = id }
@@ -326,15 +360,15 @@ local function onQuickItem(event, arg1)
   quickAdvance(q)
 end
 
--- Start a quick scan. standalone = on its own (full scan on cooldown), else it
--- runs beside a pending full snapshot. Returns true when it started.
-function M.QuickItemScan(standalone)
-  if quick or not M.AHOpen or not quickAvailable() then return false end
-  local keys = M.QuickItemKeys()
-  if #keys == 0 then return false end
+-- opts.watch: the Watchlist tab's scan (opts.gear = gear items left out); it
+-- asks for every item list a stack price needs, not just QUICK_FOLLOW of them
+local function quickStart(keys, standalone, opts)
+  opts = opts or {}
   passive = nil   -- the quick scan's own searches replace the list
   local q = { keys = keys, jobs = {}, updated = {}, listed = {}, readyWait = 0, fails = 0, t0 = time(),
-              total = 0, doneN = 0, followN = 0, standalone = standalone and true or false }
+              total = 0, doneN = 0, followN = 0, standalone = standalone and true or false,
+              watch = opts.watch and true or false, gear = opts.gear or 0,
+              followMax = opts.watch and #keys or QUICK_FOLLOW }
   for i = 1, #keys, QUICK_BATCH do
     local ids = {}
     for j = i, math.min(i + QUICK_BATCH - 1, #keys) do ids[#ids + 1] = keys[j] end
@@ -354,8 +388,46 @@ function M.QuickItemScan(standalone)
     end
     C_Timer.After(0.5, step)
   end
+  watchState(q, true)
   quickNext()
   return true
+end
+
+-- Start a quick scan. standalone = on its own (full scan on cooldown), else it
+-- runs beside a pending full snapshot. Returns true when it started.
+function M.QuickItemScan(standalone)
+  if quick or not M.AHOpen or not quickAvailable() then return false end
+  local keys = M.QuickItemKeys()
+  if #keys == 0 then return false end
+  return quickStart(keys, standalone)
+end
+
+-- ===== Watchlist scan: the Watchlist tab's "Quick Scan" button ===============
+-- Current prices of the watchlist items only, with the quick scan's searches:
+-- no snapshot, no cooldown, any time the AH is open. A click asks for it, so
+-- /midas quick (the automatic price / quick scan) does not switch it off.
+-- Stored as quick rows (M.CommitQuick): today's chart point for every item
+-- found, the rest of the market keeps its last scan. Returns true when it started.
+function M.WatchScan()
+  if not (AH.SearchForItemKeys and AH.GetBrowseResults) then
+    M.Print("Quick Scan: this auction house does not answer item searches.")
+    return false
+  end
+  if not M.AHOpen then M.Print("Open the auction house first, then use Quick Scan."); return false end
+  -- the price list read for other addons after a full scan stores nothing:
+  -- it steps aside (what priceStop(false) does for it, without a word)
+  if price and price.echo and not M.scanning then price = nil; M._priceScan = nil end
+  if M.scanning or quick or price then
+    M.Print("Quick Scan: a scan is still running - try again once it is done.")
+    return false
+  end
+  local keys, gear = M.WatchItemKeys()
+  if #keys == 0 then
+    M.Print(gear > 0 and "Quick Scan: your watchlist holds only weapons and armor - the full scan prices them."
+      or "Quick Scan: your watchlist is empty - add items first.")
+    return false
+  end
+  return quickStart(keys, true, { watch = true, gear = gear })
 end
 
 -- ===== Price scan: every item's price without the snapshot ===================
@@ -372,8 +444,7 @@ local PRICE_WAIT = 15       -- seconds without an answer before asking again
 local PRICE_TRIES = 3       -- unanswered requests in a row before giving up
 local PRICE_GAP = 60        -- seconds between two price scans
 local PRICE_MIN = 0.5       -- share of the newest full scan day a full market holds at least
-local price                 -- the running price scan (nil = none)
-local lastPrice = 0         -- time() of the last complete price scan
+local lastPrice = 0        -- time() of the last complete price scan
 
 local function priceAvailable()
   return AH.SendBrowseQuery ~= nil and AH.RequestMoreBrowseResults ~= nil
@@ -921,7 +992,9 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     -- ours (or a late answer to ours after Midas stopped waiting), or the
     -- answer to another addon's request; a snapshot nobody was seen asking
     -- for is left alone
-    local late = not scanPending and lateUntil and time() <= lateUntil and M.AHOpen and not M.scanning
+    -- a quick / price scan of its own (Watchlist Quick Scan) steps aside for it
+    local late = not scanPending and lateUntil and time() <= lateUntil and M.AHOpen
+      and not (M.scanning and not (price or quick))
     if scanPending or late then
       scanPending, lateUntil, foreignAsk = false, nil, nil
       if ticker then ticker:Cancel(); ticker = nil end

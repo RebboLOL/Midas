@@ -45,6 +45,7 @@ local GROUP = {}
 for _, g in ipairs(GROUPS) do GROUP[g.id] = g end
 
 local KEYS = { { key = "ALT", label = "Alt" }, { key = "CTRL", label = "Ctrl" }, { key = "SHIFT", label = "Shift" }, { key = "OFF", label = "Off" } }
+local BUTTONS = { { key = "LEFT", label = "Left" }, { key = "RIGHT", label = "Right" } }
 local RANGE4 = { { key = "7", label = "1W" }, { key = "30", label = "1M" }, { key = "90", label = "3M" }, { key = "all", label = "All" } }
 local SPECIAL = { preview = true, fair = true, privacy = true, log = true }
 
@@ -83,30 +84,39 @@ local OPTS = {
   { id = "shortcuts", g = "ui", sec = "Click shortcuts", title = "Click shortcuts", kind = "switch", def = false, noReset = true,
     get = function() return cfg().modClicks ~= false end,
     set = function(on) if on then cfg().modClicks = nil else cfg().modClicks = false end end,
-    desc = "Modifier clicks on items in Midas and on chat links. Plain clicks always work.",
-    tags = { "alt click", "shift click", "modifier", "keybind", "hotkey", "ctrl click", "shortcuts" }, cmd = "/midas keys" },
+    desc = "Modifier clicks on items in Midas, in your bags, on chat links and wherever else the game passes an item click on. Plain clicks always work.",
+    tags = { "alt click", "shift click", "modifier", "keybind", "hotkey", "ctrl click", "shortcuts", "right click", "mouse button", "bags", "chat link" },
+    cmd = "/midas keys" },
+  -- seg2: the mouse button of the shortcut, a second segment in the same row
   { id = "keyPost", g = "ui", sec = "Click shortcuts", title = "Post price card to chat", kind = "seg", opts = KEYS, def = "ALT",
     sub = true, parent = "shortcuts", badge = "NEW",
     get = function() return M.ModKey and M.ModKey("post") or "ALT" end,
     set = function(k) if M.SetModKey then M.SetModKey("post", k) end end,
-    -- back to Alt without SetModKey's side effects (master switch, chat line); the
-    -- search shortcut leaves Alt for its own default when it sat there
+    seg2 = { opts = BUTTONS, def = "LEFT",
+      get = function() return M.ModButton and M.ModButton("post") or "LEFT" end,
+      set = function(k) if M.SetModButton then M.SetModButton("post", k) end end },
+    -- back to Alt-left without SetModKey's side effects (master switch, chat line);
+    -- the search shortcut leaves Alt-left for its own default when it sat there
     reset = function()
-      cfg().modPost = nil
-      if M.ModKey and M.ModKey("search") == "ALT" then cfg().modSearch = nil end
+      cfg().modPost, cfg().modPostBtn = nil, nil
+      if M.ModKey and M.ModKey("search") == "ALT" and M.ModButton("search") == "LEFT" then cfg().modSearch = nil end
     end,
-    desc = "Click an item with this key to post its price card to chat. The other shortcut gives way when both want the same key.",
-    tags = { "alt click", "price check", "post to chat", "link price", "keybind" } },
-  { id = "keySearch", g = "ui", sec = "Click shortcuts", title = "Search item at the AH", kind = "seg", opts = KEYS, def = "SHIFT",
+    desc = "Click an item with this key and mouse button to post its price card to chat. The other shortcut gives way when both want the same click.",
+    tags = { "alt click", "price check", "post to chat", "link price", "keybind", "right click", "mouse button" } },
+  { id = "keySearch", g = "ui", sec = "Click shortcuts", title = "Open chart / search at the AH", kind = "seg", opts = KEYS, def = "SHIFT",
     sub = true, parent = "shortcuts", badge = "NEW",
     get = function() return M.ModKey and M.ModKey("search") or "SHIFT" end,
     set = function(k) if M.SetModKey then M.SetModKey("search", k) end end,
+    seg2 = { opts = BUTTONS, def = "LEFT",
+      get = function() return M.ModButton and M.ModButton("search") or "LEFT" end,
+      set = function(k) if M.SetModButton then M.SetModButton("search", k) end end },
     reset = function()
-      cfg().modSearch = nil
-      if M.ModKey and M.ModKey("post") == "SHIFT" then cfg().modPost = nil end
+      cfg().modSearch, cfg().modSearchBtn = nil, nil
+      if M.ModKey and M.ModKey("post") == "SHIFT" and M.ModButton("post") == "LEFT" then cfg().modPost = nil end
     end,
-    desc = "Click an item with this key to search it at the AH, or to open its chart from the AH.",
-    tags = { "shift click", "search", "auction search", "find item", "keybind" } },
+    desc = "In your bags, on a chat link or in the AH list this click opens the item's chart in Midas. On an item in Midas it searches the AH, or opens the chart. Alt with Right clashes with nothing in the game.",
+    tags = { "shift click", "search", "auction search", "find item", "keybind", "open chart", "chart from bags",
+      "ctrl right click", "right click", "mouse button" } },
   { id = "guide", g = "ui", sec = "Help", title = "Get started guide", kind = "button", btn = "Open tour",
     act = function() if M.ShowGuide then M.ShowGuide() end end,
     desc = "Six steps through the Midas workflow: scan, watchlist, Fair, offer book, alerts and your own trades.",
@@ -928,7 +938,12 @@ function M.BuildSettings(panel)
   function s.isChanged(o)
     if not (o.get and o.def ~= nil) or o.noReset or (o.hidden and o.hidden()) then return false end
     local ok, v = pcall(o.get)
-    return ok and v ~= o.def
+    if ok and v ~= o.def then return true end
+    if o.seg2 and o.seg2.get then
+      local ok2, v2 = pcall(o.seg2.get)
+      if ok2 and v2 ~= o.seg2.def then return true end
+    end
+    return false
   end
   function s.apply(o, v)
     if o.set then
@@ -954,6 +969,16 @@ function M.BuildSettings(panel)
     local cur = o.get and o.get()
     if cur == v then return end
     s.apply(o, v)
+    s.layout()
+  end
+  -- the row's second segment (the mouse button of a click shortcut)
+  function s.setValue2(o, v)
+    local o2 = o.seg2
+    if not o2 or (o2.get and o2.get()) == v then return end
+    if o2.set then
+      local ok, err = pcall(o2.set, v)
+      if not ok and geterrorhandler then geterrorhandler()(err) end
+    end
     s.layout()
   end
   function s.act(o, r)
@@ -1011,6 +1036,11 @@ function M.BuildSettings(panel)
     end
     if o.kind == "switch" then
       r.ctl = Switch(r, function(on) s.setValue(o, on) end)
+    elseif o.kind == "seg" and o.seg2 then
+      -- two segments side by side: the key, then the mouse button
+      r.ctl = CreateFrame("Frame", nil, r)
+      r.seg = T.Segment(r.ctl, o.opts, function(k) s.setValue(o, k) end)
+      r.seg2 = T.Segment(r.ctl, o.seg2.opts, function(k) s.setValue2(o, k) end)
     elseif o.kind == "seg" then
       r.seg = T.Segment(r, o.opts, function(k) s.setValue(o, k) end)
       r.ctl = r.seg.frame
@@ -1047,6 +1077,16 @@ function M.BuildSettings(panel)
   -- the control's size; slider and button controls lay out their parts here
   local function ctlSize(r, o, rowW)
     if o.kind == "switch" then return 34, 18 end
+    if o.kind == "seg" and r.seg2 then
+      local a, b = r.seg.frame, r.seg2.frame
+      local w1, h1 = a:GetWidth() or 120, a:GetHeight() or 24
+      local w2, h2 = b:GetWidth() or 70, b:GetHeight() or 24
+      a:ClearAllPoints(); a:SetPoint("LEFT", r.ctl, "LEFT", 0, 0)
+      b:ClearAllPoints(); b:SetPoint("LEFT", a, "RIGHT", 8, 0)
+      local w, h = w1 + 8 + w2, math.max(h1, h2)
+      r.ctl:SetSize(w, h)
+      return w, h
+    end
     if o.kind == "seg" then return r.ctl:GetWidth() or 120, r.ctl:GetHeight() or 24 end
     if o.kind == "slider" then
       local a = math.ceil(r.minL:GetStringWidth() or 0)
@@ -1095,6 +1135,7 @@ function M.BuildSettings(panel)
       r.ctl:Paint(false)
     elseif o.kind == "seg" then
       r.seg:Select(o.get())
+      if r.seg2 then r.seg2:Select(o.seg2.get()) end
     elseif o.kind == "slider" and not r.sl.dragging then
       local v = o.get()
       r.sl:Set(v); r.val:SetText(o.fmt(v))
