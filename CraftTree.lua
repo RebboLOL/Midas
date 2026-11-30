@@ -2826,6 +2826,40 @@ function M.RefreshCrafting()
   fillFoot(root, cc)
 end
 
+-- ===== Quick Scan on this tab (footer button, WoW Forever) ===================
+-- The crafts on screen with the materials of their recipe; with a recipe
+-- open, every item of its tree (the product and each material shown).
+if M.ScanSource then
+  M.ScanSource("Crafting", {
+    tip = "Scans the prices of the crafts on screen and their materials - with a recipe open, of every item in its tree (at most 500).",
+    shown = function() return M.CraftingOn() end,
+    keys = function()
+      local ids, seen = {}, {}
+      local function add(id)
+        id = tonumber(id)
+        if id and not seen[id] then seen[id] = true; ids[#ids + 1] = id end
+      end
+      if ct.id then
+        -- the same nodes the open view draws (the table opens every material)
+        local root = buildTree(ct.id, ct.view == "table" and {} or nil, MAX_NODES, ct.force)
+        local function walk(n)
+          add(n.id)
+          for _, c in ipairs(n.children or {}) do walk(c) end
+        end
+        walk(root)
+        return ids, { label = "Crafting", what = "items of this recipe" }
+      end
+      for _, r in ipairs(ct.topRows or {}) do
+        if r:IsShown() and r.id then
+          add(r.id)
+          local rec = firstRecipe(r.id)
+          for _, mt in ipairs((rec and rec.mats) or {}) do add(mt.id) end
+        end
+      end
+      return ids, { label = "Crafting", what = "crafting items", none = "Quick Scan: no crafts on screen." }
+    end })
+end
+
 -- ===== Sneak peek: the tree as a small card (Charts tab) ====================
 local function peekFrame()
   if ct.peek then return ct.peek end

@@ -7,8 +7,8 @@
 -- While the snapshot is slow (or on cooldown) a price scan reads every item's
 -- price from an empty browse search (see "Price scan" below); where that is not
 -- possible a quick scan fetches current prices for your own items. The
--- Watchlist tab's "Quick Scan" button runs that quick scan for the watchlist
--- alone, whenever the AH is open (M.WatchScan).
+-- footer's "Quick Scan" button runs that quick scan for the items of the open
+-- tab alone, whenever the AH is open (M.ItemsScan; M.WatchScan = watchlist).
 local ADDON, M = ...
 if not M.MODERN_AH then return end
 
@@ -158,7 +158,7 @@ local function quickProgress(q)
 end
 
 local function quickLabel(q)
-  return string.format(q.watch and "Watchlist %d/%d" or "Your items %d/%d", count(q.updated), #q.keys)
+  return string.format("%s %d/%d", q.watch and (q.label or "Watchlist") or "Your items", count(q.updated), #q.keys)
 end
 
 -- the Watchlist tab's button follows a running watchlist scan (UI.lua)
@@ -208,8 +208,21 @@ local function quickDone()
   if q.watch then
     M.scanning = false
     if M.ScanUIState then M.ScanUIState(false) end
-    M.Print(string.format("Quick Scan: today's prices for %d of %d watchlist items stored%s.", n, #q.keys, rest)
-      .. (q.gear > 0 and string.format(" %d weapons and armor are left out - the full scan prices them.", q.gear) or ""))
+    if q.single and #q.keys == 1 then
+      -- one item (Charts tab "Refresh item")
+      local nm = M.ItemName and M.ItemName(tostring(q.keys[1])) or tostring(q.keys[1])
+      if n > 0 then
+        M.Print("Quick Scan: today's price for " .. nm .. " stored.")
+      elseif gone > 0 then
+        M.Print("Quick Scan: " .. nm .. " is not listed right now - its chart keeps the last scan.")
+      else
+        M.Print("Quick Scan: the auction house sent no price for " .. nm .. " - please try again in a moment.")
+      end
+      return
+    end
+    M.Print(string.format("Quick Scan: today's prices for %d of %d %s stored%s.", n, #q.keys, q.what or "watchlist items", rest)
+      .. (q.gear > 0 and string.format(" %d weapons and armor are left out - the full scan prices them.", q.gear) or "")
+      .. (q.pets > 0 and string.format(" %d battle pets are left out too - the full scan prices them.", q.pets) or ""))
     return
   end
   local what = string.format("Quick scan: today's prices for %d of your items stored%s", n, rest)
@@ -360,14 +373,16 @@ local function onQuickItem(event, arg1)
   quickAdvance(q)
 end
 
--- opts.watch: the Watchlist tab's scan (opts.gear = gear items left out); it
--- asks for every item list a stack price needs, not just QUICK_FOLLOW of them
+-- opts.watch: a scan from the footer button (Watchlist or another tab; opts.gear
+-- = gear items left out, opts.label / opts.what / opts.single name it); it asks
+-- for every item list a stack price needs, not just QUICK_FOLLOW of them
 local function quickStart(keys, standalone, opts)
   opts = opts or {}
   passive = nil   -- the quick scan's own searches replace the list
   local q = { keys = keys, jobs = {}, updated = {}, listed = {}, readyWait = 0, fails = 0, t0 = time(),
               total = 0, doneN = 0, followN = 0, standalone = standalone and true or false,
-              watch = opts.watch and true or false, gear = opts.gear or 0,
+              watch = opts.watch and true or false, gear = opts.gear or 0, pets = opts.pets or 0,
+              label = opts.label, what = opts.what, single = opts.single and true or false,
               followMax = opts.watch and #keys or QUICK_FOLLOW }
   for i = 1, #keys, QUICK_BATCH do
     local ids = {}
@@ -408,7 +423,8 @@ end
 -- /midas quick (the automatic price / quick scan) does not switch it off.
 -- Stored as quick rows (M.CommitQuick): today's chart point for every item
 -- found, the rest of the market keeps its last scan. Returns true when it started.
-function M.WatchScan()
+-- the checks every button scan shares; true = it may start
+local function buttonScanReady()
   if not (AH.SearchForItemKeys and AH.GetBrowseResults) then
     M.Print("Quick Scan: this auction house does not answer item searches.")
     return false
@@ -421,6 +437,11 @@ function M.WatchScan()
     M.Print("Quick Scan: a scan is still running - try again once it is done.")
     return false
   end
+  return true
+end
+
+function M.WatchScan()
+  if not buttonScanReady() then return false end
   local keys, gear = M.WatchItemKeys()
   if #keys == 0 then
     M.Print(gear > 0 and "Quick Scan: your watchlist holds only weapons and armor - the full scan prices them."
@@ -428,6 +449,79 @@ function M.WatchScan()
     return false
   end
   return quickStart(keys, true, { watch = true, gear = gear })
+end
+
+-- ===== Tab scan: the footer button on every item tab ========================
+-- The same scan for the items the current tab is about (UI.lua M.TabScan asks
+-- the tab): the Watchlist rows on view, the crafts on screen with their
+-- materials, the item on the Charts tab ... `keys` are item keys or IDs in the
+-- tab's order; duplicates go, gear is counted and left out, at most WATCH_MAX.
+-- opts.label = progress bar label, opts.what = plural for the summary line,
+-- opts.single = one item ("Refresh item"), opts.none = line for an empty list.
+function M.ItemsScan(keys, opts)
+  opts = opts or {}
+  if not buttonScanReady() then return false end
+  local out, seen, gear, pets = {}, {}, 0, 0
+  for _, k in ipairs(keys or {}) do
+    local id = tonumber(k)
+    if not id then
+      if type(k) == "string" and k:find("^gr?:") then gear = gear + 1      -- gear base keys
+      elseif type(k) == "string" and k:find("^p:") then pets = pets + 1 end -- battle pets
+    elseif id > 0 and not seen[id] then
+      seen[id] = true
+      if isGear(id) then gear = gear + 1
+      elseif #out < WATCH_MAX then out[#out + 1] = id end
+    end
+  end
+  if #out == 0 then
+    if gear > 0 then
+      M.Print(opts.single and "Quick Scan: weapons and armor need the full scan (a search sees one random suffix only)."
+        or "Quick Scan: here are only weapons and armor - the full scan prices them.")
+    elseif pets > 0 then
+      M.Print("Quick Scan: battle pets need the full scan.")
+    else
+      M.Print(opts.none or "Quick Scan: no items to scan here.")
+    end
+    return false
+  end
+  return quickStart(out, true, { watch = true, gear = gear, pets = pets, label = opts.label or "Items",
+                                 what = opts.what or "items", single = opts.single })
+end
+
+-- What you hold, for the Net Worth tab: own auctions, then bags, bank and mail
+-- of every character in scope that this AH has listed before, most valuable
+-- first (item keys as strings).
+function M.HeldItemKeys()
+  local db, qty = M.db, {}
+  if not db then return {} end
+  local now = time()
+  for _, c in pairs(db.chars or {}) do
+    if type(c) == "table" and not c.dead and ((not M.CharInScope) or M.CharInScope(c)) then
+      if type(c.auctions) == "table" and c.auctionsTs and (now - c.auctionsTs) <= 48 * 3600 then
+        for k in pairs(c.auctions) do
+          local id = tonumber(k); if id then qty[id] = (qty[id] or 0) + 1 end
+        end
+      end
+      for _, part in ipairs({ "bags", "bank", "mail" }) do
+        if type(c[part]) == "table" then
+          for k, q in pairs(c[part]) do
+            local id = tonumber(k)
+            if id and type(q) == "number" then qty[id] = (qty[id] or 0) + q end
+          end
+        end
+      end
+    end
+  end
+  local list = {}
+  for id, q in pairs(qty) do
+    if M.GetSeries and M.GetSeries(tostring(id)) then
+      list[#list + 1] = { id = id, v = ((M.ItemValue and M.ItemValue(id)) or 0) * q }
+    end
+  end
+  table.sort(list, function(a, b) if a.v ~= b.v then return a.v > b.v end return a.id < b.id end)
+  local out = {}
+  for i, e in ipairs(list) do out[i] = tostring(e.id) end
+  return out
 end
 
 -- ===== Price scan: every item's price without the snapshot ===================

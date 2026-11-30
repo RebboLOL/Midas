@@ -9,12 +9,88 @@ local function angleNow()
   return (cfg and cfg.minimapAngle) or 198
 end
 
+-- Minimap shape. Square/corner minimaps (OneForAll, ElvUI, SexyMap, Leatrix,
+-- ...) answer the global GetMinimapShape(); LibDBIcon places its buttons from
+-- the same answer, so the coin runs along the same edge as theirs. Per
+-- quadrant (1 = bottom right, 2 = bottom left, 3 = top right, 4 = top left):
+-- true = round there (on the circle), false = square there (out along the
+-- diagonal, clamped to the edge, so the corners are reachable).
+local ROUND_Q = {
+  ["ROUND"]                 = { true,  true,  true,  true  },
+  ["SQUARE"]                = { false, false, false, false },
+  ["CORNER-TOPLEFT"]        = { false, false, false, true  },
+  ["CORNER-TOPRIGHT"]       = { false, false, true,  false },
+  ["CORNER-BOTTOMLEFT"]     = { false, true,  false, false },
+  ["CORNER-BOTTOMRIGHT"]    = { true,  false, false, false },
+  ["SIDE-LEFT"]             = { false, true,  false, true  },
+  ["SIDE-RIGHT"]            = { true,  false, true,  false },
+  ["SIDE-TOP"]              = { false, false, true,  true  },
+  ["SIDE-BOTTOM"]           = { true,  true,  false, false },
+  ["TRICORNER-TOPLEFT"]     = { false, true,  true,  true  },
+  ["TRICORNER-TOPRIGHT"]    = { true,  false, true,  true  },
+  ["TRICORNER-BOTTOMLEFT"]  = { true,  true,  false, true  },
+  ["TRICORNER-BOTTOMRIGHT"] = { true,  true,  true,  false },
+}
+
+local function minimapShape()
+  if type(GetMinimapShape) ~= "function" then return "ROUND" end
+  local ok, shape = pcall(GetMinimapShape)
+  return (ok and ROUND_Q[shape]) and shape or "ROUND"
+end
+M.MinimapShape = minimapShape
+
+-- LibDBIcon's button radius (5 unless an addon changed it), so the coin stays
+-- on the same line as the LibDBIcon buttons
+local function dbiRadius()
+  local ls = _G.LibStub
+  if type(ls) ~= "table" then return 5 end
+  local ok, lib = pcall(ls, "LibDBIcon-1.0", true)
+  local r = ok and type(lib) == "table" and lib.radius
+  return type(r) == "number" and r or 5
+end
+
+-- offset of the coin from the minimap's center for an angle (degrees)
+local function coinOffset(deg, shape)
+  local a = math.rad(deg)
+  local x, y = math.cos(a), math.sin(a)
+  if shape == "ROUND" then                     -- unchanged since 1.0
+    local r = (Minimap:GetWidth() * 0.5) + 6   -- just outside the minimap ring
+    return x * r, y * r
+  end
+  local pad = dbiRadius()
+  local w = (Minimap:GetWidth() * 0.5) + pad
+  local h = (Minimap:GetHeight() * 0.5) + pad
+  local q = 1
+  if x < 0 then q = q + 1 end
+  if y > 0 then q = q + 2 end
+  if ROUND_Q[shape][q] then return x * w, y * h end
+  local dw, dh = math.sqrt(2 * w * w) - 10, math.sqrt(2 * h * h) - 10
+  return math.max(-w, math.min(x * dw, w)), math.max(-h, math.min(y * dh, h))
+end
+M.MinimapCoinOffset = coinOffset
+
+local lastX, lastY                            -- where Midas itself put the coin
 local function updatePos()
   if not (btn and Minimap) then return end
-  local a = math.rad(angleNow())
-  local r = (Minimap:GetWidth() * 0.5) + 6     -- just outside the minimap ring
-  btn:SetPoint("CENTER", Minimap, "CENTER", math.cos(a) * r, math.sin(a) * r)
+  local x, y = coinOffset(angleNow(), minimapShape())
+  btn:SetPoint("CENTER", Minimap, "CENTER", x, y)
+  lastX, lastY = x, y
 end
+
+-- Re-place after the minimap changes shape or size (a square-map addon that
+-- loads after Midas, or a live toggle there). Only while the coin still sits
+-- where Midas put it: a button collector or a mover (SexyMap and the like,
+-- even with its own offset on the minimap) keeps it.
+local function refreshPos()
+  if not (btn and Minimap) or btn:GetParent() ~= Minimap then return end
+  local point, rel, _, x, y = btn:GetPoint(1)
+  if point ~= nil then
+    if point ~= "CENTER" or (rel ~= nil and rel ~= Minimap) then return end
+    if not (lastX and x and y and math.abs(x - lastX) < 0.01 and math.abs(y - lastY) < 0.01) then return end
+  end
+  updatePos()
+end
+M.RefreshMinimapPos = refreshPos
 
 -- ===== Tooltip content =======================================================
 function M.FillSellTooltip(tip)
@@ -134,6 +210,16 @@ function M.InitMinimap()
 
   updatePos()
   M.minimap = btn
+
+  -- square-map addons switch the shape with a new mask and often resize the
+  -- map; one more look a second after login catches a late GetMinimapShape
+  Minimap:HookScript("OnSizeChanged", refreshPos)
+  if Minimap.SetMaskTexture then
+    hooksecurefunc(Minimap, "SetMaskTexture", function()
+      if C_Timer then C_Timer.After(0, refreshPos) else refreshPos() end
+    end)
+  end
+  if C_Timer then C_Timer.After(1, refreshPos) end
 end
 
 -- Settings toggle: show/hide the button live, no /reload needed. Writes the

@@ -572,6 +572,7 @@ local function menuRow(i)
   r.x = T.Text(r, T.SIZE.tiny, "muted", T.FONT_MED); r.x:SetPoint("RIGHT", -24, 0); r.x:SetJustifyH("RIGHT")
   r.ar = T.Text(r, T.SIZE.body, nil, T.FONT_SEMI); r.ar:SetPoint("RIGHT", -10, 1); r.ar:SetText("\226\128\186")
   r:SetScript("OnEnter", function(self)
+    if self.inert then return end      -- greyed out: no hover light
     self.hl:Show()
     local c = self.col or C.text
     self.l:SetTextColor(c[1], c[2], c[3])
@@ -582,6 +583,7 @@ local function menuRow(i)
     self.l:SetTextColor(c[1], c[2], c[3])
   end)
   r:SetScript("OnClick", function(self)
+    if self.inert then return end      -- a greyed-out row of the action menu
     local fn = self.fn
     menu:Hide()
     if fn then fn() end
@@ -617,6 +619,9 @@ function M.ItemMenu(key)
   if M.HideCraftPeek then M.HideCraftPeek() end
   local id = baseId(key)
   local qc = M.ItemQualityColor(key)
+  -- the action menu shares this frame: icon and title back to the item layout
+  f.icon:Show()
+  f.title:ClearAllPoints(); f.title:SetPoint("LEFT", f.icon, "RIGHT", 7, 0); f.title:SetWidth(MENU_W - 44)
   f.title:SetText(M.ItemName(key)); f.title:SetTextColor(qc.r, qc.g, qc.b)
   f.icon:SetTexture((id and M.GetItemIcon and M.GetItemIcon(id)) or "Interface\\Icons\\INV_Misc_QuestionMark")
   f.key = key
@@ -642,7 +647,7 @@ function M.ItemMenu(key)
     r.dot:SetVertexColor(col[1], col[2], col[3], action and 0 or 1)
     r.ar:SetShown(not action)
     r.ar:SetTextColor(col[1], col[2], col[3])
-    r.fn = fn
+    r.fn, r.inert = fn, nil
     r:Show()
     y = y + ROW_H
   end
@@ -673,6 +678,58 @@ function M.ItemMenu(key)
   end
   f:SetHeight(y + 6)
   -- open under the cursor, the cursor resting on the title row
+  local x, cy = GetCursorPosition()
+  local sc = UIParent:GetEffectiveScale() or 1
+  f:ClearAllPoints()
+  f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", (x or 0) / sc - 14, (cy or 0) / sc + 8)
+  f:Show()
+  return f
+end
+
+-- A plain action menu in the same frame (the watchlist groups use it): a title
+-- and rows { label, extra, fn, on, color } or { sep = true }. `on` lights the
+-- dot (a switch that is on); a row without fn is greyed out and does nothing.
+function M.ActionMenu(title, rows)
+  local f = buildMenu()
+  for _, r in ipairs(f.rows) do r:Hide() end
+  for _, s in ipairs(f.seps) do s:Hide() end
+  GameTooltip:Hide()
+  if M.HideCraftPeek then M.HideCraftPeek() end
+  f.key = nil
+  f.icon:Hide()
+  f.title:ClearAllPoints(); f.title:SetPoint("TOPLEFT", 12, -11); f.title:SetWidth(MENU_W - 24)
+  f.title:SetText(title or ""); f.title:SetTextColor(T.Unpack(C.accent))
+  local y, n, ns = 32, 0, 0
+  local function sep()
+    ns = ns + 1
+    local s = menuSep(ns)
+    s:ClearAllPoints()
+    s:SetPoint("TOPLEFT", 8, -(y + 3)); s:SetPoint("TOPRIGHT", -8, -(y + 3))
+    y = y + 7
+  end
+  sep()
+  for _, d in ipairs(rows or {}) do
+    if d.sep then
+      sep()
+    else
+      n = n + 1
+      local r = menuRow(n)
+      r:ClearAllPoints()
+      r:SetPoint("TOPLEFT", 1, -y); r:SetPoint("TOPRIGHT", -1, -y)
+      local col = C[d.color or "text"] or C.text
+      r.inert = not d.fn
+      r.base = r.inert and C.muted or (d.color and col or C.sub)
+      r.col = r.inert and C.muted or col
+      r.l:SetText(d.label or ""); r.l:SetTextColor(T.Unpack(r.base))
+      r.x:SetText(d.extra or "")
+      r.dot:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], d.on and 1 or 0)
+      r.ar:Hide()
+      r.fn = d.fn
+      r:Show()
+      y = y + ROW_H
+    end
+  end
+  f:SetHeight(y + 6)
   local x, cy = GetCursorPosition()
   local sc = UIParent:GetEffectiveScale() or 1
   f:ClearAllPoints()

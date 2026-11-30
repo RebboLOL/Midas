@@ -818,9 +818,77 @@ end
 -- itemKey -> group name (absent = ungrouped); config.watchGroupFold remembers
 -- folded headers. Account-wide, like the list itself. An item keeps its group
 -- assignment even while off the list, so re-adding files it back in.
+-- Order: the array order is what the list shows. config.watchGroupSort = "az"
+-- keeps it sorted by name (new and renamed groups land in place); nil = manual,
+-- set by dragging a chip or header or by the group menu's Move rows.
+-- by name, case ignored (strcmputf8i also folds accented and non-Latin letters
+-- where the client has it); names that differ only in case stay in a fixed order
+local function groupLess(a, b)
+  if strcmputf8i then
+    local c = strcmputf8i(a, b)
+    if c ~= 0 then return c < 0 end
+  else
+    local la, lb = a:lower(), b:lower()
+    if la ~= lb then return la < lb end
+  end
+  return a < b
+end
+
+local function keepGroupOrder(cfg)
+  if cfg.watchGroupSort == "az" and cfg.watchGroups then table.sort(cfg.watchGroups, groupLess) end
+end
+
+local groupsChecked   -- A-Z applied once per session (groups an older version added)
 function M.WatchGroups()
   local cfg = M.db and M.db.config
+  if cfg and not groupsChecked then groupsChecked = true; keepGroupOrder(cfg) end
   return (cfg and cfg.watchGroups) or {}
+end
+
+function M.WatchGroupSortMode()
+  local cfg = M.db and M.db.config
+  return (cfg and cfg.watchGroupSort == "az") and "az" or "manual"
+end
+
+-- "az" sorts now and keeps it sorted; anything else = manual, the order stays as it is
+function M.SetWatchGroupSort(mode)
+  local cfg = M.db.config
+  if mode == "az" then
+    cfg.watchGroupSort = "az"
+    keepGroupOrder(cfg)
+  else
+    cfg.watchGroupSort = nil
+  end
+end
+
+-- move a group to position `to` (1 = top, clamped to the list). Moving by hand
+-- ends the A-Z order: the list keeps what you see. Returns changed, wasAZ.
+function M.WatchGroupMove(name, to)
+  local cfg = M.db.config
+  local gs = cfg.watchGroups or {}
+  local from
+  for i, g in ipairs(gs) do if g == name then from = i; break end end
+  if not from then return false end
+  to = math.floor(tonumber(to) or from)
+  if to < 1 then to = 1 elseif to > #gs then to = #gs end
+  if to == from then return false end
+  table.remove(gs, from)
+  table.insert(gs, to, name)
+  local wasAZ = cfg.watchGroupSort == "az"
+  cfg.watchGroupSort = nil
+  return true, wasAZ
+end
+
+-- items of a group that are on the list right now
+function M.WatchGroupCount(name)
+  local cfg = M.db and M.db.config
+  local of, watch = cfg and cfg.watchGroupOf, M.db and M.db.watch
+  if not (of and watch) then return 0 end
+  local n = 0
+  for k, g in pairs(of) do
+    if g == name and watch[k] == true then n = n + 1 end
+  end
+  return n
 end
 
 -- cut to at most n bytes without splitting a multi-byte (e.g. Chinese) character
@@ -842,6 +910,7 @@ function M.WatchGroupAdd(name)
     if g:lower() == name:lower() then return false end
   end
   table.insert(cfg.watchGroups, name)
+  keepGroupOrder(cfg)
   return true
 end
 
@@ -861,6 +930,7 @@ function M.WatchGroupRename(old, new)
       if cfg.watchGroupFold and cfg.watchGroupFold[old] then
         cfg.watchGroupFold[old] = nil; cfg.watchGroupFold[new] = true
       end
+      keepGroupOrder(cfg)
       return true
     end
   end

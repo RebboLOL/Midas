@@ -1,5 +1,10 @@
 # Midas – Changelog
 
+## 1.3.11 – 2026-11-30
+- **Quick Scan: for the open tab (WoW Forever).** The Quick Scan button scans only the items of the tab you are on, from the crafts on screen to what you hold and your trades, and refreshes the shown item on the Charts tab.
+- **Watchlist: group order and group menu.** Drag a group chip or header to reorder, or right-click it to rename, move, sort A–Z or delete the group.
+- **Minimap: the coin follows square minimaps.** On a square minimap the Midas coin now sits along its edge like the other minimap buttons.
+
 ## 1.3.10 – 2026-11-29
 - **Click shortcuts: right mouse button, and outside Midas.** Each shortcut now has a key and a mouse button in Settings > Interface, and both work on items in your bags, on chat links, in the auction house list and at a vendor: post the price card, or open the item's chart in Midas.
 - **Help: a searchable Help tab.** Ten topics explain the workflow, every slash command and click and the usual fixes, the search also finds matching settings, and a click puts a command into your chat box.

@@ -85,6 +85,70 @@ local function GoChart(key)
   if M.Go then M.Go("chart", key) else M.SetChartKey(key); M.SelectTab(TAB.Charts) end
 end
 
+-- ===== Quick Scan per tab (footer button, WoW Forever) =======================
+-- Each item tab says which items its Quick Scan covers:
+--   M.ScanSource(tabName, { btn = button text (default "Quick Scan"),
+--     tip = first tooltip line, shown = cheap check (nil = always),
+--     keys = function() -> item keys or IDs, opts for M.ItemsScan })
+-- keys runs only on the click. Tabs without an entry show no button.
+M.scanSources = M.scanSources or {}
+function M.ScanSource(tab, entry) M.scanSources[tab] = entry end
+
+-- the click: the open tab's items into ScannerModern's M.ItemsScan
+function M.TabScan()
+  local e = M.scanSources[TABS[M.curTab or 1]]
+  if not (e and M.ItemsScan) then return false end
+  local keys, o = e.keys()
+  return M.ItemsScan(keys or {}, o)
+end
+
+M.ScanSource("Start", {
+  tip = "Scans the prices of your items: your auctions, price alerts, watchlist and the stock in your bags, bank and mail (at most 200).",
+  keys = function()
+    return (M.QuickItemKeys and M.QuickItemKeys()) or {},
+      { label = "Your items", what = "items", none = "Quick Scan: no items of yours to scan yet." }
+  end })
+
+-- the item keys of the rows shown under `root` (rows keep the item in .key;
+-- character keys and other labels are no item keys and drop out)
+local function shownItemKeys(root, out, depth)
+  out, depth = out or {}, depth or 0
+  if not root or depth > 6 or not root.GetChildren then return out end
+  for _, c in ipairs({ root:GetChildren() }) do
+    if c.IsShown and c:IsShown() then
+      local k = c.key
+      if k ~= nil and (tonumber(k) or (type(k) == "string" and (k:find("^gr?:") or k:find("^p:")))) then
+        out[#out + 1] = k
+      end
+      shownItemKeys(c, out, depth + 1)
+    end
+  end
+  return out
+end
+
+M.ScanSource("Net Worth", {
+  tip = "Scans the prices of what you hold: your auctions and the stock in bags, bank and mail of every character in net worth, most valuable first (at most 500). In a breakdown (a character, an asset class, what moved) the items listed there; with one item opened, just that item.",
+  keys = function()
+    local w = M.wealth or {}
+    local iw = w.itemWorth
+    if iw and iw:IsShown() and iw.key then return { iw.key }, { label = "Item", single = true } end
+    -- an open breakdown: the items on its rows (most specific first)
+    for _, v in ipairs({ w.moversView, w.classView, w.itemView }) do
+      if v and v:IsShown() then
+        local ks = shownItemKeys(v)
+        if #ks > 0 then return ks, { label = "Net Worth", what = "items listed here" } end
+      end
+    end
+    return (M.HeldItemKeys and M.HeldItemKeys()) or {},
+      { label = "Net Worth", what = "items you hold", none = "Quick Scan: none of your items has market data yet." }
+  end })
+
+M.ScanSource("Charts", {
+  btn = "Refresh item",
+  tip = "Scans the current price of the item in the chart.",
+  shown = function() return M.chartKey ~= nil end,
+  keys = function() return { M.chartKey }, { label = "Item", single = true } end })
+
 -- ===== Build ================================================================
 function M.EnsureUI()
   if M.frame then return end
@@ -334,33 +398,59 @@ function M.EnsureUI()
       "Runs a full auction-house scan and stores today's lowest buyout and quantity per item in your permanent archive.",
       "Works only while the auction house is open; full (GetAll) scans are rate-limited by the server to roughly one per 15 minutes." })
   end
-  -- Watchlist tab only, left of Scan AH (WoW Forever): "Quick Scan" prices
-  -- just the watchlist items (ScannerModern M.WatchScan) - no full scan, no
-  -- cooldown. The Classic AH has no item search for it: no button there.
+  -- left of Scan AH (WoW Forever): "Quick Scan" prices just the items the open
+  -- tab is about (M.TabScan asks the tab's M.ScanSource entry; ScannerModern
+  -- M.ItemsScan) - no full scan, no cooldown. Tabs without items (Ledger,
+  -- Settings, Help) show no button. The Classic AH has no item search: no button there.
   local qsBtn
-  if M.WatchScan then
+  local qsTip = { "", "", title = "Quick Scan" }   -- title and lines follow the tab
+  if M.ItemsScan then
     qsBtn = T.Button(f, "Quick Scan", 100, 22)
     qsBtn:SetPoint("RIGHT", scanBtn, "LEFT", -8, 0)
-    qsBtn:SetScript("OnClick", function() M.WatchScan(); M.RefreshUI() end)
+    qsBtn:SetScript("OnClick", function() M.TabScan(); M.RefreshUI() end)
     qsBtn:Hide()
-    if T.HelpTip then
-      T.HelpTip(qsBtn, "Quick Scan", {
-        "Scans only the prices of your watchlist items - in seconds and without the full scan's 15-minute cooldown. Works while the auction house is open.",
-        "The prices become today's chart point of each item; every other item keeps its last scan. Weapons and armor are left out (a search sees one random suffix only) - the full scan prices them." })
-    end
-    -- the button follows a running watchlist scan (ScannerModern watchState)
+    -- like T.HelpTip, but read on every hover
+    qsBtn:HookScript("OnEnter", function(self)
+      GameTooltip:SetOwner(self, "ANCHOR_RIGHT")
+      GameTooltip:SetMinimumWidth(300)
+      GameTooltip:AddLine(qsTip.title or "Quick Scan", C.accent[1], C.accent[2], C.accent[3])
+      for _, ln in ipairs(qsTip) do
+        if ln ~= "" then GameTooltip:AddLine(ln, C.sub[1], C.sub[2], C.sub[3], true) end
+      end
+      GameTooltip:Show()
+    end)
+    qsBtn:HookScript("OnLeave", function()
+      GameTooltip:SetMinimumWidth(0)
+      GameTooltip:Hide()
+    end)
+    -- the button follows a running button scan (ScannerModern watchState)
     M.WatchScanState = function(on)
-      qsBtn.text:SetText(on and "Scanning\226\128\166" or "Quick Scan")
+      qsBtn._busy = on and true or nil
+      qsBtn.text:SetText(on and "Scanning\226\128\166" or (qsBtn._label or "Quick Scan"))
     end
   end
   -- quiet community link left of the scan button(s): muted, accent on hover,
   -- click opens the copy box; the tab hint stops short of it
   local dc = T.Text(f, T.SIZE.tiny, "muted", T.FONT_MED)
   dc:SetPoint("RIGHT", scanBtn, "LEFT", -14, 0)
-  -- Quick Scan shows on the Watchlist tab only; the link moves left of it there
+  -- Quick Scan shows on the tabs with a scan source; the link moves left of it there
   M.UpdateWatchScanBtn = function()
     if not qsBtn then return end
-    local on = (M.curTab == TAB.Watchlist)
+    local e = M.scanSources[TABS[M.curTab or 1]]
+    local on = false
+    if e then
+      local ok, sh = pcall(function() return (not e.shown) or e.shown() end)
+      on = ok and sh and true or false
+    end
+    if on then
+      qsBtn._label = e.btn or "Quick Scan"
+      if not qsBtn._busy then qsBtn.text:SetText(qsBtn._label) end
+      qsTip.title = qsBtn._label
+      qsTip[1] = (e.tip or "")
+      qsTip[2] = "Works while the auction house is open, in seconds and without the full scan's 15-minute cooldown. "
+        .. "The prices become today's chart point of each item; every other item keeps its last scan. "
+        .. "Weapons and armor are left out (a search sees one random suffix only) - the full scan prices them."
+    end
     qsBtn:SetShown(on)
     dc:ClearAllPoints()
     dc:SetPoint("RIGHT", on and qsBtn or scanBtn, "LEFT", -14, 0)
@@ -474,14 +564,13 @@ function M.RefreshUI()
   end
   local t = M.curTab
   if M.UpdateChartToggles then M.UpdateChartToggles() end
-  if M.UpdateWatchScanBtn then M.UpdateWatchScanBtn() end
   local hint = "/midas scan to update   \194\183   /midas help lists every command"
   if t == TAB.Start and M.db and M.db.config and M.db.config.homeView == "classic" then
     hint = "click a card for its tab   \194\183   right-click an item to watch it   \194\183   alt: post stats to chat"
   elseif t == TAB.Start then
     hint = "click an item for its chart   \194\183   right-click: watch / unwatch   \194\183   hover a card title for how it is computed"
   elseif t == TAB.Watchlist then
-    hint = "\"+ group\" creates a section   \194\183   drag a row onto a group   \194\183   right-click removes   \194\183   header: right-click renames, shift-click deletes"
+    hint = "\"+ group\" creates a section   \194\183   drag a row onto a group   \194\183   right-click removes   \194\183   group: drag to reorder, right-click for its menu"
   elseif t == TAB["Net Worth"] then
     hint = "account-wide assets (gold + item value)   \194\183   click a chart day or a character for details   \194\183   right-click an item: all its pages"
   elseif t == TAB.Trades then
@@ -511,6 +600,8 @@ function M.RefreshUI()
   elseif t == TAB.Settings and M.RefreshSettings then M.RefreshSettings()
   elseif t == TAB.Help and M.RefreshHelp then M.RefreshHelp()
   elseif t == TAB.Charts and M.RefreshCharts then M.RefreshCharts() end
+  -- after the tab refresh: the Charts tab picks its first item there
+  if M.UpdateWatchScanBtn then M.UpdateWatchScanBtn() end
   -- floating drill-downs re-read their numbers too: the tab refreshers above
   -- only cover the base views (RefreshCharts already re-targets an open
   -- offer book), everything below keeps its own context and just re-fills
@@ -1954,26 +2045,54 @@ StaticPopupDialogs["MIDAS_WATCH_GROUP"] = {
   EditBoxOnEscapePressed = function(self) self:GetParent():Hide() end,
 }
 
--- small label that follows the cursor while a watchlist row is dragged
+-- delete a watchlist group (group menu); the items stay on the list
+StaticPopupDialogs["MIDAS_WATCH_GROUP_DEL"] = {
+  text = "Delete the watchlist group \"%s\"?\n%s", button1 = "Delete", button2 = CANCEL,
+  timeout = 0, whileDead = true, hideOnEscape = true, preferredIndex = 3,
+  OnAccept = function(self)
+    if self.data and self.data.cb then self.data.cb() end
+  end,
+}
+
+-- small label that follows the cursor while a watchlist row is dragged;
+-- `tick` (optional) runs every frame with the label, e.g. to say where a
+-- dragged group would land
+-- `onLost` runs when the drag ended without OnDragStop (a refresh hid the
+-- dragged row): the mouse button has been up for a moment, so the label goes.
 local dragGhost
-local function dragGhostShow(txt)
+local function dragGhostShow(txt, tick, onLost)
   if not dragGhost then
     dragGhost = CreateFrame("Frame", nil, UIParent)
     dragGhost:SetFrameStrata("TOOLTIP")
     dragGhost:SetSize(10, 14)
     dragGhost.fs = T.Text(dragGhost, T.SIZE.small, "text", T.FONT_MED)
     dragGhost.fs:SetPoint("LEFT")
-    dragGhost:SetScript("OnUpdate", function(self)
+    dragGhost:SetScript("OnUpdate", function(self, el)
+      -- a normal drop hides the label in OnDragStop first; only a lost drag gets here
+      if IsMouseButtonDown and not IsMouseButtonDown("LeftButton") then
+        self.up = (self.up or 0) + (el or 0)
+        if self.up > 0.3 then
+          local f = self.onLost
+          self.tick, self.onLost, self.up = nil, nil, 0
+          self:Hide()
+          if f then f() end
+          return
+        end
+      else
+        self.up = 0
+      end
       local x, y = GetCursorPosition()
       local s = UIParent:GetEffectiveScale()
       self:ClearAllPoints()
       self:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", x / s + 14, y / s - 8)
+      if self.tick then self.tick(self) end
     end)
   end
+  dragGhost.tick, dragGhost._txt, dragGhost.onLost, dragGhost.up = tick, txt, onLost, 0
   dragGhost.fs:SetText(txt or "")
   dragGhost:Show()
 end
-local function dragGhostHide() if dragGhost then dragGhost:Hide() end end
+local function dragGhostHide() if dragGhost then dragGhost.tick, dragGhost.onLost = nil, nil; dragGhost:Hide() end end
 
 -- Builds a search + sortable table + detail card on the panel; returns its state.
 local function CreateRankTab(panel, opts)
@@ -2008,7 +2127,8 @@ local function CreateRankTab(panel, opts)
     if T.HelpTip then
       T.HelpTip(grpBtn, "Watchlist groups", {
         "Creates a named section in the watchlist. Drag a row onto a group chip (above the table), a group header or one of its items to file it there; drop it on UNGROUPED to file it out.",
-        "Clicking a chip filters the list to that group (click again for all). Click a header to fold the group, right-click renames it, shift-click deletes it - the items always stay on the list." })
+        "Drag a chip or a group header onto another group to change the order. Right-click a chip or header to rename, move or delete the group, or to keep all groups sorted A-Z - the items always stay on the list.",
+        "Clicking a chip filters the list to that group (click again for all); clicking a header folds the group." })
     end
   end
   local count = T.Text(panel, T.SIZE.small, "muted")
@@ -2245,7 +2365,10 @@ local function CreateRankTab(panel, opts)
   -- (watchlist views only): click a chip to FILTER the list to that group
   -- (click again to clear), drag a row onto one to FILE it there. UNGROUPED
   -- filters/files the rest. Hidden in the browse and removed views.
+  -- A chip or header dragged onto another group moves the group; right-click
+  -- opens the group menu (both defined below, once the rows exist).
   local chipBar, updateChips
+  local groupMenu, groupDragStart, groupDragStop, groupHint, groupDelete
   if opts.groups then
     chipBar = CreateFrame("Frame", nil, panel)
     chipBar:SetPoint("TOPLEFT", 0, -26)
@@ -2292,10 +2415,23 @@ local function CreateRankTab(panel, opts)
           c.bg:SetAllPoints()
           c.fs = T.Text(c, T.SIZE.small, "text", T.FONT_MED)
           c.fs:SetPoint("CENTER")
-          c:SetScript("OnClick", function()
+          c:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+          c:SetScript("OnClick", function(_, mouse)
+            if mouse == "RightButton" then
+              if groupMenu then groupMenu(c.group) end
+              return
+            end
             st.groupFilter = (st.groupFilter ~= c.fkey) and c.fkey or nil
             st.Refresh()
           end)
+          -- drag a group chip onto another chip (or header) to reorder
+          c:RegisterForDrag("LeftButton")
+          c:SetScript("OnDragStart", function()
+            if c.group and groupDragStart then groupDragStart(c.group) end
+          end)
+          c:SetScript("OnDragStop", function() if groupDragStop then groupDragStop() end end)
+          c:SetScript("OnEnter", function() if c.group and groupHint then groupHint(c, c.group, true) end end)
+          c:SetScript("OnLeave", function() GameTooltip:Hide() end)
           chipBar.chips[i] = c
         end
         c.group, c.fkey = group, fkey
@@ -2327,6 +2463,181 @@ local function CreateRankTab(panel, opts)
   end
 
   local rows = {}
+
+  -- ===== group order + group menu (watchlist) =================================
+  -- A dragged group (chip or header) takes the place of the group it is dropped
+  -- on - its chip, header or one of its rows; UNGROUPED and "+ new group" mean
+  -- the bottom. A gold box marks the target, the label says where it lands.
+  if opts.groups then
+    local function groupList() return (M.WatchGroups and M.WatchGroups()) or {} end
+    local function groupIndex(g)
+      for i, v in ipairs(groupList()) do if v == g then return i end end
+    end
+    local function onAZEnd(wasAZ)
+      if wasAZ then M.Print("Watchlist groups: your own order now - sorting A-Z is off.") end
+    end
+    -- the drop target under the cursor: index, frame
+    local function groupDropTarget()
+      local n = #groupList()
+      if chipBar and chipBar:IsShown() then
+        for _, c in ipairs(chipBar.chips) do
+          if c:IsShown() and c:IsMouseOver() then return (c.group and groupIndex(c.group)) or n, c end
+        end
+      end
+      for _, b in ipairs(rows) do
+        if b:IsShown() and b:IsMouseOver() then
+          if b.isHeader then return (b.group and groupIndex(b.group)) or n, b
+          elseif b.isAddGroup then return n, b
+          elseif b.key then
+            local of = M.db.config.watchGroupOf
+            local g = of and of[b.key]
+            return (g and groupIndex(g)) or n, b
+          end
+          return nil
+        end
+      end
+    end
+    local dropMark = CreateFrame("Frame", nil, panel)
+    dropMark:SetFrameLevel((panel:GetFrameLevel() or 1) + 20)
+    dropMark.tex = dropMark:CreateTexture(nil, "OVERLAY")
+    dropMark.tex:SetAllPoints()
+    dropMark.tex:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.22)
+    dropMark:Hide()
+    -- where the dragged group would land, as words (nil = it stays)
+    local function landing(g, to)
+      local gs = groupList()
+      local from = groupIndex(g)
+      if not to or not from or to == from then return nil end
+      if to == 1 then return "to the top" end
+      if to == #gs then return "to the bottom" end
+      if to < from then return "before " .. gs[to] end
+      return "after " .. gs[to]
+    end
+    local function groupDragTick(ghost)
+      local g = st._dragGroup
+      if not g then return end
+      local to, fr = groupDropTarget()
+      local where = landing(g, to)
+      local txt = where and (g .. "  \226\128\186  " .. where) or g
+      if ghost._txt ~= txt then ghost._txt = txt; ghost.fs:SetText(txt) end
+      if where and fr then
+        if dropMark._on ~= fr then
+          dropMark._on = fr
+          dropMark:ClearAllPoints()
+          dropMark:SetPoint("TOPLEFT", fr, "TOPLEFT", 0, 0)
+          dropMark:SetPoint("BOTTOMRIGHT", fr, "BOTTOMRIGHT", 0, 0)
+        end
+        dropMark:Show()
+      else
+        dropMark._on = nil
+        dropMark:Hide()
+      end
+    end
+    groupDragStart = function(g)
+      if not g or not groupIndex(g) then return end
+      GameTooltip:Hide()
+      st._dragGroup = g
+      dragGhostShow(g, groupDragTick, function()
+        st._dragGroup = nil
+        dropMark._on = nil
+        dropMark:Hide()
+      end)
+    end
+    groupDragStop = function()
+      local g = st._dragGroup
+      st._dragGroup = nil
+      dragGhostHide()
+      dropMark._on = nil
+      dropMark:Hide()
+      if not g then return end
+      local to = groupDropTarget()
+      if not to then return end
+      local ok, wasAZ = M.WatchGroupMove(g, to)
+      if ok then onAZEnd(wasAZ); st.Refresh() end
+    end
+    -- a closed window never gets OnDragStop (ESC during a drag): drop the drag
+    -- state with the panel, so a later drag does not move a stale group
+    panel:HookScript("OnHide", function()
+      st._dragGroup, st._dragKey, st._dragAdd = nil, nil, nil
+      dragGhostHide()
+      dropMark._on = nil
+      dropMark:Hide()
+    end)
+    -- hover hint on a group chip / header: what a click, a drag and a right-click do
+    groupHint = function(owner, g, isChip)
+      if st._dragGroup or st._dragKey then return end   -- not while something is dragged onto it
+      local n = M.WatchGroupCount and M.WatchGroupCount(g) or 0
+      GameTooltip:SetOwner(owner, "ANCHOR_TOP")
+      GameTooltip:SetText(g .. "  (" .. n .. ")", 1, 1, 1)
+      GameTooltip:AddLine((isChip and "Click to show only this group. " or "Click to fold or unfold. ")
+        .. "Drag onto another group to move it there. Right-click to rename, move, sort or delete.",
+        0.82, 0.85, 0.92, true)
+      GameTooltip:Show()
+    end
+    local function newGroup()
+      StaticPopup_Show("MIDAS_WATCH_GROUP", "New watchlist group:", nil, {
+        cb = function(txt) if M.WatchGroupAdd and M.WatchGroupAdd(txt) then st.Refresh() end end })
+    end
+    local function sortRow()
+      local az = M.WatchGroupSortMode and M.WatchGroupSortMode() == "az"
+      return { label = "Keep groups sorted A\226\128\147Z", extra = az and "on" or "off", on = az,
+               fn = function() M.SetWatchGroupSort(az and "manual" or "az"); st.Refresh() end }
+    end
+    -- right-click on a chip or header; nil = UNGROUPED (new group + the order switch)
+    groupMenu = function(g)
+      if not M.ActionMenu then return end
+      GameTooltip:Hide()
+      if not g then
+        M.ActionMenu("UNGROUPED", {
+          { label = "New group\226\128\166", fn = newGroup },
+          { sep = true }, sortRow() })
+        return
+      end
+      local i = groupIndex(g)
+      if not i then return end
+      local last = #groupList()
+      local function move(to)
+        if to == i or to < 1 or to > last then return nil end
+        return function()
+          local ok, wasAZ = M.WatchGroupMove(g, to)
+          if ok then onAZEnd(wasAZ); st.Refresh() end
+        end
+      end
+      local n = M.WatchGroupCount and M.WatchGroupCount(g) or 0
+      local nTxt = (n == 0 and "empty") or (n .. (n == 1 and " item stays" or " items stay"))
+      M.ActionMenu(g, {
+        { label = "Rename\226\128\166", fn = function()
+            StaticPopup_Show("MIDAS_WATCH_GROUP", "Rename group:", nil, {
+              prefill = g,
+              cb = function(txt) if M.WatchGroupRename and M.WatchGroupRename(g, txt) then st.Refresh() end end })
+          end },
+        { sep = true },
+        { label = "Move up", fn = move(i - 1) },
+        { label = "Move down", fn = move(i + 1) },
+        { label = "Move to top", fn = move(1) },
+        { label = "Move to bottom", fn = move(last) },
+        { sep = true },
+        sortRow(),
+        { sep = true },
+        { label = "Delete group", extra = nTxt, color = "red", fn = function() groupDelete(g) end },
+      })
+    end
+    -- delete asks first (menu and shift-click on a header); the items stay on the list
+    groupDelete = function(g)
+      if not g or not groupIndex(g) then return end
+      local n = M.WatchGroupCount and M.WatchGroupCount(g) or 0
+      local what = (n == 0) and "It has no items."
+        or ("Its " .. n .. (n == 1 and " item stays" or " items stay") .. " on the watchlist, under UNGROUPED.")
+      StaticPopup_Show("MIDAS_WATCH_GROUP_DEL", g, what, {
+        cb = function()
+          if M.WatchGroupDelete and M.WatchGroupDelete(g) then
+            M.Print("Watchlist group removed - its items stay on the list.")
+            st.Refresh()
+          end
+        end })
+    end
+  end
+
   local function mkRow(r)
     local btn = CreateFrame("Button", nil, panel)
     btn:SetSize(672, CH_ROWH); btn:SetPoint("TOPLEFT", 0, -50 - TOP_OFF - (r - 1) * CH_ROWH)
@@ -2343,7 +2654,10 @@ local function CreateRankTab(panel, opts)
     for i, d in ipairs(CH_COLS) do fs[i] = cell(btn, cx, -3, d.w, d.just, T.SIZE.body); cx = cx + d.w + 4 end
     btn.fs = fs
     btn:EnableMouseWheel(true); btn:SetScript("OnMouseWheel", onWheel)
-    btn:SetScript("OnEnter", function() if btn.key then M.FillChartCard(card, btn.key); ShowItemTip(btn.key) end end)
+    btn:SetScript("OnEnter", function()
+      if btn.key then M.FillChartCard(card, btn.key); ShowItemTip(btn.key)
+      elseif btn.isHeader and btn.group and groupHint then groupHint(btn, btn.group, false) end
+    end)
     btn:SetScript("OnLeave", HideTip)
     btn:SetScript("OnClick", function(_, mouse)
       if btn.isAddGroup then
@@ -2354,18 +2668,11 @@ local function CreateRankTab(panel, opts)
         return
       end
       if btn.isHeader then
-        if mouse == "RightButton" and btn.group then
-          local old = btn.group
-          StaticPopup_Show("MIDAS_WATCH_GROUP", "Rename group:", nil, {
-            prefill = old,
-            cb = function(txt)
-              if M.WatchGroupRename and M.WatchGroupRename(old, txt) then st.Refresh() end
-            end })
+        if mouse == "RightButton" then
+          -- the group menu: rename, move, sort A-Z, delete (UNGROUPED: new group, sort)
+          if groupMenu then groupMenu(btn.group) end
         elseif IsShiftKeyDown() and btn.group then
-          if M.WatchGroupDelete and M.WatchGroupDelete(btn.group) then
-            M.Print("Watchlist group removed - its items stay on the list.")
-            st.Refresh()
-          end
+          if groupDelete then groupDelete(btn.group) end   -- asks first, like the menu
         else
           local cfg2 = M.db.config
           cfg2.watchGroupFold = cfg2.watchGroupFold or {}
@@ -2384,13 +2691,19 @@ local function CreateRankTab(panel, opts)
     -- drag a watchlist row onto a group header, one of its rows, or a drop
     -- chip (the chips appear while dragging - the search view has no headers).
     -- Dragging a "+ item" search result adds it to the list on the way in.
+    -- A group header dragged onto another group moves the whole group.
     btn:RegisterForDrag("LeftButton")
     btn:SetScript("OnDragStart", function()
+      if opts.groups and btn.isHeader and btn.group and groupDragStart then
+        groupDragStart(btn.group); return
+      end
       if not opts.groups or not btn.key or st.showAll or st.showRemoved then return end
+      st._dragGroup = nil   -- never let a lost group drag ride along on an item drag
       st._dragKey, st._dragAdd = btn.key, btn.addable
-      dragGhostShow(M.ItemName(btn.key))
+      dragGhostShow(M.ItemName(btn.key), nil, function() st._dragKey, st._dragAdd = nil, nil end)
     end)
     btn:SetScript("OnDragStop", function()
+      if st._dragGroup then groupDragStop(); return end
       dragGhostHide()
       local key, wasAdd = st._dragKey, st._dragAdd
       st._dragKey, st._dragAdd = nil, nil
@@ -2525,6 +2838,15 @@ local function CreateRankTab(panel, opts)
       for i = 1, math.min(#extra, 15) do pick[i] = extra[i] end
       table.sort(pick, rowLess)
       for i = 1, #pick do sorted[#sorted + 1] = pick[i] end
+    end
+    -- what the footer's Quick Scan covers here: the list as filtered right now
+    -- (group chip, search with its "+ item" finds, browse or removed view),
+    -- before the sections fold - read on the click (M.ScanSource in BuildWatch)
+    if opts.groups then
+      st.scanList = sorted
+      st.scanWhat = (removedView and "recently removed items") or (browseView and "items of the list")
+        or (q and "matching items") or (gFilter == "~rest" and "ungrouped items")
+        or (gFilter and ("items in " .. gFilter)) or "watchlist items"
     end
     -- watchlist groups: the plain view folds into ordered sections (own groups
     -- first, the rest under UNGROUPED); searching shows the flat list. "+ new
@@ -2707,6 +3029,28 @@ function M.BuildWatch(panel)
     emptyText   = "Watchlist is empty - type a name above to add items",
   })
   M.RefreshWatch = st.Refresh
+  -- Quick Scan: the rows on view (whole watchlist, or the open group / search / view)
+  M.ScanSource("Watchlist", {
+    tip = "Scans the prices of the items listed here: the whole watchlist, or just the group, search or view you have open (at most 500). With the price alerts open, the items with an alert.",
+    keys = function()
+      local ks = {}
+      -- the price-alert list drawn over the table: its items
+      if M.alertsView and M.alertsView:IsShown() then
+        local al = M.db and M.db.alerts and M.RealmKey and M.db.alerts[M.RealmKey()]
+        for k, a in pairs(al or {}) do
+          if type(a) == "table" and (a.below or a.above) then ks[#ks + 1] = k end
+        end
+        table.sort(ks, function(a, b) return tostring(a) < tostring(b) end)
+        return ks, { label = "Alerts", what = "items with price alerts", none = "Quick Scan: no price alerts on this realm." }
+      end
+      for _, e in ipairs(st.scanList or {}) do
+        if e.key then ks[#ks + 1] = e.key; if #ks >= 2000 then break end end
+      end
+      local what = st.scanWhat or "watchlist items"
+      return ks, { label = "Watchlist", what = what,
+        none = (what == "watchlist items") and "Quick Scan: your watchlist is empty - add items first."
+          or "Quick Scan: no items in this view." }
+    end })
   -- jump straight into the all-items browse (what's-new)
   M.OpenBrowse = function()
     st.showAll, st.showRemoved = true, nil
@@ -2861,6 +3205,19 @@ function M.BuildTrades(panel)
                logSort = { field = "ts", asc = false },
                expanded = {} }   -- By-Item rows the user has clicked open
   M.tradeView = st.view
+
+  -- Quick Scan: the items of the list on view (History or By Item, as filtered)
+  M.ScanSource("Trades", {
+    tip = "Scans the prices of the items in the list: History or By Item, with your search and profession filter (at most 500).",
+    keys = function()
+      local ks = {}
+      if st.view == "item" then
+        for _, e in ipairs(st.itemList or {}) do if e.s and e.s.id then ks[#ks + 1] = e.s.id end end
+      else
+        for _, r in ipairs(st.logData or {}) do if r.id then ks[#ks + 1] = r.id end end
+      end
+      return ks, { label = "Trades", what = "traded items", none = "Quick Scan: no items in this list." }
+    end })
 
   -- view toggle (segmented), top-left of the panel
   local seg = T.Segment(panel, {
@@ -7100,6 +7457,8 @@ function M.RefreshCharts()
     M.chartMeta:SetText("")
     M.chartSignal:SetText(""); M.chartLine1:SetText(""); M.chartLine2:SetText("")
   end
+  -- a click in the chart list refreshes only this tab: "Refresh item" follows
+  if M.curTab == TAB.Charts and M.UpdateWatchScanBtn then M.UpdateWatchScanBtn() end
 end
 
 -- ===== What's new: a one-time spotlight for bigger features =================

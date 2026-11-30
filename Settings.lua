@@ -277,6 +277,12 @@ local OPTS = {
     end,
     desc = "About 80 proven items for a new install. Off removes exactly those; your own picks stay.",
     tags = { "watchlist", "starter", "default items", "reset watchlist", "clear watchlist", "beginner" } },
+  { id = "groupOrder", g = "feat", sec = "Watchlist", title = "Group order", kind = "seg", badge = "NEW",
+    opts = { { key = "MANUAL", label = "Your own" }, { key = "AZ", label = "A\226\128\147Z" } }, def = "MANUAL",
+    get = function() return (M.WatchGroupSortMode and M.WatchGroupSortMode() == "az") and "AZ" or "MANUAL" end,
+    set = function(k) if M.SetWatchGroupSort then M.SetWatchGroupSort(k == "AZ" and "az" or "manual") end; refreshUI() end,
+    desc = "The order of the watchlist groups. Your own: drag a group chip or header onto another group, or use Move in its right-click menu. A\226\128\147Z keeps them sorted by name, new groups too.",
+    tags = { "watchlist", "groups", "sort groups", "reorder", "order", "alphabetical", "drag", "move group", "delete group", "rename group" } },
 
   -- Data sharing --------------------------------------------------------------
   { id = "privacy", g = "share", sec = "At a glance", kind = "privacy", browseOnly = true },

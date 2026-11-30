@@ -50,10 +50,15 @@ auctions, price alerts, watchlist and the stock in your bags, bank and mail (up 
 prices land in today's chart point; every other item keeps its last scan and is never marked as not
 listed because of it. `/midas quick` turns the price scan and the quick scan off and on.
 
-**Quick Scan of the watchlist (WoW Forever).** The Quick Scan button in the Watchlist tab (bottom right,
-next to Scan AH) scans only the prices of your watchlist items, any time the auction house is open and
-without the full scan's cooldown. The prices land in today's chart point like a quick scan's; weapons and
-armor are left out and priced by the full scan.
+**Quick Scan of the open tab (WoW Forever).** The Quick Scan button (bottom right, next to Scan AH) scans
+only the prices of the items the open tab is about, any time the auction house is open and without the full
+scan's cooldown: **Start** your own items (auctions, alerts, watchlist, stock), **Watchlist** the rows on view
+(the whole list, or the open group, search or view), **Net Worth** what you hold (in a breakdown – a character, an asset class, what moved – the items listed
+there; with one item opened, that item),
+**Trades** the items of the list, **Crafting** the crafts on screen with their materials (with a recipe open:
+every item of its tree), and on the **Charts** tab it reads *Refresh item* and scans the item shown. Ledger,
+Settings and Help have no button. At most 500 items per click; the prices land in today's chart point like a
+quick scan's; weapons and armor are left out and priced by the full scan.
 
 **Scans of other addons (WoW Forever).** A full scan or a scan of all prices that another addon runs at
 the auction house is stored like a Midas scan; `/run MidasDB.config.captureScans = false` turns that off.
@@ -63,7 +68,8 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
 ## Usage
 - **Minimap button** (gold coin) – mouseover shows the best sells from your holdings;
   left-click opens the window, right-click opens the **gold timer**, Shift + right-click runs a scan,
-  dragging moves the button (hide it in **Settings > Interface** if you prefer a clean minimap).
+  dragging moves the button along the minimap's edge, round or square (hide it in **Settings > Interface**
+  if you prefer a clean minimap).
 - **Alt-click any item** – a link someone posted in chat, an item in your bags, or any row
   inside Midas – **posts its price card into chat**: current price, fair (± vs fair),
   7-day floor and the 60-day low with its date, sent to your last-used chat channel (a whisper
@@ -131,7 +137,10 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    across all your characters). **Type in the search box to find & add items**, **right-click a row to
    remove** it, click column headers to sort; **hover a row** for the mini price chart + stats on the
    right, **left-click** for the full chart. Watched items fill the watchlist map and the BUY ideas on
-   the Start page.
+   the Start page. **Groups:** *+ group* adds a section; drag a row onto a group chip or header to file it.
+   **Drag a group chip or header onto another group** to change the order; **right-click** it to rename,
+   move up/down/to top/to bottom, keep all groups **sorted A–Z** or **delete** the group (its items stay
+   on the list). The order is also in *Settings > Features > Group order*.
 3. **Net Worth** – your **account-wide** assets across all characters: **gold + item value + active auctions**,
    broken down by asset class (Money, Crafting, Consumables, Gear, Recipes, **Auctions**, Other) and per
    character. **Hover any value** (the big total, an asset-class bar or a character row) for a breakdown into
