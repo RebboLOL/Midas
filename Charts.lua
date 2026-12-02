@@ -179,7 +179,7 @@ end
 -- The 1/2/5 progression keeps labels familiar at both silver and gold scales.
 local function valueTickStep(span, pixels)
   if span <= 0 or pixels <= 0 then return nil end
-  local raw = math.max(1, span / 6, span * 30 / pixels)
+  local raw = math.max(1, span / 10, span * 30 / pixels)
   local power = 10 ^ math.floor(math.log(raw) / math.log(10))
   local scaled = raw / power
   local nice = (scaled <= 1) and 1 or ((scaled <= 2) and 2 or ((scaled <= 5) and 5 or 10))
