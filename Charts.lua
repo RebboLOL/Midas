@@ -175,6 +175,17 @@ local function Label(canvas, x, y, text, anchor, r, g, b)
   return s
 end
 
+-- Pick a round copper interval that gives value ticks enough room to breathe.
+-- The 1/2/5 progression keeps labels familiar at both silver and gold scales.
+local function valueTickStep(span, pixels)
+  if span <= 0 or pixels <= 0 then return nil end
+  local raw = math.max(1, span / 6, span * 30 / pixels)
+  local power = 10 ^ math.floor(math.log(raw) / math.log(10))
+  local scaled = raw / power
+  local nice = (scaled <= 1) and 1 or ((scaled <= 2) and 2 or ((scaled <= 5) and 5 or 10))
+  return nice * power
+end
+
 -- Smooth polyline through pts ({x=,y=}) via Catmull-Rom, clamped to [ylo,yhi].
 local function Curve(canvas, pts, w, r, g, b, a, ylo, yhi)
   local n = #pts
@@ -1188,7 +1199,7 @@ function M.RenderAllTime(canvas, key)
   vmin, vmax = math.max(0, vmin - pad), vmax + pad
 
   local W, H = canvas:GetWidth(), canvas:GetHeight()
-  local left, right, top, bottom = 10, gut(56), 14, gut(18)
+  local left, right, top, bottom = (canvas == M.canvas) and gut(56) or 10, gut(56), 14, gut(18)
   local pw, ph = W - left - right, H - top - bottom
   -- TIME-based X axis: missing scan days now show as real horizontal gaps
   -- (the old index-based axis hid them and the downsample made duplicate points).
@@ -1214,6 +1225,20 @@ function M.RenderAllTime(canvas, key)
   local function Y(g) return bottom + (g - vmin) / (vmax - vmin) * ph end
   local function inScale(g) return g >= vmin and g <= vmax end
   local function clampY(g) local y = Y(g); if y < bottom then y = bottom elseif y > bottom + ph then y = bottom + ph end return y end
+
+  -- Main price charts get round-number reference lines; compact previews keep
+  -- their cleaner, endpoint-only scale labels.
+  if canvas == M.canvas and ph > 0 then
+    local step = valueTickStep((vmax - vmin) * 10000, ph)
+    if step then
+      local first = math.ceil((vmin * 10000) / step) * step
+      local gr, gg, gb = TC("sub")
+      for copper = first, vmax * 10000, step do
+        local y = Y(copper / 10000)
+        Seg(canvas, left, y, left + pw, y, 1, gr, gg, gb, 0.18)
+      end
+    end
+  end
 
   -- one x and one quantity per day, shared by its bar, line point, Fair/MA
   -- vertices and read-outs: a 1W day covered by intraday scans sits at its
@@ -1550,6 +1575,23 @@ function M.RenderAllTime(canvas, key)
   local NUDGE = { 0, 6, -6, 11, -11, 16, -16 }
   sideLabel(bottom + ph, M.MoneyPlain(vmax * 10000), mr, mg, mb)
   sideLabel(bottom, M.MoneyPlain(vmin * 10000), mr, mg, mb)
+  if canvas == M.canvas and ph > 0 then
+    local step = valueTickStep((vmax - vmin) * 10000, ph)
+    if step then
+      local first = math.ceil((vmin * 10000) / step) * step
+      for copper = first, vmax * 10000, step do
+        local y = Y(copper / 10000)
+        local free = true
+        for _, used in ipairs(taken) do
+          if math.abs(used - y) < 18 then free = false; break end
+        end
+        if free then
+          taken[#taken + 1] = y
+          Label(canvas, left - 8, y, M.MoneyPlain(copper), "RIGHT", mr, mg, mb)
+        end
+      end
+    end
+  end
   local fLast = fairByDay[arr[n].day]
   local fOff = fLast and not inScale(fLast / 10000)
   if fLast and not fOff then
