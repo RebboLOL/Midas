@@ -1199,7 +1199,9 @@ function M.RenderAllTime(canvas, key)
   vmin, vmax = math.max(0, vmin - pad), vmax + pad
 
   local W, H = canvas:GetWidth(), canvas:GetHeight()
-  local left, right, top, bottom = (canvas == M.canvas) and gut(56) or 10, gut(56), 14, gut(18)
+  local showValueTicks = canvas == M.canvas
+    and not (M.db and M.db.config and M.db.config.chartValueTicks == false)
+  local left, right, top, bottom = showValueTicks and gut(56) or 10, gut(56), 14, gut(18)
   local pw, ph = W - left - right, H - top - bottom
   -- TIME-based X axis: missing scan days now show as real horizontal gaps
   -- (the old index-based axis hid them and the downsample made duplicate points).
@@ -1228,7 +1230,7 @@ function M.RenderAllTime(canvas, key)
 
   -- Main price charts get round-number reference lines; compact previews keep
   -- their cleaner, endpoint-only scale labels.
-  if canvas == M.canvas and ph > 0 then
+  if showValueTicks and ph > 0 then
     local step = valueTickStep((vmax - vmin) * 10000, ph)
     if step then
       local first = math.ceil((vmin * 10000) / step) * step
@@ -1575,7 +1577,7 @@ function M.RenderAllTime(canvas, key)
   local NUDGE = { 0, 6, -6, 11, -11, 16, -16 }
   sideLabel(bottom + ph, M.MoneyPlain(vmax * 10000), mr, mg, mb)
   sideLabel(bottom, M.MoneyPlain(vmin * 10000), mr, mg, mb)
-  if canvas == M.canvas and ph > 0 then
+  if showValueTicks and ph > 0 then
     local step = valueTickStep((vmax - vmin) * 10000, ph)
     if step then
       local first = math.ceil((vmin * 10000) / step) * step
