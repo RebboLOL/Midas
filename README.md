@@ -181,7 +181,8 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    with Floor MA, the Fair line and
    your own buys/sells as dots – all toggleable from the top-right of the window. With
    **Neutral AH line** (Settings > Charts) your own scans at Booty Bay, Gadgetzan or Everlook
-   join as a rose line with the day's lowest price there. A **timeframe
+   join as a rose line with the day's lowest price there. With **Price axis labels** (Settings >
+   Charts, off by default) round price values with faint guide lines run along the left edge. A **timeframe
    switch** (1D / 1W / 1M / 3M / All) on the plot zooms every big chart, including Net Worth.
    The **offer book** button shows every price the item is listed at in your newest full scan
    (cheapest 20) as a ladder, cheapest on top: each price is a row whose bar continues a cumulative

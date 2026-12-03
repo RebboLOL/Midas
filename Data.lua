@@ -696,6 +696,128 @@ function M.PruneLive()
   end
 end
 
+-- ===== Recipe items ==========================================================
+-- A recipe item (Recipe:, Pattern:, Plans: ...; item class 9). Asked for by its
+-- item key, the modern auction house can answer a recipe with the price of the
+-- item it teaches (Discord: "Recipe: Flask of Supreme Power" stored at the
+-- flask's 29g, a search for its name showed 89g). So the quick scan asks for
+-- recipes by name (ScannerModern.lua) and Live.lua leaves recipe rows of
+-- item-key searches alone.
+local RECIPE_CLASS = (Enum and Enum.ItemClass and Enum.ItemClass.Recipe) or 9
+function M.IsRecipeItem(id)
+  id = tonumber(id)
+  if not id then return false end
+  local instant = (C_Item and C_Item.GetItemInfoInstant) or _G.GetItemInfoInstant
+  return (instant and select(6, instant(id))) == RECIPE_CLASS
+end
+
+-- 1.3.12, once: the prices the quick scan stored for a recipe before it asked
+-- by name. Only a price that IS the taught item's price of the same day (its
+-- daily low or newest price, one of its intraday points of that day, its live
+-- price) counts as wrong, and only for a recipe a quick scan can have reached:
+-- watchlist, price alert, own auction, bags / bank / mail of a character, or
+-- a quick row. A wrong low goes back to the row's newest price (cur), a wrong
+-- cur back to low, a row with both wrong goes; matching points of the recipe's
+-- intraday tail and a matching live price go too. Every other row - quick rows
+-- of a price scan or a followed scan included - stays as it is. The stamp is
+-- set once the walk is done. Returns the number of prices removed or put right.
+function M.RepairRecipeRows()
+  local db = M.db
+  if not (db and M.MODERN_AH and type(db.realms) == "table") then return 0 end
+  db.config = db.config or {}
+  if db.config.recipeRowsFixed then return 0 end
+  -- what a quick scan can have asked for (ScannerModern M.QuickItemKeys, the
+  -- Watchlist / tab button): the watchlist, alerts, what the characters hold
+  local held = {}
+  for k, v in pairs(db.watch or {}) do if v == true then held[tostring(k)] = true end end
+  for _, c in pairs(db.chars or {}) do
+    if type(c) == "table" then
+      for _, part in ipairs({ "auctions", "bags", "bank", "mail" }) do
+        if type(c[part]) == "table" then for k in pairs(c[part]) do held[tostring(k)] = true end end
+      end
+    end
+  end
+  local teach
+  local changed, items = 0, 0
+  for rk, store in pairs(db.realms) do
+    if type(store) == "table" then
+      local al = db.alerts and db.alerts[rk]
+      local tails = db.intra2 and db.intra2[rk]
+      local ls = db.live and db.live[rk]
+      for key, it in pairs(store) do
+        if type(it) == "table" and M.IsRecipeItem(key) then
+          local reached = held[key] or (type(al) == "table" and al[key] ~= nil)
+          if not reached then
+            for _, row in pairs(it) do
+              if type(row) == "table" and row.quick then reached = true; break end
+            end
+          end
+          if reached and teach == nil then
+            local R = M.Recipes and M.Recipes()
+            teach = (R and type(R.teach) == "table" and R.teach) or false
+          end
+          local rec = reached and teach and teach[tonumber(key)]
+          local pkey = rec and rec.item and tostring(rec.item)
+          if pkey then
+            local prod = type(store[pkey]) == "table" and store[pkey] or nil
+            local ptail = tails and type(tails[pkey]) == "string" and decodeIntra(tails[pkey]) or {}
+            local plive = ls and type(ls[pkey]) == "table" and ls[pkey].p or nil
+            local seen = {}
+            -- the taught item's prices of one day
+            local function taughtOn(day)
+              local s = seen[day]
+              if s then return s end
+              s = {}
+              local pr = prod and prod[day]
+              if type(pr) == "table" then
+                if pr.low then s[pr.low] = true end
+                if pr.cur then s[pr.cur] = true end
+              end
+              for _, e in ipairs(ptail) do if M.DayOf(e.ts) == day then s[e.low] = true end end
+              seen[day] = s
+              return s
+            end
+            local n = 0
+            for day, row in pairs(it) do
+              if type(row) == "table" and type(day) == "number" then
+                local s = taughtOn(day)
+                local lowBad, curBad = row.low ~= nil and s[row.low], row.cur ~= nil and s[row.cur]
+                if lowBad and (curBad or not row.cur) then it[day] = nil; n = n + 1
+                elseif lowBad then row.low = row.cur; n = n + 1
+                elseif curBad then row.cur = row.low; n = n + 1 end
+              end
+            end
+            -- the recipe's intraday points with the taught item's price
+            local own = tails and type(tails[key]) == "string" and decodeIntra(tails[key])
+            if own then
+              local keep = {}
+              for _, e in ipairs(own) do
+                if taughtOn(M.DayOf(e.ts))[e.low] then n = n + 1 else keep[#keep + 1] = e end
+              end
+              if #keep < #own then tails[key] = keep[1] and encodeIntra(keep) or nil end
+            end
+            local lv = ls and type(ls[key]) == "table" and ls[key]
+            if lv and lv.p and (lv.p == plive or (lv.ts and taughtOn(M.DayOf(lv.ts))[lv.p])) then
+              ls[key] = nil; n = n + 1
+            end
+            if n > 0 then
+              changed, items = changed + n, items + 1
+              if next(it) == nil then store[key] = nil end
+            end
+          end
+        end
+      end
+    end
+  end
+  db.config.recipeRowsFixed = 1
+  if changed > 0 then
+    M.DirtyAnalysis()
+    M.Print(string.format("Recipe prices: %d stored prices of %d recipes were the price of the item they teach (an old Quick Scan mix-up) and are corrected.",
+      changed, items))
+  end
+  return changed
+end
+
 -- Supply ladder of the NEWEST scan only (no history, keeps the SV small):
 -- MidasDB.book[realmKey] = { ts, market, items = { [itemID] = { N, p1, q1, n1,
 -- p2, ... } }, qty = { [itemID] = listed } } while the session runs, packed

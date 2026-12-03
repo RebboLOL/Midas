@@ -1,5 +1,12 @@
 # Midas – Changelog
 
+## 1.3.12 – 2026-12-03
+- **Charts: price axis labels.** With Price axis labels in Settings > Charts, the big chart shows round price values with faint guide lines along its left edge.
+- **Charts: weekday in the price chart.** The date axis and the hover now name the day of the week.
+- **Charts: 1W starts at the first scan.** The week chart no longer leaves an empty strip at the left, and Fair and Floor MA start together with the price line.
+- **Quick Scan: fixed a bug where a recipe took the price of the item it teaches (WoW Forever).** Recipes are now looked up by name, and such prices already stored are corrected once.
+- **Charts: fixed a bug where the glow left dark stripes under price spikes.** The glow now runs evenly under a spike.
+
 ## 1.3.11 – 2026-11-30
 - **Quick Scan: for the open tab (WoW Forever).** The Quick Scan button scans only the items of the tab you are on, from the crafts on screen to what you hold and your trades, and refreshes the shown item on the Charts tab.
 - **Watchlist: group order and group menu.** Drag a group chip or header to reorder, or right-click it to rename, move, sort A–Z or delete the group.

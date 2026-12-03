@@ -18,6 +18,11 @@ local aaOK = true          -- false once the texture failed to load: plain lines
 -- the line and falls off steeply - (1 - t)^3 in three linear pieces - over
 -- GLOW_DEPTH of the plot height; where the plot bottom comes first the fade
 -- is squeezed to end there. Fair, Floor MA, Crafted and Neutral get none.
+-- The fade hangs from an anchor (GlowAnchor): the curve itself, but under a
+-- narrow peak the smoothed level of its neighbours - a fade hung from the
+-- peak's top ended high up and left a dark stripe under every peak. Between
+-- the peak and the anchor the glow stays at GLOW_A (one more piece), so the
+-- peak reads filled and the fade below runs on level with its neighbours.
 -- Each piece is a vertical-sided trapezoid whose top and bottom follow the
 -- drawn curve (SetVertexOffset, as in the Sankey ribbons), coloured with a
 -- vertical alpha ramp; on BORDER, so it lies over the volume bars and under
@@ -25,6 +30,11 @@ local aaOK = true          -- false once the texture failed to load: plain lines
 local GLOW_A, GLOW_DEPTH = 0.12, 0.60
 local GLOW_T = { 0, 0.2, 0.5, 1 }          -- depth fractions where the pieces meet
 local GLOW_K = { 1, 0.512, 0.125, 0 }      -- (1 - t)^3 at those depths
+-- the anchor: the curve on at most GLOW_CELLS even cells (2 px or wider), a
+-- running median over +- GLOW_SMOOTH of the traced width (drops peaks and
+-- dips narrower than that, keeps steps and wider plateaus), then two running
+-- means of the same width, never below the median
+local GLOW_SMOOTH, GLOW_CELLS = 0.08, 200
 -- the traced curve is simplified as it is drawn: a sample is kept only where
 -- the chord from the last kept point would pass a skipped sample farther than
 -- GLOW_TOL px (perpendicular), or the column would grow wider than GLOW_MAXW
@@ -173,6 +183,27 @@ local function Label(canvas, x, y, text, anchor, r, g, b)
   s:SetPoint(anchor or "CENTER", canvas, "BOTTOMLEFT", x, y)
   if r then s:SetTextColor(r, g, b) else s:SetTextColor(TC("sub")) end
   return s
+end
+
+-- Pick a round copper interval that gives value ticks enough room to breathe.
+-- The 1/2/5 progression keeps labels familiar at both silver and gold scales.
+local function valueTickStep(span, pixels)
+  if span <= 0 or pixels <= 0 then return nil end
+  local raw = math.max(1, span / 10, span * 30 / pixels)
+  local power = 10 ^ math.floor(math.log(raw) / math.log(10))
+  local scaled = raw / power
+  local nice = (scaled <= 1) and 1 or ((scaled <= 2) and 2 or ((scaled <= 5) and 5 or 10))
+  return nice * power
+end
+
+-- a round tick value without its empty lower coin ("500g", "50s", "1g 50s");
+-- the bottom of a wide scale is a plain "0", not "0c" under gold values
+local function tickMoney(copper)
+  copper = math.floor(copper + 0.5)
+  if copper == 0 then return "0" end
+  if copper >= 10000 and copper % 10000 == 0 then return string.format("%dg", copper / 10000) end
+  if copper < 10000 and copper >= 100 and copper % 100 == 0 then return string.format("%ds", copper / 100) end
+  return M.MoneyPlain(copper)
 end
 
 -- Smooth polyline through pts ({x=,y=}) via Catmull-Rom, clamped to [ylo,yhi].
@@ -351,6 +382,71 @@ end
 -- whether a render should trace its price curve for the glow at all
 local function GlowWanted() return glowOK ~= false and CreateColor ~= nil end
 
+-- The fade's anchor height at every trace point (see GLOW_SMOOTH): the curve's
+-- smoothed level, but never above the curve - in a dip the fade hangs from
+-- the curve as before, under a narrow peak from its neighbours' level. The
+-- median window is cut at both ends of the curve (a peak at the newest point
+-- still drops out). Returns anc[i] for trace point i (x = tr[2i-1]).
+local function GlowAnchor(tr)
+  local m = tr.n / 2
+  local anc = {}
+  local x0, span = tr[1], tr[tr.n - 1] - tr[1]
+  if span <= 0 then
+    for i = 1, m do anc[i] = tr[2 * i] end
+    return anc
+  end
+  local G = math.max(8, math.min(GLOW_CELLS, math.floor(span / 2)))
+  local h = span / G
+  -- the curve at the cells, linear between trace points (a vertical step
+  -- takes its upper end's x, the later y)
+  local cell, j = {}, 1
+  for c = 0, G do
+    local x = x0 + c * h
+    while j < m - 1 and tr[2 * j + 1] < x do j = j + 1 end
+    local xa, ya, xb, yb = tr[2 * j - 1], tr[2 * j], tr[2 * j + 1], tr[2 * j + 2]
+    if xb > xa then
+      local t = (x - xa) / (xb - xa)
+      if t < 0 then t = 0 elseif t > 1 then t = 1 end
+      cell[c] = ya + (yb - ya) * t
+    else
+      cell[c] = yb
+    end
+  end
+  local wc = math.max(1, math.floor(G * GLOW_SMOOTH + 0.5))
+  local med, win = {}, {}
+  for c = 0, G do
+    local a, b = math.max(0, c - wc), math.min(G, c + wc)
+    local k = 0
+    for q = a, b do k = k + 1; win[k] = cell[q] end
+    for q = #win, k + 1, -1 do win[q] = nil end
+    table.sort(win)
+    med[c] = (k % 2 == 1) and win[(k + 1) / 2] or (win[k / 2] + win[k / 2 + 1]) / 2
+  end
+  local function mean(src)
+    local pre, out = { [-1] = 0 }, {}
+    for c = 0, G do pre[c] = pre[c - 1] + src[c] end
+    for c = 0, G do
+      local a, b = math.max(0, c - wc), math.min(G, c + wc)
+      out[c] = (pre[b] - pre[a - 1]) / (b - a + 1)
+    end
+    return out
+  end
+  -- the means round the median off but never sink below it: a step or a wide
+  -- plateau the median keeps would else be smeared out, the anchor would fall
+  -- far below the curve beside it and fill a bright wedge there
+  local sm = mean(mean(med))
+  for c = 0, G do if med[c] > sm[c] then sm[c] = med[c] end end
+  for i = 1, m do
+    local y = tr[2 * i]
+    local u = (tr[2 * i - 1] - x0) / h
+    local c = math.floor(u)
+    if c < 0 then c, u = 0, 0 elseif c >= G then c, u = G - 1, G end
+    local s = sm[c] + (sm[c + 1] - sm[c]) * (u - c)
+    anc[i] = (s < y) and s or y
+  end
+  return anc
+end
+
 -- The price glow under the curve SmoothLine traced (tr = NewTrace(): x, y pairs,
 -- x never falling); bottom / ph = the plot's lower edge and height. A pair
 -- with no width (a vertical step) draws nothing: there is no area under it.
@@ -372,23 +468,33 @@ local function PriceGlow(canvas, tr, bottom, ph)
     t:Hide(); canvas._glN = canvas._glN - 1
     if not glowOK then return end
   end
+  -- one trapezoid from xa to xb: top edge ta -> tb, bottom edge ba -> bb,
+  -- colour cBot at the bottom edge, cTop at the top edge
+  local function piece(xa, xb, ta, tb, ba, bb, cBot, cTop)
+    local top, bot = math.max(ta, tb), math.min(ba, bb)
+    local t = GetGlowTex(canvas)
+    t:ClearAllPoints()
+    t:SetPoint("BOTTOMLEFT", canvas, "BOTTOMLEFT", xa, bot)
+    t:SetSize(xb - xa, math.max(0.1, top - bot))
+    t:SetVertexOffset(V_UL, 0, ta - top); t:SetVertexOffset(V_LL, 0, ba - bot)
+    t:SetVertexOffset(V_UR, 0, tb - top); t:SetVertexOffset(V_LR, 0, bb - bot)
+    t:SetGradient("VERTICAL", cBot, cTop)
+  end
+  local anc = GlowAnchor(tr)
   local D = ph * GLOW_DEPTH
   for j = 1, tr.n - 3, 2 do
     local xa, ya, xb, yb = tr[j], tr[j + 1], tr[j + 2], tr[j + 3]
-    -- fade depth at both edges, squeezed where the plot bottom comes first
-    local da, db = math.min(D, ya - bottom), math.min(D, yb - bottom)
-    if xb > xa and (da > 0.5 or db > 0.5) then
-      for k = 1, #GLOW_T - 1 do
-        local ta, ba = ya - GLOW_T[k] * da, ya - GLOW_T[k + 1] * da
-        local tb, bb = yb - GLOW_T[k] * db, yb - GLOW_T[k + 1] * db
-        local top, bot = math.max(ta, tb), math.min(ba, bb)
-        local t = GetGlowTex(canvas)
-        t:ClearAllPoints()
-        t:SetPoint("BOTTOMLEFT", canvas, "BOTTOMLEFT", xa, bot)
-        t:SetSize(xb - xa, math.max(0.1, top - bot))
-        t:SetVertexOffset(V_UL, 0, ta - top); t:SetVertexOffset(V_LL, 0, ba - bot)
-        t:SetVertexOffset(V_UR, 0, tb - top); t:SetVertexOffset(V_LR, 0, bb - bot)
-        t:SetGradient("VERTICAL", cols[k + 1], cols[k])
+    local aa, ab = anc[(j + 1) / 2], anc[(j + 3) / 2]
+    if xb > xa then
+      -- under a peak: full glow from the curve down to the anchor
+      if ya - aa > 0.5 or yb - ab > 0.5 then piece(xa, xb, ya, yb, aa, ab, cols[1], cols[1]) end
+      -- the fade from the anchor, squeezed where the plot bottom comes first
+      local da, db = math.min(D, aa - bottom), math.min(D, ab - bottom)
+      if da > 0.5 or db > 0.5 then
+        for k = 1, #GLOW_T - 1 do
+          piece(xa, xb, aa - GLOW_T[k] * da, ab - GLOW_T[k] * db,
+                aa - GLOW_T[k + 1] * da, ab - GLOW_T[k + 1] * db, cols[k + 1], cols[k])
+        end
       end
     end
   end
@@ -781,12 +887,15 @@ local function FloorMA(series)
   return byDay, list
 end
 
--- The MA line's entry at the left plot edge. Its vertices sit on the day rows
--- the chart shows, and the first of them can lie well right of the edge (1W:
--- that day's last scan; 1D: a row inside the 24 h window). When the MA has a
--- day before the window, that day's value (at its own x, left of the edge)
--- joins the first vertex in a straight line, cut at the edge - the line then
--- enters from the edge like the price line. Returns the y at xEdge or nil.
+-- The entry of a day-vertex overlay (Floor MA, Fair) where the price line
+-- starts (xEdge: the plot's left edge, on 1D the first scan in the window).
+-- Its vertices sit on the day rows the chart shows, and the first of them can
+-- lie well right of that (1W: that day's last scan; 1D: a row inside the
+-- 24 h window). When the line has a day before the window, that day's value
+-- (at its own x, left of xEdge) joins the first vertex in a straight line,
+-- cut at xEdge - the line then starts together with the price line.
+-- maBy[day] = value (copper), maDays = its ascending day list (the Fair line
+-- passes fairByDay / fairDays). Returns the y at xEdge or nil.
 local function maEdgeY(maBy, maDays, firstDay, x1, y1, xEdge, X, Y)
   if not (x1 > xEdge + 0.5) then return nil end
   local prev
@@ -1045,9 +1154,11 @@ function M.RenderAllTime(canvas, key)
   -- Fair-price TRAILING series (sell-odds ratio applied to the trailing 7-day
   -- floor, so it drifts with the market level). The "Fair" toggle skips the
   -- series here, which drops the line, its read-outs and its label below.
-  local fairByDay = {}
+  local fairByDay, fairDays = {}, {}
   if M.chartFair ~= false and M.FairSeries then
-    for _, e in ipairs(M.FairSeries(series, key)) do fairByDay[e.day] = e.fair end
+    for _, e in ipairs(M.FairSeries(series, key)) do
+      fairByDay[e.day] = e.fair; fairDays[#fairDays + 1] = e.day
+    end
     for i = 1, n do
       local fv = fairByDay[arr[i].day]
       if fv then widen(fv / 10000) end
@@ -1188,15 +1299,30 @@ function M.RenderAllTime(canvas, key)
   vmin, vmax = math.max(0, vmin - pad), vmax + pad
 
   local W, H = canvas:GetWidth(), canvas:GetHeight()
-  local left, right, top, bottom = 10, gut(56), 14, gut(18)
+  -- round-number price labels in a left gutter, only on the big Charts-tab
+  -- chart and only when switched on (Settings > Charts > Price axis labels,
+  -- off by default); previews and tooltip charts keep the plain frame
+  local valueTicks = canvas == M.canvas and not canvas._compact
+    and M.db and M.db.config and M.db.config.chartValueTicks == true
+  local left, right, top, bottom = valueTicks and gut(56) or 10, gut(56), 14, gut(18)
   local pw, ph = W - left - right, H - top - bottom
   -- TIME-based X axis: missing scan days now show as real horizontal gaps
   -- (the old index-based axis hid them and the downsample made duplicate points).
   local dMin, dMax = arr[1].day, arr[n].day
   -- float span: intraday points sit at their time of day between the day marks
+  -- 1W starts at the line's first point, like the Net Worth chart: the first
+  -- scan of a covered first day (its midnight left an empty strip at the left
+  -- edge, where only the Fair / Floor MA entry ran), else the first day row
+  -- without scans (that row sits at its midnight)
   local tMin, tMax = dMin, dMax
   if ipts then
-    if ipts[1].t < tMin then tMin = ipts[1].t end
+    tMin = ipts[1].t
+    for i = 1, n do
+      if not lastOf[arr[i].day] then
+        if arr[i].day < tMin then tMin = arr[i].day end
+        break
+      end
+    end
     if ipts[#ipts].t > tMax then tMax = ipts[#ipts].t end
   end
   -- 1D: the axis is exactly the 24 h window, full width (no young-history cap;
@@ -1214,6 +1340,23 @@ function M.RenderAllTime(canvas, key)
   local function Y(g) return bottom + (g - vmin) / (vmax - vmin) * ph end
   local function inScale(g) return g >= vmin and g <= vmax end
   local function clampY(g) local y = Y(g); if y < bottom then y = bottom elseif y > bottom + ph then y = bottom + ph end return y end
+
+  -- faint guide lines at the round price values, drawn before the price line
+  -- (the scale's 15 % padding keeps every step from 1g up at whole silver);
+  -- their labels follow with the other edge labels below
+  local ticks
+  if valueTicks and ph > 0 then
+    local step = valueTickStep((vmax - vmin) * 10000, ph)
+    if step then
+      ticks = {}
+      local gr, gg, gb = TC("sub")
+      for copper = math.ceil((vmin * 10000) / step) * step, vmax * 10000, step do
+        ticks[#ticks + 1] = copper
+        local y = Y(copper / 10000)
+        Seg(canvas, left, y, left + pw, y, 1, gr, gg, gb, 0.18)
+      end
+    end
+  end
 
   -- one x and one quantity per day, shared by its bar, line point, Fair/MA
   -- vertices and read-outs: a 1W day covered by intraday scans sits at its
@@ -1264,7 +1407,7 @@ function M.RenderAllTime(canvas, key)
     local priceY = Y(price / 10000)
     local when = lp and intraWhen(lp) or ""
     local reads = { { kind = "price", y = priceY,
-      l1 = M.DayLabel(d) .. when .. "  \194\183  " .. M.MoneyPlain(price),
+      l1 = M.DayLabelW(d) .. when .. "  \194\183  " .. M.MoneyPlain(price),
       l2 = lp and lp.srv and SRV_NOTE or nil } }
     local fv = fairByDay[d]
     if fv then
@@ -1288,6 +1431,10 @@ function M.RenderAllTime(canvas, key)
   local lr, lg, lb = TC("teal")
   for i = 1, n do pts[i].dash = (i > 1) and ((arr[i].day - arr[i - 1].day) > 1) or false end
   local trace = GlowWanted() and NewTrace() or nil   -- the drawn price curve, for the glow under it
+  -- lineX0: where the price line starts - the Fair and Floor MA lines enter
+  -- there (maEdgeY): on day ranges and 1W the plot's left edge, on 1D the
+  -- first scan inside the 24 h window
+  local lineX0 = pts[1].x
   if ipts then
     -- line through the day points (already at each covered day's last scan)
     -- plus every earlier scan of each day
@@ -1302,6 +1449,7 @@ function M.RenderAllTime(canvas, key)
     for i = 1, #linePts do
       linePts[i].dash = (i > 1) and ((linePts[i].day - linePts[i - 1].day) > 1) or false
     end
+    lineX0 = linePts[1].x
     SmoothLine(canvas, linePts, 1.6, lr, lg, lb, 1, bottom, bottom + ph, 0.5, trace)
   else
     SmoothLine(canvas, pts, 1.6, lr, lg, lb, 1, bottom, bottom + ph, 0.5, trace)
@@ -1310,7 +1458,10 @@ function M.RenderAllTime(canvas, key)
 
   -- fair-price line: the trailing recency-weighted value, so it moves over
   -- time. Off-scale days break the line instead of pinning it to an edge,
-  -- where it would read as a price it never had.
+  -- where it would read as a price it never had. On 1W / 1D the first day's
+  -- vertex sits at that day's last scan, right of where the price line
+  -- starts: the line enters there like the Floor MA (maEdgeY with the day
+  -- before the window, cut at lineX0)
   do
     local fr, fg, fb = TC("purple")
     local run = {}
@@ -1321,7 +1472,16 @@ function M.RenderAllTime(canvas, key)
     for i = 1, n do
       local fv = fairByDay[arr[i].day]
       if fv then
-        if inScale(fv / 10000) then run[#run + 1] = { x = pts[i].x, y = Y(fv / 10000) } else flush() end
+        if inScale(fv / 10000) then
+          local fy = Y(fv / 10000)
+          if i == 1 then
+            local ey = maEdgeY(fairByDay, fairDays, arr[1].day, pts[1].x, fy, lineX0, X, Y)
+            if ey and ey >= bottom and ey <= bottom + ph then run[1] = { x = lineX0, y = ey } end
+          end
+          run[#run + 1] = { x = pts[i].x, y = fy }
+        else
+          flush()
+        end
       end
     end
     flush()
@@ -1434,8 +1594,8 @@ function M.RenderAllTime(canvas, key)
 
   -- optional moving-average overlay (broker style), drawn with the same
   -- monotone curve as the price line (no x-overshoot); its values come from
-  -- the whole history (FloorMA, maBy above), the line enters at the left edge
-  -- (maEdgeY). Off-scale days break the line like Fair's and say so in their
+  -- the whole history (FloorMA, maBy above), the line enters where the price
+  -- line starts (maEdgeY at lineX0). Off-scale days break the line like Fair's and say so in their
   -- read-out; maOff: the newest day's value when it lies off the scale.
   local maLabelY, maOff
   if maBy then
@@ -1458,8 +1618,8 @@ function M.RenderAllTime(canvas, key)
         if inS then
           local maY = Y(g)
           if i == 1 then
-            local ey = maEdgeY(maBy, maDays, arr[1].day, pts[1].x, maY, X(tMin), X, Y)
-            if ey and ey >= bottom and ey <= bottom + ph then run[1] = { x = X(tMin), y = ey } end
+            local ey = maEdgeY(maBy, maDays, arr[1].day, pts[1].x, maY, lineX0, X, Y)
+            if ey and ey >= bottom and ey <= bottom + ph then run[1] = { x = lineX0, y = ey } end
           end
           run[#run + 1] = { x = pts[i].x, y = maY, i = i }
         else
@@ -1478,7 +1638,7 @@ function M.RenderAllTime(canvas, key)
       if lastOf[e.day] ~= e then
         local py = Y(e.low / 10000)
         local reads = { { kind = "price", y = py,
-          l1 = M.DayLabel(e.day) .. intraWhen(e) .. "  \194\183  " .. M.MoneyPlain(e.low),
+          l1 = M.DayLabelW(e.day) .. intraWhen(e) .. "  \194\183  " .. M.MoneyPlain(e.low),
           l2 = e.srv and SRV_NOTE or nil } }
         local cv = craftAt and craftAt[e]
         if cv then
@@ -1512,7 +1672,7 @@ function M.RenderAllTime(canvas, key)
         pts[i].reads[#pts[i].reads + 1] = rd
       else
         p.x = X(p.t)
-        rd.l2 = M.DayLabel(p.day) .. ((win0 and p.ts) and ("  " .. date("%H:%M", p.ts)) or "")
+        rd.l2 = M.DayLabelW(p.day) .. ((win0 and p.ts) and ("  " .. date("%H:%M", p.ts)) or "")
         local host
         for j = n + 1, #pts do
           if pts[j].reads and math.abs(pts[j].x - p.x) < 0.5 then host = pts[j]; break end
@@ -1559,6 +1719,22 @@ function M.RenderAllTime(canvas, key)
   if maLabelY then
     local ar, ag, ab = TC("blue")
     sideLabel(maLabelY, "Floor MA", ar, ag, ab, NUDGE)
+  end
+
+  -- the round price values in the left gutter (their own column: they never
+  -- push the line labels on the right); none under the button row where it
+  -- reaches over the gutter
+  if ticks then
+    local yTop = bottom + ph + 6
+    if rowCut then
+      local bar = M.alertUI and M.alertUI.bar
+      local bl, cl = bar and bar:IsShown() and bar:GetLeft(), canvas:GetLeft()
+      if not (bl and cl) or bl - cl < left + 4 then yTop = ceilY - 6 end
+    end
+    for _, copper in ipairs(ticks) do
+      local y = Y(copper / 10000)
+      if y <= yTop then Label(canvas, left - 6, y, tickMoney(copper), "RIGHT", mr, mg, mb) end
+    end
   end
 
   -- text at the top of the plot starts here on the Charts tab: under the
@@ -1688,7 +1864,7 @@ function M.RenderAllTime(canvas, key)
       if atEnd then sideLabel(Y(last.g), "Neutral AH", nr, ng, nb, NUDGE) end
     else
       edgeNote("Neutral AH  " .. M.MoneyPlain(last.low)
-        .. (atEnd and "" or ("  \194\183  " .. M.DayLabel(last.day))) .. "  \194\183  off scale",
+        .. (atEnd and "" or ("  \194\183  " .. M.DayLabelW(last.day))) .. "  \194\183  off scale",
         last.g > vmax, nr, ng, nb)
     end
   end
@@ -1698,6 +1874,9 @@ function M.RenderAllTime(canvas, key)
   -- Placement runs on the INT day span (labels name whole days even when the
   -- intraday tail stretches the plot span to a float). 1D names clock times.
   -- (a later neutral AH scan that stretched the axis takes the last label)
+  -- Labels name the weekday ("Wed Dec 02") while every label fits with a
+  -- small gap; else all of them fall back to "Dec 02" (preview cards, a short
+  -- capped span, a large text size), so one axis never mixes both forms.
   if win0 then hourLabels(canvas, X, bottom, win0, tMax - tMin); return end
   local lMax = neuEnd and math.max(dMax, math.floor(neuEnd)) or dMax
   local ldSpan = lMax - dMin
@@ -1708,10 +1887,23 @@ function M.RenderAllTime(canvas, key)
     local anchor = (k == 0) and "LEFT" or ((k == labelN - 1) and (capped and "LEFT" or "RIGHT") or "CENTER")
     local lx = X(day)
     if lx < left then lx = left end
-    local s = Label(canvas, lx, bottom - 12, M.DayLabel(day), anchor, TC("muted"))
-    local w = s:GetStringWidth() or 0
-    local l = (anchor == "LEFT") and lx or ((anchor == "RIGHT") and (lx - w) or (lx - w / 2))
-    placed[#placed + 1] = { s = s, l = l, r = l + w }
+    placed[#placed + 1] = { s = Label(canvas, lx, bottom - 12, M.DayLabelW(day), anchor, TC("muted")),
+      day = day, x = lx, anchor = anchor }
+  end
+  local function measure()
+    for _, p in ipairs(placed) do
+      local w = p.s:GetStringWidth() or 0
+      p.l = (p.anchor == "LEFT") and p.x or ((p.anchor == "RIGHT") and (p.x - w) or (p.x - w / 2))
+      p.r = p.l + w
+    end
+  end
+  measure()
+  for i = 2, #placed do
+    if placed[i].l < placed[i - 1].r + 6 then
+      for _, p in ipairs(placed) do p.s:SetText(M.DayLabel(p.day)) end
+      measure()
+      break
+    end
   end
   -- a narrow chart at a large text size: keep both ends, drop the middle
   -- labels that would run into a neighbour
@@ -2516,7 +2708,7 @@ function M.RenderFairBiasDemo(canvas, hl)
   for i = 1, n do
     local day = today - (n - i)
     hp[i] = { x = pts[i].x, y = pts[i].y, reads = {
-      { kind = "price", y = pts[i].y, l1 = M.DayLabel(day) .. "  \194\183  " .. M.MoneyPlain(lows[i] * 10000) },
+      { kind = "price", y = pts[i].y, l1 = M.DayLabelW(day) .. "  \194\183  " .. M.MoneyPlain(lows[i] * 10000) },
       { kind = "fair", y = bpts[i].y, l1 = "Fair  " .. M.MoneyPlain(base[i] * 10000) },
       { kind = "qty", y = bottom + volH * (qtys[i] / qmax), l1 = "Qty  " .. qtys[i] } } }
   end
@@ -2543,11 +2735,25 @@ function M.RenderFairBiasDemo(canvas, hl)
   sideLabel(bottom + ph, M.MoneyPlain(hi * 10000), mr, mg2, mb)
   sideLabel(bottom, M.MoneyPlain(lo * 10000), mr, mg2, mb)
   sideLabel(bpts[n].y, "Fair", pr, pg, pb, { 0, 6, -6, 11, -11, 16, -16 })
-  -- four dates below, evenly spaced
+  -- four dates below, evenly spaced; with the weekday like the big chart while
+  -- all four fit with 6 px between them, else all as "Dec 02"
+  local dl = {}
   for k = 0, 3 do
     local i = 1 + math.floor((n - 1) * k / 3 + 0.5)
     local anchor = (k == 0) and "LEFT" or ((k == 3) and "RIGHT" or "CENTER")
-    Label(canvas, X(i), bottom - 12, M.DayLabel(today - (n - i)), anchor, mr, mg2, mb)
+    local day = today - (n - i)
+    dl[#dl + 1] = { s = Label(canvas, X(i), bottom - 12, M.DayLabelW(day), anchor, mr, mg2, mb),
+      day = day, x = X(i), anchor = anchor }
+  end
+  local prevR
+  for _, p in ipairs(dl) do
+    local w = p.s:GetStringWidth() or 0
+    local l = (p.anchor == "LEFT") and p.x or ((p.anchor == "RIGHT") and (p.x - w) or (p.x - w / 2))
+    if prevR and l < prevR + 6 then
+      for _, q in ipairs(dl) do q.s:SetText(M.DayLabel(q.day)) end
+      break
+    end
+    prevR = l + w
   end
 end
 

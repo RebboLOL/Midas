@@ -1,6 +1,6 @@
 -- Midas – Core: namespace, constants, helpers, events, slash, init
 local ADDON, M = ...
-M.version = "1.3.11"
+M.version = "1.3.12"
 -- community server: Help tab, the get-started tour, what's new and /midas discord
 M.DISCORD_URL = "https://discord.gg/CfZgeyxAn5"
 
@@ -210,6 +210,12 @@ end
 
 function M.DayLabel(day) -- e.g. "Jun 05"
   return date("%b %d", day * 86400 + M.C.SCAN_DAY_0)
+end
+
+-- the same day with its weekday, e.g. "Wed Dec 02" (item price chart: date
+-- axis and hover read-outs; texts and chat lines keep M.DayLabel)
+function M.DayLabelW(day)
+  return date("%a %b %d", day * 86400 + M.C.SCAN_DAY_0)
 end
 
 -- ===== Realm name ============================================================
@@ -694,6 +700,17 @@ function M.OnLogin()
   MidasDB.intra2 = MidasDB.intra2 or {}
   MidasDB.book = MidasDB.book or {}
   if M.MigrateStores then M.MigrateStores() end
+  -- 1.3.12, once: recipe rows a quick scan stored with the crafted item's price
+  -- (a few seconds after the login: the recipe data decodes on demand)
+  if M.RepairRecipeRows then
+    C_Timer.After(5, function()
+      -- one try: an error must not come back at every login
+      if M.db and not pcall(M.RepairRecipeRows) and M.db.config then
+        M.db.config.recipeRowsFixed = 1
+        if M.DirtyAnalysis then M.DirtyAnalysis() end   -- what it put right before the error
+      end
+    end)
+  end
   if M.NWMigrate then M.NWMigrate() end   -- net worth history per realm+faction (1.2.1)
   if M.MergeForkedChars then M.MergeForkedChars() end   -- Forever short-name fork (1.2.4)
   if M.MergeImport then M.MergeImport() end

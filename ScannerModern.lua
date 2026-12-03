@@ -32,11 +32,14 @@ end
 -- into current prices (M.ObserveLive); at the end the items found get today's
 -- daily row (Data.lua M.CommitQuick - the chart point), marked so that every
 -- item the quick scan did not reach counts as "not scanned", not "not listed".
+-- Recipe items are asked for by name, one search each: by item key the AH can
+-- answer a recipe with the price of the item it teaches (Data.lua M.IsRecipeItem).
 local QUICK_AFTER = 45      -- seconds without a snapshot before the quick scan starts
 local QUICK_MAX = 200       -- items per quick scan
 local QUICK_BATCH = 50      -- item keys per browse request
 local QUICK_WAIT = 8        -- seconds to wait for one answer
 local QUICK_FOLLOW = 30     -- item lists for stackable non-commodities
+local QUICK_NAMES = 30      -- name searches (recipes) per automatic quick scan
 local WATCH_MAX = 500       -- items per watchlist scan (Watchlist tab "Quick Scan")
 local quick                 -- the running quick scan (nil = none)
 local price                 -- the running price scan (nil = none, see "Price scan")
@@ -222,7 +225,9 @@ local function quickDone()
     end
     M.Print(string.format("Quick Scan: today's prices for %d of %d %s stored%s.", n, #q.keys, q.what or "watchlist items", rest)
       .. (q.gear > 0 and string.format(" %d weapons and armor are left out - the full scan prices them.", q.gear) or "")
-      .. (q.pets > 0 and string.format(" %d battle pets are left out too - the full scan prices them.", q.pets) or ""))
+      .. (q.pets > 0 and string.format(" %d battle pets are left out too - the full scan prices them.", q.pets) or "")
+      .. ((q.unnamed or 0) == 1 and " 1 recipe is left out until the game has loaded its name - please try again in a moment." or "")
+      .. ((q.unnamed or 0) > 1 and string.format(" %d recipes are left out until the game has loaded their names - please try again in a moment.", q.unnamed) or ""))
     return
   end
   local what = string.format("Quick scan: today's prices for %d of your items stored%s", n, rest)
@@ -257,6 +262,8 @@ local function quickSend()
     local keys = {}
     for i, id in ipairs(job.ids) do keys[i] = itemKey(id) end
     pcall(AH.SearchForItemKeys, keys, priceSort())
+  elseif job.kind == "name" then
+    pcall(AH.SendBrowseQuery, { searchString = job.name, sorts = priceSort(), filters = {}, itemClassFilters = {} })
   else
     pcall(AH.SendSearchQuery, itemKey(job.id), priceSort(), false)
   end
@@ -312,9 +319,50 @@ local function quickAdvance(q)
   C_Timer.After(0.1, function() if quick == q then quickNext() end end)
 end
 
-local function onQuickBrowse()
+-- the answer to a recipe's name search: the rows of exactly this item. Rows
+-- of other items whose names hold the searched text belong to the same
+-- answer; a list without any of them is an older request's (keep waiting).
+-- An empty list counts only as the first answer (UPDATED) to a search: an
+-- older request's late ADDED can be empty too.
+local function onQuickName(q, job, event)
+  if AH.HasFullBrowseResults and AH.RequestMoreBrowseResults and not AH.HasFullBrowseResults() and job.more < 5 then
+    job.more = job.more + 1
+    q.own = true; pcall(AH.RequestMoreBrowseResults); q.own = false
+    return
+  end
+  local ok, res = pcall(AH.GetBrowseResults)
+  if not ok or type(res) ~= "table" then return end
+  local want = job.name:lower()
+  local found, low, units = false, nil, 0
+  local ours = #res == 0 and event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED"
+  for _, r in ipairs(res) do
+    local k = type(r) == "table" and r.itemKey
+    local id = k and k.itemID
+    if id == job.id and (k.battlePetSpeciesID or 0) == 0 then
+      found, ours = true, true
+      if type(r.minPrice) == "number" and r.minPrice > 0 and (not low or r.minPrice < low) then low = r.minPrice end
+      units = units + (tonumber(r.totalQuantity) or 0)
+    elseif id and not ours then
+      local nm = M.GetItemInfo and M.GetItemInfo(id)
+      if type(nm) == "string" and nm:lower():find(want, 1, true) then ours = true end
+    end
+  end
+  if not ours then return end
+  if found then
+    q.listed[job.id] = true
+    -- a recipe never stacks: the browse price is its unit price
+    if low and M.ObserveLive then
+      M.ObserveLive(job.id, low, units > 0 and units or nil)
+      q.updated[job.id] = true
+    end
+  end
+  quickAdvance(q)
+end
+
+local function onQuickBrowse(event)
   local q = quick
   local job = q and q.job
+  if job and job.kind == "name" then onQuickName(q, job, event); return end
   if not (job and job.kind == "browse") then return end
   if AH.HasFullBrowseResults and AH.RequestMoreBrowseResults and not AH.HasFullBrowseResults() and job.more < 5 then
     job.more = job.more + 1
@@ -373,21 +421,61 @@ local function onQuickItem(event, arg1)
   quickAdvance(q)
 end
 
+-- the client's name of a recipe for its name search (nil = not known yet)
+local function recipeName(id)
+  local nm = M.GetItemInfo and M.GetItemInfo(id)
+  if (not nm or nm == "") and C_Item and C_Item.GetItemNameByID then nm = C_Item.GetItemNameByID(id) end
+  if not nm or nm == "" then
+    nm = M.db and M.db.names and M.db.names[id]
+    if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+  end
+  return (type(nm) == "string" and nm ~= "") and nm or nil
+end
+
 -- opts.watch: a scan from the footer button (Watchlist or another tab; opts.gear
 -- = gear items left out, opts.label / opts.what / opts.single name it); it asks
 -- for every item list a stack price needs, not just QUICK_FOLLOW of them
 local function quickStart(keys, standalone, opts)
   opts = opts or {}
+  -- recipes go by name, one search each (see the top). A recipe whose name the
+  -- client has not loaded yet stays out this time; the automatic quick scan
+  -- asks for QUICK_NAMES of them at most (every one is a search of its own).
+  local plain, named, unnamed = {}, {}, 0
+  local nameMax = opts.watch and #keys or QUICK_NAMES
+  for _, id in ipairs(keys) do
+    if AH.SendBrowseQuery and M.IsRecipeItem and M.IsRecipeItem(id) then
+      if #named < nameMax then
+        local nm = recipeName(id)
+        if nm then named[#named + 1] = { id = id, name = nm } else unnamed = unnamed + 1 end
+      end
+    else
+      plain[#plain + 1] = id
+    end
+  end
+  local kept = {}
+  for _, id in ipairs(plain) do kept[#kept + 1] = id end
+  for _, r in ipairs(named) do kept[#kept + 1] = r.id end
+  if #kept == 0 then
+    if unnamed > 0 and opts.watch then   -- a click; the automatic quick scan stays quiet
+      M.Print("Quick Scan: the game has not loaded the " .. (unnamed == 1 and "recipe's name" or "recipes' names")
+        .. " yet - please try again in a moment.")
+    end
+    return false
+  end
   passive = nil   -- the quick scan's own searches replace the list
-  local q = { keys = keys, jobs = {}, updated = {}, listed = {}, readyWait = 0, fails = 0, t0 = time(),
+  local q = { keys = kept, jobs = {}, updated = {}, listed = {}, readyWait = 0, fails = 0, t0 = time(),
               total = 0, doneN = 0, followN = 0, standalone = standalone and true or false,
               watch = opts.watch and true or false, gear = opts.gear or 0, pets = opts.pets or 0,
               label = opts.label, what = opts.what, single = opts.single and true or false,
-              followMax = opts.watch and #keys or QUICK_FOLLOW }
-  for i = 1, #keys, QUICK_BATCH do
+              unnamed = unnamed, followMax = opts.watch and #kept or QUICK_FOLLOW }
+  for i = 1, #plain, QUICK_BATCH do
     local ids = {}
-    for j = i, math.min(i + QUICK_BATCH - 1, #keys) do ids[#ids + 1] = keys[j] end
+    for j = i, math.min(i + QUICK_BATCH - 1, #plain) do ids[#ids + 1] = plain[j] end
     q.jobs[#q.jobs + 1] = { kind = "browse", ids = ids }
+    q.total = q.total + 1
+  end
+  for _, r in ipairs(named) do
+    q.jobs[#q.jobs + 1] = { kind = "name", id = r.id, name = r.name }
     q.total = q.total + 1
   end
   quick = q
@@ -1047,7 +1135,7 @@ M.SafeRegister(ev, "ITEM_SEARCH_RESULTS_ADDED")
 M.SafeRegister(ev, "COMMODITY_SEARCH_RESULTS_UPDATED")
 ev:SetScript("OnEvent", function(_, event, arg1)
   if event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
-    if price then onPriceBrowse(event) elseif quick then onQuickBrowse() elseif passive then onPassiveBrowse(event) end
+    if price then onPriceBrowse(event) elseif quick then onQuickBrowse(event) elseif passive then onPassiveBrowse(event) end
     return
   elseif event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "ITEM_SEARCH_RESULTS_ADDED"
       or event == "COMMODITY_SEARCH_RESULTS_UPDATED" then

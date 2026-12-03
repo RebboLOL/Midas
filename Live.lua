@@ -96,15 +96,28 @@ local function browseIsUnit(id)
 end
 M.BrowseIsUnit = browseIsUnit   -- the quick scan (ScannerModern) asks for item lists otherwise
 
+-- What the browse list answers: an item-key search (SearchForItemKeys, the
+-- favorites) or a search by text. Asked for by its item key, the AH can answer
+-- a recipe with the price of the item it teaches (Data.lua M.IsRecipeItem):
+-- recipe rows of a key search are left out, a search by name prices them.
+local keyList = false
+if M.MODERN_AH and AH and hooksecurefunc then
+  for fn, byKey in pairs({ SendBrowseQuery = false, SearchForItemKeys = true, SearchForFavorites = true }) do
+    if type(AH[fn]) == "function" then pcall(hooksecurefunc, AH, fn, function() keyList = byKey end) end
+  end
+end
+
 local function onBrowse()
   if not (AH and AH.GetBrowseResults) then return end
   local ok, res = pcall(AH.GetBrowseResults)
   if not ok or type(res) ~= "table" then return end
   local agg = {}
+  local recipe = keyList and M.IsRecipeItem
   for _, r in ipairs(res) do
     local k = type(r) == "table" and r.itemKey
     local id = k and k.itemID
-    if id and (k.battlePetSpeciesID or 0) == 0 and type(r.minPrice) == "number" and r.minPrice > 0 then
+    if id and (k.battlePetSpeciesID or 0) == 0 and type(r.minPrice) == "number" and r.minPrice > 0
+        and not (recipe and recipe(id)) then
       local a = agg[id]
       if not a then a = { p = r.minPrice, q = 0 }; agg[id] = a end
       if r.minPrice < a.p then a.p = r.minPrice end
@@ -121,6 +134,8 @@ local function onCommodity(id)
   if type(id) ~= "number" or not (AH and AH.GetCommoditySearchResultInfo) then return end
   local ok, r = pcall(AH.GetCommoditySearchResultInfo, id, 1)
   if not ok or type(r) ~= "table" or type(r.unitPrice) ~= "number" or r.unitPrice <= 0 then return end
+  -- the list must be the item asked for (see keyList above)
+  if type(r.itemID) == "number" and r.itemID ~= id then return end
   local qty
   if AH.HasFullCommoditySearchResults and AH.GetCommoditySearchResultsQuantity then
     local okF, full = pcall(AH.HasFullCommoditySearchResults, id)
@@ -144,6 +159,9 @@ local function onItemSearch(key)
   local best, qty = nil, 0
   for i = 1, n do
     local ok, r = pcall(AH.GetItemSearchResultInfo, key, i)
+    -- an auction of another item (its link) is not this item's price (see keyList above)
+    local lid = ok and type(r) == "table" and type(r.itemLink) == "string" and tonumber(r.itemLink:match("item:(%d+)"))
+    if lid and lid ~= key.itemID then ok = false end
     if ok and type(r) == "table" and type(r.buyoutAmount) == "number" and r.buyoutAmount > 0 then
       local cnt = (type(r.quantity) == "number" and r.quantity > 0) and r.quantity or 1
       local unit = math.floor(r.buyoutAmount / cnt)
