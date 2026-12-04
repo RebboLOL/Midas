@@ -469,7 +469,9 @@ function M.NameToID(name)
         end
       elseif type(key) == "string" then
         local gid, suffix = key:match("^gr:(%d+):(.+)$")
-        if gid and not suffix:find("^%d+$") then
+        -- a suffix number not moved to its text yet (Data.lua M.GearKey)
+        if gid and suffix:find("^%d+$") then suffix = M.GearSuffixLabel and M.GearSuffixLabel(suffix) end
+        if gid and suffix then
           local arr = bySuffix[suffix]; if not arr then arr = {}; bySuffix[suffix] = arr end
           arr[#arr + 1] = tonumber(gid)
         end

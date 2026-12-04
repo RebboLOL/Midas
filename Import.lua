@@ -92,7 +92,9 @@ M.RegisterImportSource({
     if type(v.h) == "table" then for dayStr in pairs(v.h) do take(dayStr) end end
     if type(v.l) == "table" then for dayStr in pairs(v.l) do take(dayStr) end end
     if not any then return nil end
-    return key, out
+    -- WoW Forever: "gr:<id>:<suffix number>" is filed under the suffix text
+    -- like on the classic auction house (Data.lua "Gear with a random suffix")
+    return M.GearKey(key), out
   end,
 })
 
@@ -183,6 +185,11 @@ local function runImport(src, handle, fp, force)
   for i = 1, #keys do
     local okRow, itemKey, days = pcall(src.Rows, handle, keys[i])
     if okRow and itemKey and days then
+      -- a suffix-number key written after the one-time move (an older Midas
+      -- ran in between) joins its text key here
+      if itemKey ~= keys[i] and store[keys[i]] ~= nil and M.GearKey(keys[i]) == itemKey then
+        pcall(M.FoldGearKey, store, keys[i], itemKey)
+      end
       local it = store[itemKey]
       if not it then it = {}; store[itemKey] = it end
       local touched = false
@@ -280,9 +287,102 @@ local function runNext(q, i, force, tries)
   ensureFrame():Show()
 end
 
+-- ===== gear keys with a suffix number -> suffix text (once) ===================
+-- Data.lua "Gear with a random suffix". Runs on the frame pump above, ahead of
+-- the sources: EnsureAnalysis waits while M._importJob is set, so nothing walks
+-- the archive with pairs() while keys move. Per realm the number keys are
+-- collected in one frame (a cheap walk: "gr..." ending in a digit) and moved a
+-- few thousand per frame. Every step runs under pcall, a key that fails stays
+-- where it is, and the stamp is set either way: one try, an error must not
+-- come back at every login.
+local function gearKeysOf(store)
+  local keys, n = {}, 0
+  if type(store) == "table" then
+    for key in pairs(store) do
+      if type(key) == "string" then
+        local b1, b2 = key:byte(1, 2)
+        local last = key:byte(-1)
+        if b1 == 103 and b2 == 114 and last and last >= 48 and last <= 57 then   -- "gr" ... digit
+          n = n + 1; keys[n] = key
+        end
+      end
+    end
+  end
+  return keys
+end
+
+local function foldRange(store, keys, from, to)
+  local moved = 0
+  if type(store) ~= "table" then return 0 end
+  for i = from, to do
+    local key = keys[i]
+    local target = M.GearKey(key)
+    if target ~= key then
+      local okKey, did = pcall(M.FoldGearKey, store, key, target)
+      if okKey and did then moved = moved + 1 end
+    end
+  end
+  return moved
+end
+
+local function foldGearKeys()
+  local db = M.db
+  local CHUNK = (M.C.IMPORT_CHUNK or 400) * 5
+  local realms = {}
+  for rk, store in pairs(db.realms or {}) do
+    if type(store) == "table" then realms[#realms + 1] = rk end
+  end
+  local moved, ok = 0, true
+  for _, rk in ipairs(realms) do
+    local keys
+    ok, keys = pcall(gearKeysOf, db.realms[rk])
+    if not ok then break end
+    if #keys > 0 then coroutine.yield() end
+    local i, n = 1, #keys
+    while i <= n do
+      local to = math.min(n, i + CHUNK - 1)
+      local okc, cnt = pcall(foldRange, db.realms[rk], keys, i, to)
+      if not okc then ok = false; break end
+      moved = moved + cnt
+      i = to + 1
+      if i <= n then coroutine.yield() end
+    end
+    if not ok then break end
+  end
+  pcall(M.FoldGearRefs)
+  db.config.gearKeysFolded = 1
+  if moved > 0 then
+    M.DirtyAnalysis()
+    M.Print(string.format("Gear with a random suffix (of the Eagle, of the Bear ...) carries its full name again: %d price histories put together.", moved))
+  end
+end
+
 -- Login entry point AND "/midas import" (force = re-check despite fingerprint).
 function M.ImportExternal(force)
   if not M.db or M._importJob then return end
+  -- once, ahead of the sources: suffix numbers in the archive become text
+  if not (M.db.config and M.db.config.gearKeysFolded) and not M._gearFoldRan then
+    M.db.config = M.db.config or {}
+    local any = false
+    for _, store in pairs(M.db.realms or {}) do
+      if type(store) == "table" and next(store) ~= nil then any = true; break end
+    end
+    if not any then
+      -- empty archive (fresh install): nothing to move
+      if M.FoldGearRefs then pcall(M.FoldGearRefs) end
+      M.db.config.gearKeysFolded = 1
+    else
+      if M._analysisJob then
+        C_Timer.After(2, function() M.ImportExternal(force) end)
+        return
+      end
+      M._gearFoldRan = true
+      M._importNext = function() M.ImportExternal(force) end
+      M._importJob = coroutine.create(foldGearKeys)
+      ensureFrame():Show()
+      return
+    end
+  end
   local q = {}
   for i = 1, #sources do
     local ok, av = pcall(sources[i].Available)

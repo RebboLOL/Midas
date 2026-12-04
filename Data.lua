@@ -696,6 +696,120 @@ function M.PruneLive()
   end
 end
 
+-- ===== Gear with a random suffix =============================================
+-- Auctionator files gear with a random suffix under "gr:<id>:<suffix>". On the
+-- classic auction house the suffix is its text ("of the Eagle"); on WoW Forever
+-- it is a number since the end of November 2026 (the place in Auctionator's
+-- suffix list), and the import took those keys as they came: the Charts search
+-- listed one row per variant with the bare item name ("Ritual Belt" twenty
+-- times), and the history of a variant broke off under its text key. Midas
+-- keeps ONE form, the text: the import translates the number (Import.lua), and
+-- what is stored under a number moves over once (M.FoldGearKey; the import's
+-- frame pump drives it). The list is Auctionator's (Data_Forever/Suffixes.lua,
+-- 1-3 and 14-16 carry the same three names); a number beyond it is asked from
+-- the loaded Auctionator.
+local GEAR_SUFFIX = {
+  "of Intellect", "of Spirit", "of Stamina", "of the Owl", "of the Eagle",
+  "of the Whale", "of the Bear", "of the Gorilla", "of the Falcon", "of the Boar",
+  "of the Wolf", "of the Tiger", "of Agility", "of Intellect", "of Spirit",
+  "of Stamina", "of Strength", "of Power", "of Magic", "of Healing",
+  "of Defense", "of Regeneration", "of Concentration", "of Eluding", "of Arcane Protection",
+  "of Fire Protection", "of Frost Protection", "of Nature Protection", "of Shadow Protection", "of the Sorcerer",
+  "of the Elder", "of the Channeler", "of the Physician", "of the Hierophant", "of the Bandit",
+  "of the Beast", "of the Champion", "of the Defender", "of the Knight", "of Arcane Wrath",
+  "of Fiery Wrath", "of Frozen Wrath", "of Holy Wrath", "of Nature's Wrath", "of Shadow Wrath",
+  "of Arcane Resistance", "of Fire Resistance", "of Frost Resistance", "of Nature Resistance", "of Shadow Resistance",
+  "of the Monkey", "of the Prophet",
+}
+
+-- the text of a suffix number ("5" -> "of the Eagle"), nil when nobody knows it
+function M.GearSuffixLabel(n)
+  n = tonumber(n)
+  if not n then return nil end
+  local s = GEAR_SUFFIX[n]
+  if not s then
+    local A = rawget(_G, "Auctionator")
+    local t = type(A) == "table" and type(A.Utilities) == "table" and A.Utilities.SuffixLabels
+    s = type(t) == "table" and t[n] or nil
+    if type(s) ~= "string" or s == "" then s = nil end
+  end
+  return s
+end
+
+-- "gr:<id>:<number>" -> "gr:<id>:<text>"; every other key, and a number nobody
+-- knows, comes back as it is
+function M.GearKey(key)
+  if type(key) ~= "string" then return key end
+  local id, n = key:match("^gr:(%d+):(%d+)$")
+  if not id then return key end
+  local s = M.GearSuffixLabel(n)
+  return s and ("gr:" .. id .. ":" .. s) or key
+end
+
+-- Move the day rows of store[key] into store[target]: the same lattice as the
+-- import and the sync (low = MIN, qty = MAX, the newer cur wins). Must not run
+-- inside a pairs() walk over the store - target can be a new key.
+function M.FoldGearKey(store, key, target)
+  local src = store[key]
+  if type(src) ~= "table" or key == target then return false end
+  local dst = store[target]
+  if type(dst) ~= "table" then
+    store[target] = src
+  else
+    for day, rec in pairs(src) do
+      if type(rec) == "table" then
+        local d = dst[day]
+        if type(d) ~= "table" then
+          dst[day] = rec
+        else
+          if rec.low and (not d.low or rec.low < d.low) then d.low = rec.low end
+          if (rec.qty or 0) > (d.qty or 0) then d.qty = rec.qty end
+          if rec.ts and (not d.ts or rec.ts > d.ts) then d.ts = rec.ts; d.cur = rec.cur end
+        end
+      end
+    end
+  end
+  store[key] = nil
+  return true
+end
+
+-- What points at a number key from outside the archive follows it: watchlist
+-- and its groups, price alerts, the recently viewed / recently removed lists,
+-- the open chart. Small tables, one frame.
+function M.FoldGearRefs()
+  local db = M.db
+  if not db then return end
+  local function map(t)
+    if type(t) ~= "table" then return end
+    local old
+    for k in pairs(t) do
+      if M.GearKey(k) ~= k then old = old or {}; old[#old + 1] = k end
+    end
+    for _, k in ipairs(old or {}) do
+      local nk = M.GearKey(k)
+      if t[nk] == nil then t[nk] = t[k] end
+      t[k] = nil
+    end
+  end
+  local function list(l)
+    if type(l) ~= "table" then return end
+    local out, seen, changed = {}, {}, false
+    for i = 1, #l do
+      local k = M.GearKey(l[i])
+      if k ~= l[i] then changed = true end
+      if not seen[k] then seen[k] = true; out[#out + 1] = k end
+    end
+    if not changed then return end
+    for i = #l, 1, -1 do l[i] = nil end
+    for i = 1, #out do l[i] = out[i] end
+  end
+  local cfg = db.config or {}
+  map(db.watch); map(cfg.watchGroupOf)
+  if type(db.alerts) == "table" then for _, al in pairs(db.alerts) do map(al) end end
+  list(cfg.recentCharts); list(cfg.watchRemoved)
+  if M.chartKey then M.chartKey = M.GearKey(M.chartKey) end
+end
+
 -- ===== Recipe items ==========================================================
 -- A recipe item (Recipe:, Pattern:, Plans: ...; item class 9). Asked for by its
 -- item key, the modern auction house can answer a recipe with the price of the

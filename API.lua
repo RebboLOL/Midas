@@ -82,7 +82,10 @@ local function keyOf(item)
   local id = item:match("|Hitem:(%d+)") or item:match("^item:(%d+)")
   if id then return id end
   if item:match("^%d+$") then return item end
-  if item:match("^gr?:%d+") then return item end   -- raw archive key (gear)
+  if item:match("^gr?:%d+") then                    -- raw archive key (gear)
+    -- a suffix number (Auctionator's key on WoW Forever) is filed under its text
+    return (M.GearKey and M.GearKey(item)) or item
+  end
   return nil
 end
 

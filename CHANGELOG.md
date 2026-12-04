@@ -1,5 +1,10 @@
 # Midas – Changelog
 
+## 1.3.13 – 2026-12-04
+- **Crafting: search materials with their amounts (with Auctionator).** At the auction house, the item menu of a card searches the amount you need for the items set, and Search all materials looks up everything the recipe buys.
+- **Charts: fixed a bug where gear with a random suffix showed only its base name (WoW Forever).** Such items are listed under their full name again, with their price history in one chart.
+- **Crafting: fixed a bug where the table counted materials per craft instead of per item for recipes that make several items.** Amounts and gold in the table now count per item.
+
 ## 1.3.12 – 2026-12-03
 - **Charts: price axis labels.** With Price axis labels in Settings > Charts, the big chart shows round price values with faint guide lines along its left edge.
 - **Charts: weekday in the price chart.** The date axis and the hover now name the day of the week.

@@ -410,6 +410,10 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   tooltips keep the cheapest way, and **Reset choices** drops them. The rows count for the items set in the
   footer box. The **TOTAL** row under the last step sums it up: MAKE is everything you buy for the craft, BUY
   the items themselves instead, then the saving, the profit and how many materials you buy.
+- **Shopping at the auction house (with Auctionator)** – right-click a card or a table row: **Search the
+  auction house** takes the amount you need for the items set in the footer box along, and **Search all
+  materials** looks up everything the recipe buys at the auction house in one list, each with its amount
+  (a click on the **TOTAL** row does the same). Without Auctionator the search takes the name alone.
 - **Make or buy** – each material is bought or made from its own materials, whichever is cheaper right now
   (a green *CRAFT* tag); **+** opens a material's recipe for reference even when buying is cheaper. Off, every
   material is bought. **Buy unknown** next to it only makes a material when one of your characters knows

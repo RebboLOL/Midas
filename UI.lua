@@ -890,14 +890,50 @@ local function insertChatLink(link)
   if ChatEdit_InsertLink then return ChatEdit_InsertLink(link) end
 end
 
+-- Several items in one search, each with the number wanted: Auctionator's
+-- Shopping tab takes a list, shows the amount next to each entry and, on the
+-- modern auction house, fills it into the buy window of a stackable item. The
+-- game's own search box takes one name and no number, so this needs Auctionator.
+function M.CanShopSearch()
+  local api = Auctionator and Auctionator.API and Auctionator.API.v1
+  return (M.AHOpen and api and api.MultiSearchAdvanced) and true or false
+end
+
+-- list = { { id = itemID, qty = number or nil }, ... }, searched in this order.
+-- Returns how many items went into the search and how many had no name yet.
+function M.ShopSearch(list)
+  if not M.CanShopSearch() then return 0, 0 end
+  local api = Auctionator.API.v1
+  local terms, names, seen, skipped = {}, {}, {}, 0
+  for _, e in ipairs(list or {}) do
+    local id = tonumber(e.id)
+    local name = id and M.GetItemInfo(id)
+    if not name or name == "" then
+      skipped = skipped + 1
+    elseif not seen[id] then
+      seen[id] = true
+      local q = math.ceil((tonumber(e.qty) or 0) - 1e-6)
+      terms[#terms + 1] = { searchString = name, isExact = true, quantity = (q >= 1) and q or nil }
+      names[#names + 1] = name
+    end
+  end
+  if #terms == 0 then return 0, skipped end
+  if pcall(api.MultiSearchAdvanced, "Midas", terms) then return #terms, skipped end
+  -- a name Auctionator's term format cannot carry: the plain exact search
+  if api.MultiSearchExact and pcall(api.MultiSearchExact, "Midas", names) then return #terms, skipped end
+  return 0, skipped
+end
+
 -- Search-click an item in Midas (default SHIFT-left): at the auction house,
 -- type it into the search box and search; while a chat line is being typed,
--- drop its link there; otherwise open its chart.
-function M.ItemShiftAction(key)
+-- drop its link there; otherwise open its chart. qty = how many are wanted
+-- (the Crafting tab knows): Auctionator's Shopping tab takes it along.
+function M.ItemShiftAction(key, qty)
   local id = (M.BaseID and M.BaseID(key)) or tonumber(tostring(key):match("(%d+)"))
   if not id then return end
   local name, link = M.GetItemInfo(id)
   if M.AHOpen and name then
+    if qty and M.CanShopSearch() and M.ShopSearch({ { id = id, qty = qty } }) > 0 then return end
     -- Auctionator present: search it in Auctionator's Shopping tab (its API switches
     -- to that tab and runs an exact search) -- matches where the user is working.
     local api = Auctionator and Auctionator.API and Auctionator.API.v1

@@ -570,6 +570,8 @@ local function menuRow(i)
   r.dot = r:CreateTexture(nil, "OVERLAY"); r.dot:SetTexture(DOT); r.dot:SetSize(7, 7); r.dot:SetPoint("LEFT", 12, 0)
   r.l = T.Text(r, T.SIZE.small, "text", T.FONT_MED); r.l:SetPoint("LEFT", 26, 0); r.l:SetJustifyH("LEFT")
   r.x = T.Text(r, T.SIZE.tiny, "muted", T.FONT_MED); r.x:SetPoint("RIGHT", -24, 0); r.x:SetJustifyH("RIGHT")
+  -- a long label ends before the text on the right (large text sizes)
+  r.l:SetPoint("RIGHT", r.x, "LEFT", -6, 0); r.l:SetWordWrap(false)
   r.ar = T.Text(r, T.SIZE.body, nil, T.FONT_SEMI); r.ar:SetPoint("RIGHT", -10, 1); r.ar:SetText("\226\128\186")
   r:SetScript("OnEnter", function(self)
     if self.inert then return end      -- greyed out: no hover light
@@ -608,8 +610,10 @@ function M.HideItemMenu()
   if menu then menu:Hide() end
 end
 
--- the right-click answer for any item: its pages, then watch / post / search
-function M.ItemMenu(key)
+-- the right-click answer for any item: its pages, then watch / post / search.
+-- ctx (the Crafting tab passes it): qty = how many of the item are wanted,
+-- all = function that searches every material, allExtra = the text next to it.
+function M.ItemMenu(key, ctx)
   if key == nil then return end
   key = tostring(key)
   local f = buildMenu()
@@ -674,7 +678,14 @@ function M.ItemMenu(key)
     row("Post price to chat", nil, nil, function() M.PostItemStats(key) end, true)
   end
   if M.AHOpen and M.ItemShiftAction then
-    row("Search the auction house", nil, nil, function() M.ItemShiftAction(key) end, true)
+    -- the number wanted goes along where the search can carry it (Auctionator)
+    local shop = M.CanShopSearch and M.CanShopSearch()
+    local q = shop and ctx and tonumber(ctx.qty)
+    if q and q < 1 then q = nil end
+    row("Search the auction house", q and ("\195\151" .. q) or nil, nil, function() M.ItemShiftAction(key, q) end, true)
+    if shop and ctx and ctx.all then
+      row("Search all materials", ctx.allExtra, nil, ctx.all, true)
+    end
   end
   f:SetHeight(y + 6)
   -- open under the cursor, the cursor resting on the title row

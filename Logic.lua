@@ -35,9 +35,12 @@ function M.ItemName(key)
     if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
     return "Item #" .. id
   end
-  -- append gear suffix
+  -- append gear suffix; a suffix NUMBER (Auctionator on WoW Forever, Data.lua
+  -- "Gear with a random suffix") is named too - without it every variant of an
+  -- item carried the bare item name in the Charts search
   local suffix = key:match("^gr:%d+:(.+)")
-  if suffix and not suffix:match("^%d+$") then name = name .. " " .. suffix end
+  if suffix and suffix:match("^%d+$") then suffix = M.GearSuffixLabel and M.GearSuffixLabel(suffix) end
+  if suffix then name = name .. " " .. suffix end
   nameCache[key] = name
   return name
 end

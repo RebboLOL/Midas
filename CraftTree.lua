@@ -125,12 +125,16 @@ function M.ShowCraftTree(id)
   M.CraftOpen(id)
 end
 
+local menuCtx             -- what the item menu knows about the open recipe (defined below)
+local HEAD_NODE = { root = true, need = 1 }      -- the heading tile stands for the recipe's root
+
 -- left-click focuses the item in the tree, right-click opens the item menu
--- with every page Midas has for it (chart, offer book, trades, stock, watch)
-local function itemClick(id, button)
+-- with every page Midas has for it (chart, offer book, trades, stock, watch).
+-- node = the step of the open recipe that was clicked (a card or a table row)
+local function itemClick(id, button, node)
   if button == "RightButton" then
     GameTooltip:Hide()
-    if M.ItemMenu then M.ItemMenu(tostring(id))
+    if M.ItemMenu then M.ItemMenu(tostring(id), menuCtx(id, node))
     elseif M.Go then M.Go("chart", tostring(id)) end
   else
     setItem(id)
@@ -506,7 +510,7 @@ local function newCard(parent)
     if ct.pan then return end
     local at = ct.panAt
     if at and GetTime and GetTime() - at < 0.1 then return end
-    if self.node then itemClick(self.node.id, button) end
+    if self.node then itemClick(self.node.id, button, self.node) end
   end)
   -- a drag that starts on a card moves the tree like one on the empty field
   b:RegisterForDrag("LeftButton")
@@ -1103,6 +1107,71 @@ local fillFoot            -- the quantity box redraws the footer (defined below)
 -- stays when another item opens and starts at 1 after a reload)
 local function qtyN() return ct.qty or 1 end
 
+-- what the open recipe buys at the auction house for the items set in the
+-- footer box, by name: { { id = itemID, qty = units }, ... }. Goods a merchant
+-- sells cheaper stay out.
+local function shopList()
+  local needs = ct.id and M.CraftNeeds and M.CraftNeeds(ct.id, qtyN(), nil, ct.force)
+  local list = {}
+  for mid, t in pairs(needs or {}) do
+    if t.src ~= "vendor" and t.src ~= "est" and t.units > 0 then
+      list[#list + 1] = { id = mid, qty = ceil(t.units - 1e-6) }
+    end
+  end
+  table.sort(list, function(a, b)
+    local na, nb = nameOf(a.id), nameOf(b.id)
+    if na ~= nb then return na < nb end
+    return a.id < b.id
+  end)
+  return list
+end
+
+-- every material of that list in one search, each with its amount
+local function shopAll()
+  local list = shopList()
+  if #list == 0 or not M.ShopSearch then return end
+  local n, skipped = M.ShopSearch(list)
+  if skipped > 0 then
+    M.Print(skipped .. ((skipped == 1) and " material is" or " materials are")
+      .. " not in the search: the game has not sent the name yet. Try again in a moment.")
+  elseif n == 0 then
+    M.Print("The materials could not be searched - the auction house and Auctionator have to be open.")
+  end
+end
+
+-- A step's `need` counts for one craft of the open recipe, the footer box
+-- counts items: one craft makes this many of them.
+local function rootYield()
+  local cc = ct.id and M.CraftCost and M.CraftCost(ct.id, nil, ct.force)
+  local y = cc and cc.rec and cc.rec.yield
+  return (y and y > 0) and y or 1
+end
+
+-- For the item menu of a card, a table row or the heading: how many of the
+-- item the open recipe wants for the items set in the footer box, and the
+-- search for everything it buys. nil where the search cannot carry a number
+-- (away from the auction house, or without Auctionator).
+function menuCtx(id, node)
+  if not (node and ct.id and M.CanShopSearch and M.CanShopSearch()) then return nil end
+  id = tonumber(id)
+  local n, list, qty = qtyN(), shopList(), nil
+  for _, e in ipairs(list) do
+    if e.id == id then qty = e.qty end          -- bought: the sum over the whole tree
+  end
+  if not qty then
+    if node.root then qty = (n > 1) and n or nil
+    elseif not node.dim then                    -- a step opened for reference is not on the route
+      qty = ceil((node.need or 1) * n / rootYield() - 1e-6)
+    end
+  end
+  local ctx = { qty = qty }
+  if #list > 0 then
+    ctx.allExtra = #list .. ((#list == 1) and " item" or " items")
+    ctx.all = shopAll
+  end
+  return ctx
+end
+
 local function setQty(v, typing)
   v = floor(tonumber(v) or 0)
   if v < 1 then v = 1 elseif v > QTY_MAX then v = QTY_MAX end
@@ -1170,7 +1239,8 @@ local function buildFoot(parent)
     T.HelpTip(qe, "How many", {
       "How many items to make. The table and the lines next to it show the totals for this many, at the same prices as for one: now (gold) and Fair (purple).",
       "For more than one, the line at the bottom checks your newest full scan: whether enough of each material you buy is listed, and how far its price climbs when you buy them all.",
-      "Type a number or turn the mouse wheel over the box." }, "ANCHOR_TOP")
+      "Type a number or turn the mouse wheel over the box.",
+      "At the auction house with Auctionator, right-click a card or a table row: Search the auction house takes the amount for this many along, Search all materials looks up everything you buy." }, "ANCHOR_TOP")
   end
   ct.footHeads = {}
   for _, c in ipairs(FOOT_COLS) do
@@ -2016,13 +2086,14 @@ local function tblRow(i)
       stepTip(self.node)
       local q = qtyN()
       if q > 1 and GameTooltip:IsShown() then
-        GameTooltip:AddLine("The row counts for " .. q .. " items, the numbers above for one.", 0.52, 0.48, 0.39)
+        GameTooltip:AddLine("The row counts for " .. q .. " items, the numbers above for one"
+          .. ((rootYield() ~= 1) and " craft." or "."), 0.52, 0.48, 0.39)
         GameTooltip:Show()
       end
     end
   end)
   r:SetScript("OnLeave", function(self) self.hl:Hide(); GameTooltip:Hide() end)
-  r:SetScript("OnClick", function(self, button) if self.node then itemClick(self.node.id, button) end end)
+  r:SetScript("OnClick", function(self, button) if self.node then itemClick(self.node.id, button, self.node) end end)
   ct.tblRowsF[i] = r
   return r
 end
@@ -2051,6 +2122,7 @@ end
 local function fillTblRow(r, nd, q, x, itemW)
   r.node = nd
   local units = (nd.need or 1) * q
+  if not nd.root then units = units / rootYield() end   -- `need` is per craft, q counts items
   local indent = 4 + min(nd.depth or 0, 6) * 10
   r.ic:ClearAllPoints(); r.ic:SetPoint("LEFT", r, "LEFT", indent, 0)
   r.ic:SetTexture(iconOf(nd.id))
@@ -2132,6 +2204,10 @@ local function sumTip(self)
   if i.ah > 0 then tip:AddDoubleLine("Bought on the AH", GOLDH .. money(i.ah) .. "|r", L[1], L[2], L[3], 1, 1, 1) end
   if i.vendor > 0 then tip:AddDoubleLine("Bought from vendors", GOLDH .. money(i.vendor) .. "|r", L[1], L[2], L[3], 1, 1, 1) end
   if i.none > 0 then tip:AddDoubleLine("Without a price", REDH .. i.none .. "|r", L[1], L[2], L[3], 1, 1, 1) end
+  if i.shop > 0 and M.CanShopSearch and M.CanShopSearch() then
+    tip:AddLine(" ")
+    tip:AddLine("Click: search these materials at the auction house", 0.52, 0.48, 0.39)
+  end
   tip:Show()
 end
 
@@ -2146,9 +2222,10 @@ local function fillTblSum(x, itemW)
   s.name:SetText("TOTAL" .. ((q > 1) and ("  \195\151" .. q) or ""))
   -- the shopping list behind MAKE: how many materials, where they come from
   local needs = (M.CraftNeeds and M.CraftNeeds(id, q, nil, ct.force)) or {}
-  local i = { q = q, n = 0, ah = 0, vendor = 0, none = 0 }
+  local i = { q = q, n = 0, ah = 0, vendor = 0, none = 0, shop = 0 }   -- shop: what shopList() searches
   for _, t in pairs(needs) do
     i.n = i.n + 1
+    if t.src ~= "vendor" and t.src ~= "est" and t.units > 0 then i.shop = i.shop + 1 end
     if not t.price then i.none = i.none + 1
     elseif t.src == "vendor" or t.src == "est" then i.vendor = i.vendor + t.price * t.units
     else i.ah = i.ah + t.price * t.units end
@@ -2300,6 +2377,11 @@ local function buildTable(field)
   s.choice = T.Text(s, T.SIZE.tiny, "muted", T.FONT_MED); s.choice:SetJustifyH("CENTER")
   s:SetScript("OnEnter", sumTip)
   s:SetScript("OnLeave", function() GameTooltip:Hide() end)
+  -- at the auction house: one click searches everything the total buys there
+  s:RegisterForClicks("LeftButtonUp")
+  s:SetScript("OnClick", function()
+    if M.CanShopSearch and M.CanShopSearch() then GameTooltip:Hide(); shopAll() end
+  end)
   s:Hide()
   ct.tblSum = s
   local bar = newBar(t, false)
@@ -2660,9 +2742,10 @@ function M.BuildCrafting(panel)
   tile:SetScript("OnClick", function(_, mouse)
     if not ct.id then return end
     local key = tostring(ct.id)
+    local ctx = menuCtx(ct.id, HEAD_NODE)          -- the heading is the recipe's root
     if M.ModPostDown and M.ModPostDown(mouse) then M.PostItemStats(key)
-    elseif M.ModSearchDown and M.ModSearchDown(mouse) then M.ItemShiftAction(key)
-    else GameTooltip:Hide(); if M.ItemMenu then M.ItemMenu(key) end end
+    elseif M.ModSearchDown and M.ModSearchDown(mouse) then M.ItemShiftAction(key, ctx and ctx.qty)
+    else GameTooltip:Hide(); if M.ItemMenu then M.ItemMenu(key, ctx) end end
   end)
   tile:EnableMouseWheel(true)
   tile:SetScript("OnMouseWheel", function(_, d) fieldWheel(d) end)
