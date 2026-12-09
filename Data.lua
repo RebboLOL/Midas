@@ -1014,6 +1014,110 @@ function M.RepairRecipeRows()
   return changed
 end
 
+-- 1.3.15, once on the modern client: prices taken from grouped item-list rows
+-- before Live.lua read them as unit prices (2g x18 stored as 11s 11c). They
+-- reached the live prices and, through the quick scan, the day rows: a quick
+-- row of their own, or - a full or price scan later that day - the low of a
+-- full-scan row (low = MIN, the quick mark goes). Every live price goes first
+-- (the next look at the AH brings them back). Reference = the item's median
+-- low of the other days (+-30 days, at least 3) from full-scan rows only.
+-- A quick row below half of it goes. A full-scan row below half of it whose
+-- newest price (cur) is not, goes back to cur - only for items a quick scan
+-- asks for (watchlist, price alert, auctions / bags / bank / mail of a
+-- character): on every item the rule would take thousands of real dips (a
+-- classic archive: ~6,000). Intraday points of such a day below half the
+-- median go too. Only days since the quick scan exists (1.2.23, 10.11.2026)
+-- count. A full-scan row whose low is at most half its newest price enters
+-- the median with that newest price. A peer that got such a low earlier can
+-- send it again (sync: low = MIN); a guard against that would keep the day's
+-- checksums apart and the sync asking for the day forever, so it is accepted.
+-- The stamp is set once the walk is done. Returns the number of day rows
+-- removed or put right.
+local GROUP_FIX_SPAN, GROUP_FIX_MIN = 30, 3
+local GROUP_FIX_FROM = 2505   -- scan day of 10.11.2026: the first quick scan (1.2.23)
+function M.RepairGroupedRows()
+  local db = M.db
+  if not (db and M.MODERN_AH and type(db.realms) == "table") then return 0 end
+  db.config = db.config or {}
+  if db.config.groupRowsFixed then return 0 end
+  db.live = nil
+  local held = {}
+  for k, v in pairs(db.watch or {}) do if v == true then held[tostring(k)] = true end end
+  for _, c in pairs(db.chars or {}) do
+    if type(c) == "table" then
+      for _, part in ipairs({ "auctions", "bags", "bank", "mail" }) do
+        if type(c[part]) == "table" then for k in pairs(c[part]) do held[tostring(k)] = true end end
+      end
+    end
+  end
+  local fixed = 0
+  for rk, store in pairs(db.realms) do
+    if type(store) == "table" then
+      local tails = db.intra2 and db.intra2[rk]
+      local al = db.alerts and db.alerts[rk]
+      for key, it in pairs(store) do
+        if type(it) == "table" then
+          local asked = held[key] or (type(al) == "table" and al[key] ~= nil)
+          -- candidates first (cheap): quick rows, and for asked items full-scan
+          -- rows whose low is at most half their newest price
+          local cand
+          for day, row in pairs(it) do
+            if type(day) == "number" and day >= GROUP_FIX_FROM and type(row) == "table" and type(row.low) == "number"
+                and (row.quick or (asked and type(row.cur) == "number" and row.low * 2 <= row.cur)) then
+              cand = cand or {}
+              cand[#cand + 1] = day
+            end
+          end
+          if cand then
+            local ref = {}   -- full-scan lows: { day, low }
+            for d, r in pairs(it) do
+              if type(d) == "number" and type(r) == "table" and not r.quick and type(r.low) == "number" then
+                ref[#ref + 1] = { d, (type(r.cur) == "number" and r.low * 2 <= r.cur) and r.cur or r.low }
+              end
+            end
+            local cut = {}   -- day -> half the median: the line under which a price was read wrong
+            for _, day in ipairs(cand) do
+              local row, others = it[day], {}
+              for _, e in ipairs(ref) do
+                if e[1] ~= day and math.abs(e[1] - day) <= GROUP_FIX_SPAN then others[#others + 1] = e[2] end
+              end
+              if #others >= GROUP_FIX_MIN then
+                table.sort(others)
+                local m = #others
+                local half = 0.5 * ((m % 2 == 1) and others[(m + 1) / 2] or (others[m / 2] + others[m / 2 + 1]) / 2)
+                if row.low < half then
+                  if row.quick then
+                    it[day] = nil; fixed = fixed + 1; cut[day] = half
+                  elseif row.cur >= half then
+                    row.low = row.cur; fixed = fixed + 1; cut[day] = half
+                  end
+                end
+              end
+            end
+            local s = next(cut) and tails and type(tails[key]) == "string" and tails[key]
+            if s then
+              local keep, list = {}, decodeIntra(s)
+              for _, e in ipairs(list) do
+                local h = cut[M.DayOf(e.ts)]
+                if not (h and e.low < h) then keep[#keep + 1] = e end
+              end
+              if #keep < #list then tails[key] = keep[1] and encodeIntra(keep) or nil end
+            end
+            if next(it) == nil then store[key] = nil end
+          end
+        end
+      end
+    end
+  end
+  db.config.groupRowsFixed = 1
+  M.DirtyAnalysis()
+  if M.CheckAlerts then M.CheckAlerts() end   -- alerts fired by a wrong live price re-arm
+  if fixed > 0 then
+    M.Print(string.format("Prices: put right %d day prices that were read too low from the auction house's item list.", fixed))
+  end
+  return fixed
+end
+
 -- Supply ladder of the NEWEST scan only (no history, keeps the SV small):
 -- MidasDB.book[realmKey] = { ts, market, items = { [itemID] = { N, p1, q1, n1,
 -- p2, ... } }, qty = { [itemID] = listed } } while the session runs, packed

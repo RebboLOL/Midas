@@ -77,7 +77,7 @@ local OPTS = {
   { id = "openWithAH", g = "ui", sec = "Display", title = "Open Midas with the auction house", kind = "switch", def = false,
     get = function() return cfg().openWithAH == true end,
     set = function(on) cfg().openWithAH = on and true or nil end,
-    desc = "Opens the Midas window whenever you open the AH. The coin button next to Midas Scan opens it either way.",
+    desc = "Opens the Midas window whenever you open the AH. The coin button next to Midas Scan and /midas open it either way.",
     tags = { "auto open", "popup", "opens automatically", "window opens", "open on ah", "launch", "annoying window" } },
   -- noReset: a fresh install starts with the shortcuts off, older installs kept them on -
   -- neither is "changed", and Reset all must not switch working shortcuts off
@@ -171,6 +171,36 @@ local OPTS = {
     set = function(on) if on then cfg().quickScan = nil else cfg().quickScan = false end end,
     desc = "Keeps prices fresh between full scans. Modern auction house only (WoW Forever).",
     tags = { "quick scan", "price scan", "fast scan", "cooldown", "slow scan", "forever" }, cmd = "/midas quick" },
+  { id = "scanBtn", g = "ah", sec = "Scan button", title = "Midas Scan button", kind = "switch", def = true, badge = "NEW",
+    get = function() return cfg().ahScanBtn ~= false end,
+    set = function(on)
+      if on then cfg().ahScanBtn = nil else cfg().ahScanBtn = false end
+      if M.ApplyScanUI then M.ApplyScanUI() end
+    end,
+    desc = "The button, the coin and the scan progress above the auction house window. Off hides all three; Scan AH in the Midas window and /midas scan still scan.",
+    tags = { "scan button", "hide scan button", "hide button", "overlap", "overlaps", "covers", "hidden behind", "other addon",
+      "clutter", "progress bar", "coin button", "remove button" } },
+  -- changed: unlocked or moved - Reset locks it and puts it back at the corner
+  { id = "scanBtnMove", g = "ah", sec = "Scan button", title = "Move the button", kind = "switch", def = false, badge = "NEW",
+    sub = true, parent = "scanBtn",
+    get = function() return cfg().ahScanMove == true end,
+    set = function(on)
+      cfg().ahScanMove = on and true or nil
+      if M.ApplyScanUI then M.ApplyScanUI() end
+    end,
+    changed = function() return cfg().ahScanMove == true or cfg().ahScanPos ~= nil end,
+    reset = function()
+      cfg().ahScanMove, cfg().ahScanPos = nil, nil
+      if M.ApplyScanUI then M.ApplyScanUI() end
+    end,
+    extra = function()
+      if cfg().ahScanBtn == false then return nil end   -- hidden: nothing to drag
+      if cfg().ahScanMove == true then return GOLD .. "Unlocked|r" .. MUT .. DOT .. "drag the button at the auction house|r" end
+      if cfg().ahScanPos ~= nil then return MUT .. "Moved from the top right corner" .. DOT .. "Reset puts it back|r" end
+    end,
+    desc = "Unlocks the button: drag it to a free spot at the auction house, then switch this off to lock it there. It keeps its place when the AH window moves.",
+    tags = { "move", "unlock", "lock", "drag", "position", "reposition", "place", "overlap", "overlaps", "hidden behind",
+      "other addon", "scan button", "move button" } },
   { id = "ahBook", g = "ah", sec = "Docked helpers", title = "Offer book", kind = "switch", def = true,
     get = function() return cfg().ahBook ~= false end,
     set = function(on)
@@ -948,6 +978,11 @@ function M.BuildSettings(panel)
   -- ----- values -------------------------------------------------------------
   function s.isChanged(o)
     if not (o.get and o.def ~= nil) or o.noReset or (o.hidden and o.hidden()) then return false end
+    -- changed: an option with more behind it than its control shows (a stored place)
+    if o.changed then
+      local okc, vc = pcall(o.changed)
+      return (okc and vc) and true or false
+    end
     local ok, v = pcall(o.get)
     if ok and v ~= o.def then return true end
     if o.seg2 and o.seg2.get then

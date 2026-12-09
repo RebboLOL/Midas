@@ -440,8 +440,8 @@ local function stepTip(n)
     end
   end
   if n.unknown then
-    tip:AddLine((n.e and n.e.barred) and "Bought: none of your characters knows this recipe"
-      or "None of your characters knows this recipe", C.red[1], C.red[2], C.red[3])
+    tip:AddLine((n.e and n.e.barred) and "Bought: none of your characters here knows this recipe"
+      or "None of your characters here knows this recipe", C.red[1], C.red[2], C.red[3])
   end
   tip:AddLine("Click: focus \194\183  right-click: all pages of the item", 0.52, 0.48, 0.39)
   tip:Show()
@@ -635,7 +635,7 @@ end
 local UNKNOWN_BG = { 0.27, 0.06, 0.05 }
 
 local function knownSet()
-  if not (M.db and M.db.crafts and next(M.db.crafts)) then return nil end
+  if not (M.CraftKnownHere and M.CraftKnownHere()) then return nil end   -- nothing read here yet
   return M.CraftKnownItems() or {}
 end
 
@@ -1468,7 +1468,7 @@ function fillFoot(root, cc)
             or ("pays off after " .. GOLDH .. M.CraftsText(c) .. "|r"))
         .. (pay.partial and (MUTH .. " (partial)|r") or "")
     end
-    parts[#parts + 1] = MUTH .. "no character of yours knows the recipe yet (open the profession window once)|r"
+    parts[#parts + 1] = MUTH .. "no character of yours here knows the recipe yet (open the profession window once)|r"
   end
   -- red cards among the materials: steps of the chain nobody can craft yet
   local missing = 0
@@ -1855,8 +1855,8 @@ local function drawTop()
   if #list == 0 then
     if not known then
       ct.topEmpty:SetText("No craft with market data yet - scan the AH to price materials and products.")
-    elseif M.db.crafts and next(M.db.crafts) then   -- a profession window was read (enchants count too)
-      ct.topEmpty:SetText("None of the recipes your characters know has market data here yet.")
+    elseif M.CraftKnownHere and M.CraftKnownHere() then   -- a profession window here was read (enchants count too)
+      ct.topEmpty:SetText("None of the recipes your characters here know has market data yet.")
     else
       ct.topEmpty:SetText("No known recipes yet - open each profession window once on every character.")
     end
@@ -2514,12 +2514,12 @@ function M.BuildCrafting(panel)
   ct.knownCb = knownCb
   if T.HelpTip then
     T.HelpTip(buyUnk, "Buy unknown", {
-      "On: a material is only counted as made when one of your characters knows its recipe. Every other material is bought, as long as it has a price.",
+      "On: a material is only counted as made when one of your characters on this realm and faction knows its recipe. Every other material is bought, as long as it has a price.",
       "Off: Make or buy counts every recipe, known or not.",
-      "Either way a red card in the tree marks a recipe none of your characters knows. Needs Make or buy." })
+      "Either way a red card in the tree marks a recipe none of your characters on this realm and faction knows. Needs Make or buy." })
     T.HelpTip(knownCb, "Known recipes", {
-      "On: Top crafts and the profession list show only what one of your characters can make.",
-      "In the tree a red card marks a recipe none of your characters knows, whether this is on or off.",
+      "On: Top crafts and the profession list show only what one of your characters on this realm and faction can make.",
+      "In the tree a red card marks a recipe none of your characters on this realm and faction knows, whether this is on or off.",
       "Midas reads a character's recipes when you open its profession window, so open each one once." })
   end
 

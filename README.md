@@ -24,7 +24,8 @@ Already located under `Interface\AddOns\Midas`. Enable it on the character scree
 Midas scans the whole auction house itself (Classic Era: "GetAll" full scan; WoW Forever: the modern
 snapshot scan, commodities included):
 - **Open the auction house** – a **Midas Scan** button appears at the top-right of the AH window.
-  Click it to run a full scan; a **progress bar** shows while it runs.
+  Click it to run a full scan; a **progress bar** shows while it runs. If another addon uses the same
+  corner, **Settings > Auction house** unlocks the button for dragging or hides it.
 - You can also scan with `/midas scan`, the window's "Scan AH" button, or Shift + right-click on the minimap coin.
 - Automatic scanning on AH open is **off by default** – turn it on in **Settings > Auction house** or with `/midas auto`.
 - Every scan is stored permanently, so your history keeps growing.
@@ -384,7 +385,7 @@ each from the game's own data tables, so changed Forever recipes show as they ar
 (search, **Top crafts**, the *Craft tree* chip on the Charts tab, any item's right-click menu or
 `/midas tree <item>`):
 - **Top crafts** – the start view lists the crafts with market data by profit now; **All professions** narrows
-  it to one profession, **Known recipes** in the bar above to what one of your characters can make.
+  it to one profession, **Known recipes** in the bar above to what one of your characters on this realm and faction can make.
   **Columns** under the list picks what it shows – profession, materials, AH price, profit, profit with every
   material bought or with make or buy, margin, making saves, sales per day, recipe payoff; a column that does not fit next to the
   item name says "no room" there. Click a column header to sort the list by it, highest first (Payoff: fewest crafts first).
@@ -392,7 +393,7 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   crafts it takes until their profit after the 5% AH cut has paid for the recipe item, at its cheapest listing
   (or a merchant price Midas knows), now and at Fair. It shows on the recipe item's tooltip (*Payoff*, with the days a
   cooldown recipe needs for it), in the **Payoff** column of Top crafts (with the recipe's price below, or *known*)
-  and in the footer of an item none of your characters knows yet. Recipes taught by a trainer and enchants (no item
+  and in the footer of an item none of your characters here knows yet. Recipes taught by a trainer and enchants (no item
   to sell) have no payoff.
 - **The tree** – the item sits on the right, its materials fan out to the left, level by level. Every card
   shows the quantity for one craft, what this step costs in total (big) and per unit (small), **now**
@@ -428,7 +429,7 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   more than one, the bottom line checks your newest full scan: whether enough of each material you buy is
   listed, and how far the prices climb when you buy them all. Below it how much the materials you make yourself cut the cost and which of your characters
   knows the recipe (Midas reads it when you open a profession window); the item's card then has a green frame.
-  A red card marks a step none of your characters has the recipe for – the item itself or a material made
+  A red card marks a step none of your characters on this realm and faction has the recipe for – the item itself or a material made
   on the way.
 - **Cards** – click a card to put that item at the root, right-click it for the item menu (chart, offer
   book, your trades, your stock, watchlist).

@@ -1124,14 +1124,66 @@ if not M._clickHooks then
 end
 
 -- ===== "Midas Scan" button + progress bar on the Auction House frame ========
+-- Settings > Auction house: "Midas Scan button" off hides the whole widget
+-- (config.ahScanBtn == false; unset = on). "Move the button" unlocks it
+-- (config.ahScanMove == true): a drag stores the widget's offset from the top
+-- right corner of the AH window in config.ahScanPos = { x, y }, so it keeps
+-- its place when that window moves. Unset = the default corner.
+local SCAN_X, SCAN_Y = -12, 2      -- BOTTOMRIGHT of the widget at the AH's TOPRIGHT
+local SCAN_REACH = 3000            -- a stored offset beyond this is not a place on screen
+
+local function scanCfg() return (M.db and M.db.config) or {} end
+
+-- Anchor the widget: the stored offset, else the default corner.
+function M.PlaceScanUI()
+  local w = M.scanUI; if not w then return end
+  local pos, x, y = scanCfg().ahScanPos, SCAN_X, SCAN_Y
+  if type(pos) == "table" and type(pos[1]) == "number" and type(pos[2]) == "number"
+     and math.abs(pos[1]) <= SCAN_REACH and math.abs(pos[2]) <= SCAN_REACH then
+    x, y = pos[1], pos[2]
+  end
+  w.frame:ClearAllPoints()
+  w.frame:SetPoint("BOTTOMRIGHT", w.host, "TOPRIGHT", x, y)
+end
+
+local function scanDragStart()
+  local w = M.scanUI
+  if not w or w.moving or scanCfg().ahScanMove ~= true then return end
+  w.moving = true
+  w.frame:StartMoving()
+end
+
+-- keep = false: the drag was cut off (AH closed, button locked), nothing is stored
+local function scanDragStop(keep)
+  local w = M.scanUI
+  if not (w and w.moving) then return end
+  w.moving = nil
+  w.frame:StopMovingOrSizing()
+  if keep then
+    -- widget and AH window share one scale, so the corners subtract directly
+    local r, b, hr, ht = w.frame:GetRight(), w.frame:GetBottom(), w.host:GetRight(), w.host:GetTop()
+    if r and b and hr and ht then
+      local x, y = math.floor(r - hr + 0.5), math.floor(b - ht + 0.5)
+      if x == SCAN_X and y == SCAN_Y then scanCfg().ahScanPos = nil else scanCfg().ahScanPos = { x, y } end
+    end
+  end
+  M.PlaceScanUI()   -- moving anchored it to the screen: back onto the AH window
+  if keep and M.RefreshSettings then M.RefreshSettings() end
+end
+
 function M.EnsureScanUI()
   if M.scanUI then return M.scanUI end
   local AH = _G.AuctionFrame or _G.AuctionHouseFrame   -- classic / modern client
   if not AH then return nil end
   local f = CreateFrame("Frame", nil, AH)
   f:SetSize(140, 40)
-  f:SetPoint("BOTTOMRIGHT", AH, "TOPRIGHT", -12, 2)
+  f:SetPoint("BOTTOMRIGHT", AH, "TOPRIGHT", SCAN_X, SCAN_Y)
   f:SetFrameLevel(AH:GetFrameLevel() + 10)
+  f:SetMovable(true)
+  f:SetClampedToScreen(true)
+  -- the coin sits left of the frame, the unlocked outline 3 px around both
+  if f.SetClampRectInsets then f:SetClampRectInsets(-29, 3, 0, -3) end
+  f:SetScript("OnHide", function() scanDragStop(false) end)
 
   local btn = T.Button(f, "Midas Scan", 140, 22)
   btn:SetPoint("BOTTOMRIGHT", 0, 0)
@@ -1155,6 +1207,7 @@ function M.EnsureScanUI()
     GameTooltip:SetOwner(self, "ANCHOR_TOP")
     GameTooltip:SetText("Midas", 1, 1, 1)
     GameTooltip:AddLine("Open the market window", 0.82, 0.85, 0.92)
+    if scanCfg().ahScanMove == true then GameTooltip:AddLine("Drag to move.", 0.82, 0.85, 0.92) end
     GameTooltip:Show()
   end)
   open:SetScript("OnLeave", function(self)
@@ -1172,8 +1225,63 @@ function M.EnsureScanUI()
   txt:SetPoint("CENTER", 0, 0); txt:SetText("")
   bar:Hide()
 
-  M.scanUI = { btn = btn, bar = bar, fill = fill, txt = txt, frame = f, barW = 138 }
+  -- unlocked: a gold outline around coin and button, both drag the widget
+  -- (M.ApplyScanUI registers the drag - a locked button takes every click)
+  local grip = CreateFrame("Frame", nil, f, "BackdropTemplate")
+  grip:SetPoint("TOPLEFT", open, "TOPLEFT", -3, 3)
+  grip:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 3, -3)
+  grip:SetBackdrop(T.FLAT)
+  grip:SetBackdropColor(0, 0, 0, 0)
+  grip:SetBackdropBorderColor(C.accent[1], C.accent[2], C.accent[3], 0.9)
+  grip:Hide()
+  for _, b in ipairs({ btn, open }) do
+    b:SetScript("OnDragStart", scanDragStart)
+    b:SetScript("OnDragStop", function() scanDragStop(true) end)
+  end
+  btn:HookScript("OnEnter", function(self)
+    if scanCfg().ahScanMove ~= true then return end
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Midas Scan", 1, 1, 1)
+    GameTooltip:AddLine("Drag to move. Settings > Auction house locks it.", 0.82, 0.85, 0.92)
+    GameTooltip:Show()
+  end)
+  btn:HookScript("OnLeave", function(self) if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
+
+  M.scanUI = { btn = btn, coin = open, bar = bar, fill = fill, txt = txt, frame = f, host = AH, grip = grip, barW = 138 }
+  M.PlaceScanUI()
   return M.scanUI
+end
+
+-- Shown or hidden, locked or unlocked, placed: after a change in Settings and
+-- whenever the auction house opens.
+function M.ApplyScanUI()
+  local w = M.scanUI; if not w then return end
+  local c = scanCfg()
+  local free = c.ahScanMove == true
+  if not free then scanDragStop(false) end
+  if w.free ~= free then
+    local was = w.free
+    w.free = free
+    -- only an unlocked button drags: a click with a shaky hand still clicks
+    if free then
+      w.btn:RegisterForDrag("LeftButton"); w.coin:RegisterForDrag("LeftButton")
+    else
+      w.btn:RegisterForDrag(); w.coin:RegisterForDrag()
+    end
+    -- unlocked it comes to the front, to be grabbed from under another addon's
+    -- button; locked again it goes back to where the AH window is NOW (a click
+    -- raises that window, an addon may have changed its strata)
+    if free then
+      w.frame:SetFrameStrata("DIALOG")
+    elseif was then
+      local st = w.host:GetFrameStrata()
+      if st then w.frame:SetFrameStrata(st) end
+      w.frame:SetFrameLevel(w.host:GetFrameLevel() + 10)
+    end
+  end
+  w.grip:SetShown(free)
+  if not w.moving then M.PlaceScanUI() end
+  w.frame:SetShown(M.AHOpen == true and c.ahScanBtn ~= false)
 end
 
 function M.ShowScanButton()
@@ -1186,7 +1294,7 @@ function M.ShowScanButton()
     end
     return
   end
-  w.frame:Show()
+  M.ApplyScanUI()
   M.ScanUIState(M.scanning == true)
   -- opt-in (Settings "Open with the auction house"): bring the market window
   -- up together with the AH; closing is left to the user. Same path as a

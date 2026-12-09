@@ -1,6 +1,6 @@
 -- Midas – Core: namespace, constants, helpers, events, slash, init
 local ADDON, M = ...
-M.version = "1.3.14"
+M.version = "1.3.15"
 -- community server: Help tab, the get-started tour, what's new and /midas discord
 M.DISCORD_URL = "https://discord.gg/CfZgeyxAn5"
 
@@ -715,6 +715,11 @@ function M.OnLogin()
       if M.db and not pcall(M.RepairRecipeRows) and M.db.config then
         M.db.config.recipeRowsFixed = 1
         if M.DirtyAnalysis then M.DirtyAnalysis() end   -- what it put right before the error
+      end
+      -- 1.3.15, once: prices read too low from grouped item-list rows (Live.lua)
+      if M.db and M.RepairGroupedRows and not pcall(M.RepairGroupedRows) and M.db.config then
+        M.db.config.groupRowsFixed = 1
+        if M.DirtyAnalysis then M.DirtyAnalysis() end
       end
     end)
   end

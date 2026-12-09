@@ -376,7 +376,8 @@ local cache, cacheGen = {}, nil
 local knownGen = 0      -- counts up when a character learns a recipe
 local function buyUnknown()
   local d = M.db
-  return (d and d.config and d.config.craftBuyUnknown == true and d.crafts and next(d.crafts) ~= nil) or false
+  -- only once a profession window of a character here was read (M.CraftKnownHere)
+  return (d and d.config and d.config.craftBuyUnknown == true and M.CraftKnownHere and M.CraftKnownHere()) or false
 end
 local function fresh()
   local bu = buyUnknown()
@@ -905,14 +906,27 @@ function M.CraftLearn(kind)
   return ok and got or 0, grew
 end
 
--- names of your characters who can make this item (enchant = true: who
+-- A character's recipes count for the auction house you are at: same realm and
+-- faction (Wealth.lua M.CharInScope), on Hardcore not dead (Discord Scubakay
+-- 04.12.2026: at the Horde AH "Known recipes" listed what the Alliance
+-- characters know). Outside Hardcore "dead" only means "left out of the net
+-- worth total", the character still crafts. Recipes without a character
+-- record count as before: only a character known to be elsewhere is left out.
+local function craftsHere(ck)
+  local ch = M.db and M.db.chars and M.db.chars[ck]
+  if type(ch) ~= "table" then return true end
+  if ch.dead and M.HCMode and M.HCMode() then return false end
+  return (not M.CharInScope) or M.CharInScope(ch)
+end
+
+-- names of your characters here who can make this item (enchant = true: who
 -- knows this enchant spell)
 function M.CraftKnownBy(id, enchant)
   id = tonumber(id)
   local out = {}
   for ck, c in pairs((M.db and M.db.crafts) or {}) do
     local set = enchant and c.ench or c.items
-    if set and set[id] then
+    if set and set[id] and craftsHere(ck) then
       local ch = M.db.chars and M.db.chars[ck]
       out[#out + 1] = (ch and ch.name) or ck:match("^(.*)%-[^%-]*$") or ck
     end
@@ -921,17 +935,27 @@ function M.CraftKnownBy(id, enchant)
   return out
 end
 
--- every item one of your characters can make: { [itemID] = true }, nil while
--- no profession window has been read yet
+-- every item one of your characters here can make: { [itemID] = true }, nil
+-- while no profession window has been read yet
 function M.CraftKnownItems()
   local set, any = {}, false
-  for _, c in pairs((M.db and M.db.crafts) or {}) do
-    for id in pairs(c.items or {}) do
-      local n = tonumber(id)
-      if n then set[n] = true; any = true end
+  for ck, c in pairs((M.db and M.db.crafts) or {}) do
+    if craftsHere(ck) then
+      for id in pairs(c.items or {}) do
+        local n = tonumber(id)
+        if n then set[n] = true; any = true end
+      end
     end
   end
   return any and set or nil
+end
+
+-- a profession window of a character here has been read (enchants count too)
+function M.CraftKnownHere()
+  for ck, c in pairs((M.db and M.db.crafts) or {}) do
+    if craftsHere(ck) and ((c.items and next(c.items)) or (c.ench and next(c.ench))) then return true end
+  end
+  return false
 end
 
 do

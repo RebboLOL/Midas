@@ -1,5 +1,11 @@
 # Midas – Changelog
 
+## 1.3.15 – 2026-12-06
+- **Auction house: move or hide the Midas Scan button.** Settings > Auction house unlocks the button for dragging or hides it, for when another addon uses the same corner.
+- **Crafting: Known recipes per realm and faction.** Known recipes now counts only your characters on this realm and faction.
+- **Tooltip chart: works with PrettyTooltip.** The mini chart now docks to PrettyTooltip's panel instead of the hidden game tooltip.
+- **Prices: fixed a bug where auctions grouped at one price were read too low (WoW Forever).** Such auctions keep their price per item, and prices stored too low are corrected once.
+
 ## 1.3.14 – 2026-12-05
 - **Charts: fixed a bug where gear names carried two suffixes (WoW Forever).** Gear with a random suffix is listed under its one full name again.
 - **Charts: fixed a bug where the tooltip of gear with a random suffix showed no stats (WoW Forever).** The tooltip now shows the stats of the variant.

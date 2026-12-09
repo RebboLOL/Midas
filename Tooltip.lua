@@ -174,6 +174,7 @@ end
 -- A tooltip cannot host textures, so the chart lives in its own small panel
 -- glued to the tooltip's bottom edge (top edge near the screen bottom).
 local tt   -- the docked panel, built lazily
+local follow   -- places the chart while a tooltip skin is loaded, see startFollow
 local TT_RANGE_LBL = { ["7"] = "1W", ["30"] = "1M", ["90"] = "3M", all = "ALL" }
 
 local function chartPanel()
@@ -200,13 +201,189 @@ local function chartPanel()
   -- canvas as wired is the one switch that really turns it off
   tt.canvas._hoverWired = true
   tt.canvas:EnableMouse(false)
-  GameTooltip:HookScript("OnHide", function() tt:Hide(); tt._cur = nil end)
+  GameTooltip:HookScript("OnHide", function()
+    if follow and follow:IsShown() then return end   -- the follower takes the chart away
+    tt:Hide(); tt._cur = nil
+  end)
   return tt
+end
+
+-- ===== A tooltip skin that draws a panel of its own (PrettyTooltip) ==========
+-- PrettyTooltip keeps the game's tooltip shown but invisible (alpha 0) and
+-- draws its own panel in its place, in another size. The chart docks to what
+-- the player sees, so with that addon loaded it follows the panel. The addon
+-- has no call that hands the panel out; it is known by its build: a child of
+-- an unnamed frame under UIParent, pointing back at that frame (panel.host)
+-- and carrying a row pool (panel.pool). Not found = no chart, rather than one
+-- docked to a frame nobody sees.
+local SKIN_ADDON = "PrettyTooltip"
+local SKIN_RESCAN = 1              -- seconds between two searches through UIParent
+local SKIN_KIDS = 8                -- a panel's holder has one child today; frames with more than this are not looked into
+local skinPanels, skinScanAt = {}, nil
+
+local function skinLoaded()
+  local loaded = (C_AddOns and C_AddOns.IsAddOnLoaded) or rawget(_G, "IsAddOnLoaded")
+  if not loaded then return false end
+  local ok, on = pcall(loaded, SKIN_ADDON)
+  return ok and on and true or false
+end
+
+local function panelIn(host, ...)
+  for i = 1, select("#", ...) do
+    local p = select(i, ...)
+    if type(p) == "table" and rawget(p, "host") == host and type(rawget(p, "pool")) == "table"
+       and not (p.IsForbidden and p:IsForbidden()) then
+      return p
+    end
+  end
+end
+
+-- every panel of the skin: one per tooltip it has drawn so far
+local function scanSkinPanels()
+  skinPanels = {}
+  for _, host in ipairs({ UIParent:GetChildren() }) do
+    if not (host.IsForbidden and host:IsForbidden()) and not host:GetName() then
+      local n = host:GetNumChildren() or 0
+      if n >= 1 and n <= SKIN_KIDS then
+        local p = panelIn(host, host:GetChildren())
+        if p then skinPanels[#skinPanels + 1] = p end
+      end
+    end
+  end
+end
+
+local function isSkinPanel(fr)
+  for _, p in ipairs(skinPanels) do if p == fr then return true end end
+  return false
+end
+
+-- Is the panel anchored like the tooltip? The skin replays the tooltip's own
+-- anchors on its panel, or hangs the panel on the tooltip itself.
+local function anchoredLike(p, tooltip)
+  for i = 1, p:GetNumPoints() or 0 do
+    local _, rel, relPoint = p:GetPoint(i)
+    if rel == tooltip then return true end
+    for j = 1, tooltip:GetNumPoints() or 0 do
+      local _, tRel, tRelPoint = tooltip:GetPoint(j)
+      if rel and rel == tRel and relPoint == tRelPoint then return true end
+    end
+  end
+  return false
+end
+
+-- The panel on screen for this tooltip: visible, not a comparison (those hang on
+-- another panel) and not a link window (those carry a close button). Several
+-- left over: the one anchored like the tooltip; none like it = unknown.
+local function pickSkinPanel(tooltip)
+  local only, n, like = nil, 0, nil
+  for _, p in ipairs(skinPanels) do
+    local close = rawget(p, "close")
+    -- visible, not just shown: the skin hides the holder, not the panel
+    if p:IsVisible() and not (close and close:IsShown()) then
+      local _, rel = p:GetPoint(1)
+      if not isSkinPanel(rel) then
+        only, n = p, n + 1
+        if not like and anchoredLike(p, tooltip) then like = p end
+      end
+    end
+  end
+  if like then return like, true end
+  return (n == 1 and only) or nil, false
+end
+
+local function skinPanelFor(tooltip)
+  local ok, p, sure = pcall(pickSkinPanel, tooltip)
+  if ok and p and sure then return p end
+  -- A tooltip gets its panel the first time the skin draws it, so the list
+  -- may miss the right one: without a sure match look again, but not on
+  -- every frame.
+  local now = GetTime()
+  if skinScanAt and now - skinScanAt < SKIN_RESCAN then return ok and p or nil end
+  skinScanAt = now
+  if not pcall(scanSkinPanels) then skinPanels = {} return nil end
+  ok, p = pcall(pickSkinPanel, tooltip)
+  return ok and p or nil
+end
+
+-- What the chart docks to, with its width and bottom edge in the chart's own
+-- units: the tooltip, or the skin's panel while the tooltip is invisible.
+-- nil = nothing on screen to dock to.
+local function skinDock(tooltip)
+  local alpha = tooltip:GetAlpha()
+  if type(alpha) ~= "number" or alpha > 0 then return tooltip end   -- the tooltip itself is on screen
+  local p = skinPanelFor(tooltip)
+  if not p then return nil end
+  local ratio = p:GetEffectiveScale() / UIParent:GetEffectiveScale()
+  return p, p:GetWidth() * ratio, p:GetBottom() * ratio
+end
+
+local function chartDock(tooltip, skinned)
+  if skinned then
+    -- a value the client keeps from addons (combat) ends in an error: no chart
+    local ok, dock, w, b = pcall(skinDock, tooltip)
+    if not ok or not dock then return nil end
+    if dock ~= tooltip then return dock, w, b end
+  end
+  return tooltip, tooltip.GetWidth and tooltip:GetWidth() or 0, tooltip.GetBottom and tooltip:GetBottom()
+end
+
+-- With the skin loaded the chart is placed by a follower instead of the
+-- tooltip's own fill: the skin hides the tooltip and sizes its panel after that
+-- fill, and may redraw the panel while the tooltip stays as it is.
+local FOLLOW_STEP = 0.05
+local showChart
+
+local function dropChart()
+  if tt then tt:Hide(); tt._cur = nil end
+end
+
+local function stopFollow()
+  if follow then follow:Hide(); follow.id, follow.gone = nil, nil end
+end
+
+local function tipShown() return GameTooltip:IsShown() and true or false end
+local function followDraw() showChart(GameTooltip, follow.id, true) end
+
+local function startFollow(itemID)
+  if not follow then
+    follow = CreateFrame("Frame")
+    follow:Hide()
+    follow:SetScript("OnUpdate", function(self, elapsed)
+      self.t = (self.t or 0) + (elapsed or 0)
+      if self.t < FOLLOW_STEP then return end
+      self.t = 0
+      -- in combat the client may keep the answer from addons: an error counts as closed
+      local okShown, shown = pcall(tipShown)
+      if self.gone or not self.id or not (okShown and shown) then
+        dropChart(); stopFollow()
+        return
+      end
+      local ok, err = pcall(followDraw)
+      if not ok then
+        dropChart(); stopFollow()
+        if tt then tt._key = nil end   -- no picture: the next fill draws again
+        if geterrorhandler then geterrorhandler()(err) end
+      end
+    end)
+    -- The tooltip closing leaves the chart to the next step: the client hides
+    -- and refills a tooltip within one frame (auction rows do, several times a
+    -- second) and the skin keeps its panel through that, so the chart stays
+    -- too. Closed and not filled again by then = gone; the chart leaves one
+    -- frame after the tooltip.
+    GameTooltip:HookScript("OnHide", function()
+      if follow:IsShown() then follow.gone = true; follow.t = FOLLOW_STEP end
+    end)
+  end
+  -- a new item is placed on the next frame, once the skin has drawn it
+  if follow.id ~= itemID or not follow:IsShown() then follow.t = FOLLOW_STEP end
+  follow.id, follow.gone = itemID, nil
+  follow:Show()
 end
 
 -- no chart for what the tooltip shows now
 local function hidePanel()
-  if tt then tt:Hide(); tt._cur = nil end
+  dropChart()
+  stopFollow()
 end
 
 -- The pointer sweeping over items (the next item within SWEEP_GAP seconds of
@@ -214,8 +391,8 @@ end
 -- has rested on an item for SWEEP_REST seconds.
 local SWEEP_GAP, SWEEP_REST = 0.30, 0.15
 
-local showChart
-showChart = function(tooltip, itemID)
+-- placed = the follower's call (tooltip skin loaded), see startFollow
+showChart = function(tooltip, itemID, placed)
   if tooltip ~= GameTooltip or not M.db then return end
   local rng = (M.db.config and M.db.config.tooltipRange) or "30"
   if rng == "off" or not itemID then hidePanel() return end
@@ -228,6 +405,8 @@ showChart = function(tooltip, itemID)
   local days = 0
   if series then for _ in pairs(series) do days = days + 1; if days >= 2 then break end end end
   if days < 2 then hidePanel() return end
+  local skinned = skinLoaded()
+  if skinned and not placed then startFollow(itemID) return end
 
   local f = chartPanel()
   local now = GetTime()
@@ -243,7 +422,8 @@ showChart = function(tooltip, itemID)
       C_Timer.After(SWEEP_REST, function()
         if f._tok ~= tok then return end
         f._wait = nil
-        if f._cur == key and GameTooltip:IsShown() then
+        -- not for a tooltip that closed and shows something else by now
+        if f._cur == key and GameTooltip:IsShown() and not (follow and follow.gone) then
           f._force = key
           showChart(GameTooltip, itemID)
         end
@@ -255,16 +435,17 @@ showChart = function(tooltip, itemID)
   if f._wait then f._wait = nil; f._tok = (f._tok or 0) + 1 end
   -- match the tooltip's width (it has laid out by post-call time); a width
   -- change invalidates the render cache so the plot fills the new frame
-  local w = tooltip.GetWidth and tooltip:GetWidth() or 0
+  local dock, w, b = chartDock(tooltip, skinned)
+  -- the tooltip is invisible and its stand-in not (yet) on screen
+  if not dock then f:Hide() return end
   -- follow the tooltip's full width (some tooltips run wide); 600 is only a
   -- safety cap against freak addon tooltips
   w = (w and w >= 120) and math.min(600, math.max(220, math.floor(w + 0.5))) or 250
   f:ClearAllPoints()
-  local b = tooltip.GetBottom and tooltip:GetBottom()
   if b and b < 118 then
-    f:SetPoint("BOTTOMLEFT", tooltip, "TOPLEFT", 0, 2)
+    f:SetPoint("BOTTOMLEFT", dock, "TOPLEFT", 0, 2)
   else
-    f:SetPoint("TOPLEFT", tooltip, "BOTTOMLEFT", 0, -2)
+    f:SetPoint("TOPLEFT", dock, "BOTTOMLEFT", 0, -2)
   end
   -- re-render only when the item, the timeframe, the data generation (own
   -- scans, sync merges, trades) or what the chart draws changed

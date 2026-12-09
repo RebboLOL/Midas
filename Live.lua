@@ -147,6 +147,37 @@ local function onCommodity(id)
   observe(id, r.unitPrice, qty)
 end
 
+-- The unit price of one item-list row. The modern AH groups equal auctions
+-- into one row (WoW Forever: "2g x18" = 18 bags at 2g each): buyoutAmount is
+-- then the price of one unit and quantity the units of the group - dividing
+-- it once more made 2g / 18 = 11s 11c out of a bag (Discord 06.12.2026). A row
+-- with more units than one stack, and every item that never stacks, is such a
+-- group. A single stack auction reads its stack total (Inventory.lua rowTotal,
+-- in-game checks 18./23.09.), so up to one stack the reading closer to the
+-- item's value wins; without a value the row counts as a group (unit price).
+local function maxStackOf(id)
+  local n = M.GetItemInfo and select(8, M.GetItemInfo(id))
+  if (not n or n <= 0) and C_Item and C_Item.GetItemMaxStackSizeByID then
+    local ok, s = pcall(C_Item.GetItemMaxStackSizeByID, id)
+    if ok then n = s end
+  end
+  return (type(n) == "number" and n > 0) and n or nil
+end
+
+local function rowUnit(id, amount, cnt)
+  if cnt <= 1 then return amount end
+  local stack = maxStackOf(id)
+  if stack and (stack == 1 or cnt > stack) then return amount end
+  local ref = M.ItemValue and M.ItemValue(id) or 0
+  if type(ref) == "number" and ref > 0 then
+    local asUnit = math.abs(math.log(amount / ref))
+    local asTotal = math.abs(math.log((amount / cnt) / ref))
+    if asTotal < asUnit then return math.floor(amount / cnt) end
+  end
+  return amount
+end
+M._RowUnit = rowUnit   -- for the tests
+
 -- item lists: only complete ones, only the plain item (no random suffix)
 local function onItemSearch(key)
   if type(key) ~= "table" or type(key.itemID) ~= "number" then return end
@@ -164,7 +195,7 @@ local function onItemSearch(key)
     if lid and lid ~= key.itemID then ok = false end
     if ok and type(r) == "table" and type(r.buyoutAmount) == "number" and r.buyoutAmount > 0 then
       local cnt = (type(r.quantity) == "number" and r.quantity > 0) and r.quantity or 1
-      local unit = math.floor(r.buyoutAmount / cnt)
+      local unit = rowUnit(key.itemID, r.buyoutAmount, cnt)
       if not best or unit < best then best = unit end
       qty = qty + cnt
     end
