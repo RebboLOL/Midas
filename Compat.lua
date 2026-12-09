@@ -37,6 +37,23 @@ function M.GetItemInfo(item)
   return fn(item)
 end
 
+-- GetItemInfoInstant: gone as a global on the modern client just the same.
+-- Answers from the client's static item table, so it never waits for the
+-- server: itemID, itemType, itemSubType, itemEquipLoc, icon, classID, subClassID.
+function M.GetItemInfoInstant(item)
+  local fn = (C_Item and C_Item.GetItemInfoInstant) or _G.GetItemInfoInstant
+  if not fn or item == nil then return nil end
+  return fn(item)
+end
+
+-- Weapons and armor (item class 2 / 4): what can carry a random suffix.
+-- nil when the client does not know the item.
+function M.IsGearItem(id)
+  local classID = select(6, M.GetItemInfoInstant(id))
+  if classID == nil then return nil end
+  return classID == 2 or classID == 4
+end
+
 -- Item icon: the dedicated icon APIs answer even before the item is cached;
 -- GetItemInfo's texture (slot 10) is the last resort.
 function M.GetItemIcon(item)

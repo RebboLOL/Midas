@@ -61,7 +61,9 @@ local function ShowItemTip(key, full)
   else
     GameTooltip:SetPoint("TOPLEFT", M.frame, "TOPRIGHT", 6, -2)
   end
-  GameTooltip:SetHyperlink("item:" .. id)
+  -- a gear key asks for its variant (Data.lua M.ItemTipLink): the stats of
+  -- "of the Eagle" instead of the bare item
+  if M.SetTipItem then M.SetTipItem(GameTooltip, key) else GameTooltip:SetHyperlink("item:" .. id) end
   GameTooltip:Show()
 end
 M.ShowItemTip = ShowItemTip
@@ -7269,7 +7271,7 @@ function M.FillChartList()
     if e then
       b.key = e.key
       local qc = M.ItemQualityColor(e.key)
-      b.fs:SetText(e.nm or M.ItemName(e.key)); b.fs:SetTextColor(qc.r, qc.g, qc.b)
+      b.fs:SetText(e.nm or M.ChartName(e.key)); b.fs:SetTextColor(qc.r, qc.g, qc.b)
       b:Show()
     else
       b.key = nil; b:Hide()
@@ -7282,6 +7284,16 @@ function M.FillChartList()
   end
 end
 
+-- The name of a key on the Charts tab. The plain row of gear that also has
+-- suffix variants in the archive is the cheapest auction of any of them, and
+-- says so - next to "Ritual Belt of the Eagle" a bare "Ritual Belt" reads like
+-- a variant without its suffix.
+function M.ChartName(key)
+  local nm = M.ItemName(key)
+  if nm and M.GearAnyKey and M.GearAnyKey(key) then nm = nm .. " (any suffix)" end
+  return nm
+end
+
 function M.RefreshCharts()
   local q = M.chartSearch or ""
   local data = {}
@@ -7290,13 +7302,13 @@ function M.RefreshCharts()
     setLabel("SEARCH RESULTS")
     -- a bare item id jumps straight to that item
     local idHit = q:match("^%d+$") and M.IterItems()[q] and q or nil
-    if idHit then data[#data + 1] = { key = idHit, nm = M.ItemName(idHit) } end
+    if idHit then data[#data + 1] = { key = idHit, nm = M.ChartName(idHit) } end
     local n = #data
     for key in pairs(M.IterItems()) do
       if key ~= idHit then
         local nm = M.ItemName(key)
         if nm and nm:lower():find(q, 1, true) then
-          data[#data + 1] = { key = key, nm = nm }
+          data[#data + 1] = { key = key, nm = M.ChartName(key) }
           n = n + 1; if n >= 60 then break end
         end
       end
@@ -7305,7 +7317,7 @@ function M.RefreshCharts()
   else
     setLabel("RECENTLY VIEWED")
     local r = (M.db and M.db.config and M.db.config.recentCharts) or {}
-    for _, key in ipairs(r) do data[#data + 1] = { key = key, nm = M.ItemName(key) } end
+    for _, key in ipairs(r) do data[#data + 1] = { key = key, nm = M.ChartName(key) } end
     if #data == 0 then                            -- nothing viewed yet -> seed with top picks
       setLabel("TOP PICKS")
       for _, e in ipairs(M.RankAll()) do data[#data + 1] = { key = e.key }; if #data >= 10 then break end end
@@ -7320,7 +7332,7 @@ function M.RefreshCharts()
   if M.chartKey then
     local key = M.chartKey
     local m = M.Metrics(M.GetSeries(key) or {}, key)
-    M.chartTitle:SetText(M.ItemName(key))
+    M.chartTitle:SetText(M.ChartName(key))
     local qc = M.ItemQualityColor(key)
     M.chartTitle:SetTextColor(qc.r, qc.g, qc.b)
     local icon = M.GetItemIcon and M.GetItemIcon((M.BaseID and M.BaseID(key)) or key)

@@ -506,10 +506,12 @@ function M.CommitScan(acc, opts)
   for itemID, a in pairs(acc) do
     -- remember scanned names for the Charts search - but never for weapons and
     -- armor (class 2/4): their auction names carry a RANDOM suffix ("of the
-    -- Whale"), and the gr:-keyed chart titles would append their own on top
+    -- Whale"), and the gr:-keyed chart titles would append their own on top.
+    -- (M.IsGearItem: the modern client has no global GetItemInfoInstant - asked
+    -- through it, every gear name was stored there and "Ritual Belt of Holy
+    -- Wrath of Intellect" came out)
     if a.name and a.name ~= "" and not names[itemID] then
-      local classID = GetItemInfoInstant and select(6, GetItemInfoInstant(itemID))
-      if classID ~= 2 and classID ~= 4 then names[itemID] = a.name end
+      if not M.IsGearItem(itemID) then names[itemID] = a.name end
     end
     if a.low then
       items = items + 1
@@ -744,6 +746,86 @@ function M.GearKey(key)
   if not id then return key end
   local s = M.GearSuffixLabel(n)
   return s and ("gr:" .. id .. ":" .. s) or key
+end
+
+-- A gear name without the suffix it may carry ("Ritual Belt of Holy Wrath" ->
+-- "Ritual Belt"). For names remembered from an auction row or a mail, which
+-- name the variant that was on sale; M.ItemName appends the suffix of the key.
+function M.GearBaseName(name)
+  if type(name) ~= "string" then return name end
+  for i = 1, #GEAR_SUFFIX do
+    local s = GEAR_SUFFIX[i]
+    if #name > #s + 1 and name:sub(-#s - 1) == " " .. s then
+      return name:sub(1, -#s - 2)
+    end
+  end
+  return name
+end
+
+-- The bonus id behind each suffix number on WoW Forever (Auctionator's
+-- SuffixBonusIDs turned round). With it an item link shows the variant - its
+-- stats - instead of the bare item.
+local GEAR_BONUS = {
+  12688, 12689, 12690, 12691, 12718, 12719, 12722, 12723, 12724, 12725,
+  12726, 12727, 12728, 12729, 12730, 12731, 12732, 12733, 12734, 12735,
+  12736, 12737, 12738, 12739, 12740, 12741, 12742, 12743, 12744, 12745,
+  12746, 12747, 12748, 12750, 12751, 12752, 12753, 12754, 12755, 12756,
+  12757, 12758, 12759, 12760, 12761, 12963, 12989, 12986, 12987, 12988,
+  12721, 12749,
+}
+local bonusOfLabel   -- suffix text -> bonus id (the first of two same-named ones)
+
+function M.GearBonusID(suffix)
+  if suffix == nil then return nil end
+  local n = tonumber(suffix)
+  if n then return GEAR_BONUS[n] end
+  if not bonusOfLabel then
+    bonusOfLabel = {}
+    for i = 1, #GEAR_SUFFIX do
+      if bonusOfLabel[GEAR_SUFFIX[i]] == nil then bonusOfLabel[GEAR_SUFFIX[i]] = GEAR_BONUS[i] end
+    end
+  end
+  return bonusOfLabel[suffix]
+end
+
+-- The link the item tooltip of a key is asked with. On the modern client the
+-- suffix of a gear key rides along as its bonus id, so the tooltip of "Ritual
+-- Belt of the Eagle" shows its stats; everywhere else the plain item.
+function M.ItemTipLink(key)
+  local id = M.BaseID and M.BaseID(key)
+  if not id then return nil end
+  if M.MODERN_AH and type(key) == "string" then
+    local bonus = M.GearBonusID(key:match("^gr:%d+:(.+)$"))
+    if bonus then return "item:" .. id .. string.rep(":", 12) .. "1:" .. bonus end
+  end
+  return "item:" .. id
+end
+
+-- GameTooltip:SetHyperlink for a key; falls back to the plain item when the
+-- client turns the link with the bonus id down.
+function M.SetTipItem(tooltip, key)
+  local id = M.BaseID and M.BaseID(key)
+  if not (tooltip and id) then return false end
+  local link = M.ItemTipLink(key)
+  if link and link ~= "item:" .. id and pcall(tooltip.SetHyperlink, tooltip, link) then return true end
+  tooltip:SetHyperlink("item:" .. id)
+  return true
+end
+
+-- true for the plain key of an item whose suffix variants are in the archive
+-- as well. Its row holds the cheapest auction of ANY variant (the scans file
+-- every auction of the item under its id); the Charts tab says so next to the
+-- name, or the row reads like a variant that lost its suffix.
+function M.GearAnyKey(key, realm)
+  key = tostring(key)
+  if not key:match("^%d+$") then return false end
+  if M.IsGearItem(tonumber(key)) == false then return false end
+  local store = M.IterItems(realm)
+  local pre = "gr:" .. key .. ":"
+  for i = 1, #GEAR_SUFFIX do
+    if store[pre .. GEAR_SUFFIX[i]] ~= nil then return true end
+  end
+  return false
 end
 
 -- Move the day rows of store[key] into store[target]: the same lattice as the

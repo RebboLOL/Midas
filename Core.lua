@@ -1,6 +1,6 @@
 -- Midas – Core: namespace, constants, helpers, events, slash, init
 local ADDON, M = ...
-M.version = "1.3.13"
+M.version = "1.3.14"
 -- community server: Help tab, the get-started tour, what's new and /midas discord
 M.DISCORD_URL = "https://discord.gg/CfZgeyxAn5"
 
@@ -664,14 +664,21 @@ function M.OnLogin()
     -- Weapons/armor are purged too: scanned gear names carry a random suffix
     -- ("of the Whale") that doubled up on gr:-keyed chart titles - the client
     -- cache serves gear names instead (CommitScan no longer stores them).
+    -- M.IsGearItem asks C_Item on the modern client: with the global
+    -- GetItemInfoInstant alone, gear names were never purged on WoW Forever.
+    -- Purged once (gearNamesClean): from then on the only gear names in here
+    -- are the ones the client gave for the item id (Logic.lua M.ItemName).
+    local clean = MidasDB.config.gearNamesClean
     for id, nm in pairs(MidasDB.names) do
-      local classID = (nm ~= "") and GetItemInfoInstant and select(6, GetItemInfoInstant(id))
-      if nm == "" or classID == 2 or classID == 4 then MidasDB.names[id] = nil end
+      if nm == "" or (not clean and M.IsGearItem(id)) then MidasDB.names[id] = nil end
     end
+    MidasDB.config.gearNamesClean = 1
     local idx = MidasDB.trade and MidasDB.trade.nameIndex
     if idx then
       for nm, id in pairs(idx) do
-        if type(id) == "number" and type(nm) == "string" and not MidasDB.names[id] then
+        -- gear stays out here too: a mail names it with its suffix
+        if type(id) == "number" and type(nm) == "string" and not MidasDB.names[id]
+           and not M.IsGearItem(id) then
           MidasDB.names[id] = nm
         end
       end

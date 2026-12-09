@@ -1,5 +1,10 @@
 # Midas – Changelog
 
+## 1.3.14 – 2026-12-05
+- **Charts: fixed a bug where gear names carried two suffixes (WoW Forever).** Gear with a random suffix is listed under its one full name again.
+- **Charts: fixed a bug where the tooltip of gear with a random suffix showed no stats (WoW Forever).** The tooltip now shows the stats of the variant.
+- **Charts: the row for all variants of an item is marked.** The row with the cheapest auction of any variant now reads (any suffix) behind its name.
+
 ## 1.3.13 – 2026-12-04
 - **Crafting: search materials with their amounts (with Auctionator).** At the auction house, the item menu of a card searches the amount you need for the items set, and Search all materials looks up everything the recipe buys.
 - **Charts: fixed a bug where gear with a random suffix showed only its base name (WoW Forever).** Such items are listed under their full name again, with their price history in one chart.

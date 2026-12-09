@@ -423,7 +423,7 @@ function M.BuildHeat(panel)
     local id = M.BaseID and M.BaseID(hv.key) or tonumber(hv.key)
     if id then
       GameTooltip:SetOwner(self, "ANCHOR_BOTTOMRIGHT")
-      GameTooltip:SetHyperlink("item:" .. id)
+      if M.SetTipItem then M.SetTipItem(GameTooltip, hv.key) else GameTooltip:SetHyperlink("item:" .. id) end
       GameTooltip:Show()
     end
   end)

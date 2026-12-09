@@ -13,13 +13,30 @@ local function BaseID(key)
 end
 M.BaseID = BaseID
 
+-- the gear keys named for an item id (one "gr:14131:<suffix>" per variant):
+-- the name cache is keyed by key, the item info event names an id
+local nameKeys = {}
+-- item id -> when its data was last asked from the server. One search walks
+-- every variant of an item; without it each of them asked again.
+local asked = {}
+local ASK_AGAIN = 10
+
 function M.NameCacheDrop(itemID)
-  nameCache[itemID] = nil; catCache[itemID] = nil; tradeCache[itemID] = nil
+  local id = tonumber(itemID)
+  if id then
+    nameCache[tostring(id)] = nil
+    local ks = nameKeys[id]
+    if ks then
+      for i = 1, #ks do nameCache[ks[i]] = nil end
+      nameKeys[id] = nil
+    end
+  end
+  catCache[itemID] = nil; tradeCache[itemID] = nil
 end
 
 function M.ItemName(key)
-  if nameCache[key] then return nameCache[key] end
   key = tostring(key)
+  if nameCache[key] then return nameCache[key] end
   if key:match("^p:") then return "Pet " .. key end
   local id = BaseID(key)
   if not id then return "#" .. key end
@@ -30,9 +47,24 @@ function M.ItemName(key)
   if not name or name == "" then
     local nm = M.db and M.db.names and M.db.names[id]
     name = (nm and nm ~= "" and nm) or nil
+    -- a remembered gear name can carry the suffix of the auction it was read
+    -- from; the suffix of the key follows below, so that one comes off
+    if name and M.GearBaseName and key:find("^gr:") then name = M.GearBaseName(name) end
+  else
+    -- gear: scans do not remember its names (an auction row names one variant,
+    -- suffix included). What the client says for the item id carries none, so
+    -- that is kept - the search finds gear before the client has loaded it.
+    local names = M.db and M.db.names
+    if names and names[id] ~= name and M.IsGearItem and M.IsGearItem(id) then names[id] = name end
   end
   if not name then
-    if C_Item and C_Item.RequestLoadItemDataByID then C_Item.RequestLoadItemDataByID(id) end
+    if C_Item and C_Item.RequestLoadItemDataByID then
+      local now = GetTime and GetTime() or 0
+      if not asked[id] or now - asked[id] > ASK_AGAIN or now < asked[id] then
+        asked[id] = now
+        C_Item.RequestLoadItemDataByID(id)
+      end
+    end
     return "Item #" .. id
   end
   -- append gear suffix; a suffix NUMBER (Auctionator on WoW Forever, Data.lua
@@ -42,6 +74,11 @@ function M.ItemName(key)
   if suffix and suffix:match("^%d+$") then suffix = M.GearSuffixLabel and M.GearSuffixLabel(suffix) end
   if suffix then name = name .. " " .. suffix end
   nameCache[key] = name
+  if suffix or key:find("^g") then
+    local ks = nameKeys[id]
+    if not ks then ks = {}; nameKeys[id] = ks end
+    ks[#ks + 1] = key
+  end
   return name
 end
 
