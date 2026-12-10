@@ -1,0 +1,671 @@
+# Midas – AH Market Analysis (WoW Classic Era & WoW Forever addon)
+
+In-game market tool: a Start dashboard, a personal watchlist, net-worth tracking and full-history price charts –
+from its **own full auction-house scan** and a **permanent price history**
+(no 21-day limit, **no Auctionator required**).
+
+## Community
+Questions, bug reports and feature ideas: **[Midas Discord](https://discord.gg/CfZgeyxAn5)**
+(in game: Help tab or `/midas discord`).
+
+## Supported game versions
+- **Classic Era 1.15.9** (incl. Hardcore) – classic auction house, "GetAll" full scan.
+- **WoW Forever 1.60.1** (modern client) – modern auction house, snapshot full scan
+  (commodities included). Everything else works the same. The nearby (say/yell) sync layer is
+  not available there – the client blocks it – so sync runs over guild and group.
+
+Midas detects the client by its auction-house API, so the same download runs on both.
+
+## Installation
+Midas comes in one download with four folders that belong together:
+- `Midas` – scans and prices: the Midas Scan button at the auction house, the slash commands,
+  the price recording, the community sync, the Datalink and `MidasAPI`.
+- `Midas_UI` – the window: its tabs, charts, Settings and Help, plus the item tooltip lines,
+  the minimap coin and the gold timer.
+- `Midas_Ledger` – the Ledger tab.
+- `Midas_Crafting` – the Crafting tab and the craft tree.
+
+The CurseForge app installs all four. By hand, copy all four folders into `Interface\AddOns`
+(files an older version left in the `Midas` folder can stay – they are not loaded). Enable them on
+the character screen (tick "Load out of date AddOns" if needed). **After an update restart the game
+once** – `/reload` does not load new folders or files.
+
+Don't want a part? Switch its folder off in the addon list:
+- Without `Midas_UI` the Midas Scan button at the auction house, the slash commands for scans and
+  data, the price recording, the Datalink and `MidasAPI` keep working; `/midas scanbtn move` unlocks
+  the button for dragging, `/midas scanbtn off` hides it. `Midas_Ledger` and `Midas_Crafting` need
+  the window and stay off without it.
+- Without `Midas_Ledger` or `Midas_Crafting` only that tab is missing – the data is still recorded.
+
+All folders must carry the same version. A folder of another version stays off, and Midas 1.4.0 or
+later says so in chat.
+
+## How scanning works
+Midas scans the whole auction house itself (Classic Era: "GetAll" full scan; WoW Forever: the modern
+snapshot scan, commodities included):
+- **Open the auction house** – a **Midas Scan** button appears at the top-right of the AH window.
+  Click it to run a full scan; a **progress bar** shows while it runs. If another addon uses the same
+  corner, **Settings > Auction house** unlocks the button for dragging or hides it.
+- You can also scan with `/midas scan`, the window's "Scan AH" button, or Shift + right-click on the minimap coin.
+- Automatic scanning on AH open is **off by default** – turn it on in **Settings > Auction house** or with `/midas auto`.
+- Every scan is stored permanently, so your history keeps growing.
+- **Between two scans** the current price follows what the auction house shows you: every search in
+  the AH window (and every price Auctionator records, if installed) updates the item's current price,
+  tooltip and alerts right away. The history and the community sync stay scan-based, and the next full
+  scan replaces these prices. Weapons and armor wait for the next scan (random suffixes).
+- **Already scanning with Auctionator or aux?** Midas imports their price history
+  automatically at login (up to 21 days from Auctionator) – a fresh install starts with
+  populated tabs, and their scans keep flowing in. Your own scans always stay authoritative;
+  `/midas import` forces a re-check.
+
+The full scan is server-throttled to roughly once every ~15 minutes – that's a game limit, not the addon.
+
+**Price scan (WoW Forever).** When the server takes longer than 45 seconds to send the full scan, or a
+click hits the 15-minute cooldown, Midas reads the prices of the whole auction house from a search
+instead: cheapest price and units listed for every item. It has no cooldown and is stored like a full
+scan - charts, signals, alerts and the community sync all use it. Only the offer book needs the full
+scan and keeps its last state until the next one. The full scan still comes in when the server sends it.
+
+**Quick scan (WoW Forever).** If the price scan cannot run, Midas scans your own items instead: your
+auctions, price alerts, watchlist and the stock in your bags, bank and mail (up to 200 items). Their
+prices land in today's chart point; every other item keeps its last scan and is never marked as not
+listed because of it. `/midas quick` turns the price scan and the quick scan off and on.
+
+**Quick Scan of the open tab (WoW Forever).** The Quick Scan button (bottom right, next to Scan AH) scans
+only the prices of the items the open tab is about, any time the auction house is open and without the full
+scan's cooldown: **Start** your own items (auctions, alerts, watchlist, stock), **Watchlist** the rows on view
+(the whole list, or the open group, search or view), **Net Worth** what you hold (in a breakdown – a character, an asset class, what moved – the items listed
+there; with one item opened, that item),
+**Trades** the items of the list, **Crafting** the crafts on screen with their materials (with a recipe open:
+every item of its tree), and on the **Charts** tab it reads *Refresh item* and scans the item shown. Ledger,
+Settings and Help have no button. At most 500 items per click; the prices land in today's chart point like a
+quick scan's; weapons and armor are left out and priced by the full scan.
+
+**Scans of other addons (WoW Forever).** A full scan or a scan of all prices that another addon runs at
+the auction house is stored like a Midas scan; `/run MidasDB.config.captureScans = false` turns that off.
+After a full scan of its own Midas also reads the price list of the auction house once, so addons that
+keep prices from that list get the scan too; `/run MidasDB.config.shareScan = false` turns that off.
+
+## Usage
+- **Minimap button** (gold coin) – mouseover shows the best sells from your holdings;
+  left-click opens the window, right-click opens the **gold timer**, Shift + right-click runs a scan,
+  dragging moves the button along the minimap's edge, round or square (hide it in **Settings > Interface**
+  if you prefer a clean minimap).
+- **Alt-click any item** – a link someone posted in chat, an item in your bags, or any row
+  inside Midas – **posts its price card into chat**: current price, fair (± vs fair),
+  7-day floor and the 60-day low with its date, sent to your last-used chat channel (a whisper
+  answers the same person). The one-click answer to a guildmate's "price check?".
+- **Shift-click any item** – in your bags, a chat link or the AH list – **opens its chart in Midas**;
+  on a row inside Midas it searches the item at the AH (or opens the chart when the AH is closed).
+  Both shortcuts start switched off on a new install – turn them on in **Settings > Interface**
+  ("Click shortcuts", with a key and a mouse button for each, e.g. Alt + right-click) or bind them
+  with `/midas keys search alt right`. Auctionator's result lists pass only Shift + left-click on.
+- **Right-click any item inside Midas** – a list row, a card in the crafting tree, the name on the
+  chart – for the **item menu**: its chart, craft tree, offer book, your trades and your stock, plus
+  add to / remove from the watchlist, post its price to chat and (at the AH) search it. On the Start
+  page and in the Watchlist tab right-click keeps toggling the watchlist. See *Item pages and links*.
+- `/midas` – open/close the window (ESC closes too)
+- `/midas help` – print this command list in-game (any unknown command shows it too)
+- `/midas help <word>` – open the Help tab and search it (`/midas help fair`)
+- `/midas set <word>` – open the Settings tab and search it (`/midas set` alone just opens it)
+- `/midas tabs` – arrange the tabs: unlocks the tab bar so you can drag each tab to its place, into
+  More or Hidden (again, or **Done**, locks it); `/midas tabs reset` puts the default order back
+- `/midas tiles` – arrange the Start page: unlocks its tiles so you can drag them, change their width
+  or take them off (again, or **Done**, locks it); `/midas tiles reset` puts the default page back
+- `/midas scan` – run a full AH scan now (must be at the auction house)
+- `/midas auto` – toggle automatic scan on AH open (off by default; the Midas Scan button is the normal way)
+- `/midas quick` – toggle the quick scan of your own items while the full scan is slow or on cooldown (WoW Forever, on by default)
+- `/midas scanbtn on|off|move|lock|reset` – the Midas Scan button at the auction house: show or hide it,
+  unlock it for dragging, lock it, or put it back in its corner (alone: its current state); works
+  without the window too
+- `/midas sells` – print sell tips from your holdings to chat
+- `/midas trades` – print your trading summary (net P/L, sell-through) to chat
+- `/midas ledger` – (beta) gold in/out of today and the last 7 days; `ledger recent` lists the last bookings,
+  `ledger check` compares the session's booked gold with your real gold change, `ledger debug` prints
+  every booking live
+- `/midas timer` – open/close the gold timer; `timer start` / `pause` / `reset`, `timer report` prints the
+  session to chat
+- `/midas tree [item]` – (beta) open the crafting tree (an item name, id or shift-clicked link)
+- `/midas lines` – chart lines smooth (soft anti-aliased edges, the default) or crisp plain pixel lines
+- `/midas share` – community sync on/off (on by default); `share on` / `share off` set it explicitly
+- `/midas datalink on|off|status` – Datalink: share your scans with midasmarket.app (off by default, see *Datalink*)
+- `/midas prices on|off|status` – Datalink: use the server prices the companion app delivers (on by default)
+- `/midas history` – Datalink: state of the one-time upload of your last 90 days of prices
+- `/midas trust` – accept shared data from everyone (default, with sanity guards) or guild only
+- `/midas vicinity` – cross-guild sharing with nearby players at the AH: `say` / `yell` / `off` (default `yell`)
+- `/midas sync` – broadcast your data manifest now (kicks off a sync round)
+- `/midas syncstatus` – show sync state: share/trust, cross-guild mode, rows in/out, peers, scope + throttle count
+- `/midas commprobe` – transport test: pings guild + nearby players, prints pongs
+- `/midas status` – archive status (items, daily values, last scan)
+- `/midas import` – re-check other addons' price databases (Auctionator, aux) now
+- `/midas realms` – list every stored market (realm + faction)
+- `/midas realmmerge <old name>` – move another stored market's price archive, trades, net worth
+  and alerts under the current one (after a realm rename)
+- `/midas vendor` – how many vendor-sold items Midas knows (excluded from picks)
+- `/midas prune` – remove daily values beyond the horizon
+- `/midas modules` – the modules Midas has loaded (built in and from other addons) with their errors;
+  `modules reset <id>` starts a stopped module again
+- `/midas discord` – invite link to the Midas Discord (help, bugs, ideas) in a copy box
+
+## Tabs
+1. **Start** – the command center, four cards: **NET WORTH** (the total, the change today and over
+   the week, and *why* it moved – market prices, stock bought or sold, gold – click the line for every
+   item that moved; a bar shows what the total is made of) next to **TRADING** (net P/L over the same
+   week, exactly as the Trades tab counts it, your sell-through and the latest trades, one line per
+   item and day); below, the **WATCHLIST MAP** – every watched item as a tile, cheapest first, green
+   when it trades under Fair, red when you own it and it trades clearly over Fair (ready to sell),
+   dimmed when it is not listed; right-click a tile to unwatch it (right-click again to undo) – next
+   to **NEXT MOVES**: price alerts that fired in the last 24 hours, your listings a newer scan
+   undercuts, then **SELL** ideas from your bags, bank and mail (with the price to list at) and
+   **BUY** ideas from your watchlist and the market, ranked by the gold they move, then alerts close
+   to their limit. Hover a card title for how its numbers are made; items work like everywhere else –
+   hover for the tooltip, left-click for the chart, right-click to watch or unwatch. Prefer the old
+   layout? The **Dashboard | Classic** switch next to the tabs brings back the earlier start page
+   (net worth, market today, buy low / sell high, movers with price alerts, your trades); Midas
+   remembers the choice.
+2. **Watchlist** – the heart of Midas: your **account-wide** watchlist as a full ranked table (shared
+   across all your characters). **Type in the search box to find & add items**, **right-click a row to
+   remove** it, click column headers to sort; **hover a row** for the mini price chart + stats on the
+   right, **left-click** for the full chart. Watched items fill the watchlist map and the BUY ideas on
+   the Start page. **Groups:** *+ group* adds a section; drag a row onto a group chip or header to file it.
+   **Drag a group chip or header onto another group** to change the order; **right-click** it to rename,
+   move up/down/to top/to bottom, keep all groups **sorted A–Z** or **delete** the group (its items stay
+   on the list). The order is also in *Settings > Features > Group order*.
+3. **Net Worth** – your **account-wide** assets across all characters: **gold + item value + active auctions**,
+   broken down by asset class (Money, Crafting, Consumables, Gear, Recipes, **Auctions**, Other) and per
+   character. **Hover any value** (the big total, an asset-class bar or a character row) for a breakdown into
+   the actual characters and items behind it. Active auctions are counted at a discount based on how likely
+   they are to sell (high-volume mats keep most of their value, expensive BoE gear is discounted hard).
+   A snapshot is stored once a day, so the net-worth line chart grows over time.
+   **The whole tab reads ONE timeframe** (the 1D / 1W / 1M / 3M / All switch): the hero line decomposes the
+   change into **market** (prices moving under what you hold), **quantity** (what you gained/consumed),
+   **gold** and an honest rest; **TOP GAINERS / TOP LOSERS** name the items behind it right in the header;
+   the class and character lists show their change over the same window; and **"what moved?"** opens the
+   full account-wide item breakdown – every item's quantity and market effect plus its realized trading,
+   sorted by impact, each row one click from its holding history. The drill-downs carry the same window:
+   a character's items show their market change, a class's top items their change column, a clicked
+   chart day offers **"What moved since?"** attributed against exactly that day, and every change
+   column on the tab names its reference date. Characters can be
+   **excluded from the total** from their drill-down: they are listed in a separate "not counted"
+   sum - nothing is deleted, and one click counts them again. On Hardcore realms (or with
+   "Hardcore characters" in Settings) this is the **graveyard** of your fallen characters, and
+   logging in alive on one brings it back.
+4. **Trades** – your realized trading history and a **sellability** rating per item, built from the AH mail
+   you collect, your vendor buys and the player trade window. A segmented toggle switches between **History**
+   (a chronological log of sells, returns and buys with the net amount, character and trade partner) and
+   **By Item** (per-item aggregate over the last 60 days: sold/returned auctions, sell-through %, a rating chip,
+   avg sell/buy, the realized **margin** of the units you sold and the net cash flow, plus a price chart on
+   hover; **click a row to expand** it into the individual transactions, each judged against that day's Fair).
+   A summary strip on top shows net P/L, holdings change, gross sells, AH fees, gold spent buying,
+   sold/returned counts and overall sell-through over one shared window.
+5. **Ledger (beta)** – every gold and item flow since install as one **Sankey diagram**: where your wealth came
+   from (looted gold and items, quest rewards, crafting, mail and trades), what turned into gold (AH,
+   vendor and player sales) and where it went (repairs, flights, training, AH deposits and cuts, postage,
+   purchases, consumed potions, food, ammo and reagents, destroyed items). Account-wide or per
+   character, on the shared timeframe; hover a band for its amount and top items, click to list them in
+   the flows table next to it. A summary strip shows gold in/out/net, goods in/out and how much could
+   not be tied to a cause. In **beta**: the bookings are still being tuned, and the "Record ledger"
+   switch in the tab (or in Settings) turns recording off.
+6. **Charts** – the item's full price history on a real time axis, drawn as a smooth
+   anti-aliased curve with a faint gold glow under it (missing scan days show as dashed gaps),
+   with Floor MA, the Fair line and
+   your own buys/sells as dots – all toggleable from the top-right of the window. With
+   **Neutral AH line** (Settings > Charts) your own scans at Booty Bay, Gadgetzan or Everlook
+   join as a rose line with the day's lowest price there. With **Price axis labels** (Settings >
+   Charts, off by default) round price values with faint guide lines run along the left edge. A **timeframe
+   switch** (1D / 1W / 1M / 3M / All) on the plot zooms every big chart, including Net Worth.
+   The **offer book** button shows every price the item is listed at in your newest full scan
+   (cheapest 20) as a ladder, cheapest on top: each price is a row whose bar continues a cumulative
+   "tree" (grey = everything cheaper, green = this price under Fair, gold = above). Fair, quick-sell,
+   the 7-day floor, your own buy/sell price and the average ask of your own active auctions sit in between as slim colored rows, their line
+   ending at the supply you would have bought through by then. A summary card shows the floor, the
+   cost of everything under Fair and what it takes to buy up to each marker (buyout only, no seller
+   names; the AH has no buy orders). A **split** button next to the offer book shows the price
+   chart on the left and the supply ladder on the right, and the chart / offer-book headers carry
+   the item's icon. The **heat map** (beta) lays the last 7 days out by time of day in 3-hour
+   windows: each cell is the lowest price against Fair (or the units listed against the usual
+   supply), with the times of the lowest and highest prices, a day-trade pattern after the 5 % AH cut, and the
+   windows without a scan hatched or outlined. **Chips next to the item's name** open its craft
+   tree, heat map, your trades and your stock and put it on the watchlist; clicking the
+   name opens the item menu.
+   Bigger new features introduce themselves once after an update with a short what's-new note
+   (`/midas news` shows it again).
+
+7. **Crafting (beta)** – every recipe as a tech tree: the item on the right, its materials to the left down to
+   the raw goods, each priced **now** (gold) and at **Fair** (purple); next to it what the item is used in
+   and what gear disenchants into. The start view ranks the most profitable crafts. In beta: the
+   "Enable crafting" switch in the tab (or in Settings) turns crafting off. See *Crafting tree (beta)*.
+
+8. **Settings** – every option in one of eight groups (**Interface, Tooltips, Auction house, Charts,
+   Fair price, Features, Data sharing, Advanced**), each with its explanation right under it. The
+   **search box** finds an option by its name, its description, its slash command or the words people
+   use for it ("font size", "gold icons", "lag", "missing data" ...) and says why a row matched;
+   **Show in <group>** opens the group with that option marked. **Changed** lists every option that
+   differs from a fresh install, each with a **Reset**, and every group has **Reset group**. Highlights:
+   the item-tooltip style with a live preview, the text size of every Midas window (90-130%), the
+   click-shortcut keys, the chart timeframes and lines, the Fair half-life with a live chart, the
+   beta modules, a "what leaves your PC" summary for the Datalink and the community sync, and under
+   **Advanced** the sync log, price imports, archive cleanup and a performance check.
+   `/midas set <word>` opens the tab with that search (`/midas set coin`).
+
+9. **Help** – ten topics on the left (**Start here, Prices & signals, Selling, The tabs, Item pages,
+   Scans & data, Commands & keys, Troubleshooting, Glossary, Community**), each a few short articles:
+   Midas in six steps with the tour and the release notes, Fair and the sell odds with a worked
+   example and two illustrative charts (the Fair text reads its numbers from its chart, so both
+   follow the half-life you set), what every tab and item page is for, where the prices come from,
+   every slash command – **click one to put it into your chat box**, Enter runs it – answers to the
+   common problems and a one-line glossary of every figure. Links open the tab, the Settings option
+   or the article they name; the **‹ Back** pill returns to Help. The **search box** finds an article
+   by its title, its text, its command or the words people use for it, says why it matched and also
+   lists the matching **Settings** options. `/midas help <word>` opens the tab with that search.
+
+**Arranging the tabs.** Each tab can sit in the bar, in the **More** menu or be switched off, in the
+order you like. Right-click a tab (or More) and pick **Arrange tabs**, or type `/midas tabs`: a band in
+the window header says the bar is unlocked, and two trays under the bar list the tabs in More and the
+hidden ones. Drag a tab to its new place in the bar, onto More or onto Hidden; a click still opens it,
+**Done** (or closing the window) locks the bar again. Settings and Help always stay at the end of the
+bar. A hidden tab keeps working – a link from another tab, a command or the **‹ Back** pill still
+opens it, and More carries its name while it is shown. **Settings > Interface > Tabs** lists every tab
+with **Bar | More | Off** and arrows to move it, resets the order, and sets the tab the window opens
+on (the first tab of the bar, or the one you had open last). Module tabs start in More and can move
+into the bar like any other; a bar too full for its tabs shows the last ones in More.
+
+**Arranging the Start page.** The four cards of the Start page are tiles, and three more wait off the
+page: **CHART** (the item whose chart you opened last, with its price now, Fair and a small chart),
+**BEST CRAFTS** (the recipes with the most profit per item right now) and **LEDGER** (gold in, gold out
+and the balance of the last seven days). Right-click a card title and pick **Arrange tiles**, or type
+`/midas tiles`: every tile gets a grip, a dashed frame, its widths **S | M | L** and **×** in its title
+row, and a tray at the bottom lists the tiles that are not on the page. Drag a tile in front of another,
+to the end of a row or onto the tray; a row holds three units (S one, M two, L three) and the tiles
+flow in their order, so a tile that does not fit the rest of a row starts the next one. A page taller
+than the window scrolls with the mouse wheel. **Done**, another tab or closing the window locks the
+page; while it is unlocked a click on a tile does nothing else. **Settings > Interface > Start page**
+lists every tile with its width and a switch and puts the page of a fresh install back. Without
+changes the page stays exactly as before; the **Classic** view has no tiles.
+
+Also: **item tooltips** show current price, the **Fair price** (with its sell odds), sell speed, a
+quick-sell price, your estimated **sell odds at the current price**, what **you paid on average** for the
+item (from your logged buys), plus current and average quantity in the AH and how much is listed within 10 % of the cheapest price – with a colored marker
+(green = below Fair, red = above, the same rule as every table). Pick the style in **Settings** (Full / a two-line Reduced /
+Off). Inside the Midas window the tooltip stays vanilla – the table row and detail card already
+show those numbers.
+
+## Item pages and links
+Every item in Midas links to every page that has something on it:
+- **Chart** – price history, Fair and the signal, your trades as dots, the price alerts.
+- **Craft tree** – what it costs to make, or for a material what it is used in (while Crafting (beta) is on).
+- **Offer book** – every price it is listed at in your newest full scan.
+- **Heat map** – the last 7 days by time of day: when the price was low, when high, which times have no scan yet.
+- **Your trades** – the Trades tab's By Item view searched for the item, its transactions unfolded.
+- **Your stock** – what your stock of it was worth day by day (Net Worth), with what you paid.
+
+The pages show up as **chips next to the item's name** – on the Charts tab, in the offer book, in Net
+Worth's holding view and in the Crafting tab's side column – and as short chips on the preview cards of
+the Watchlist and Trades tabs; each chip only appears when its page has something to show (the craft
+tree chip previews the tree on hover). **Right-click** any item row in Trades, Net Worth, Ledger, the
+Charts list or the crafting tree, or the offer-book dock at the AH, for the item menu with all of them.
+The *Crafted* value and the *Your trades* line in the chart header open their pages too; on the
+Start page the "market · stock · gold" line opens what moved your net worth, and the alert link the
+price alerts.
+
+At the auction house the picked item's **price chart** docks next to the offer-book dock, drawn like the
+big chart on a timeframe of its own (1W by default); the Chart and Book buttons in the two headers and
+**Settings > Auction house > Docked helpers** switch either dock on or off.
+
+**Repair a price spike** (Settings > Advanced, or *Repair a price spike* in the item menu): when a
+market was bought out, a few scans can sit far above the real price and squash the 1W chart. Pick the
+last 24 hours or 7 days and drag the red limit; the chart marks every point above it. *Remove spike*
+takes those scans (and days that only had spiked scans) out of the item's history. The guild sync, the
+server prices and the Auctionator / aux imports cannot bring them back, later scans are never touched,
+and each repair is listed with an **Undo**.
+
+After a jump to another tab, a **‹ Back** pill in the window header returns to exactly where you came
+from – the drill-down, the search and the item you had open. Picking a tab yourself or closing the
+window ends the trail.
+
+## How prices are calculated (trimmed market value + real sell odds)
+**Fair is the short-term market value with the no-demand asks removed, checked against your real
+outcomes.**
+- The **base** is a recency-weighted average of the **cheapest daily prices over the last 14 days** –
+  but days when only overpriced stock was listed are **ignored** (an ask that sits in the AH without
+  demand says nothing about value; it must not inflate Fair). A price that **stays** up is no spike:
+  after three scan days in a row on a higher level Fair follows it – never above the price the market
+  holds there – and returns to the old level once the price is back under the spike line.
+- Midas also logs every real outcome of your auctions – **sales AND expiries** (an expired auction's
+  listed price is remembered too) – and compares each ask to the item's floor, split by market
+  **liquidity**. When that measured sell-chance curve proves that **buyers pay more**, Fair is **lifted
+  up to 10%** above the base (aiming for **~50% odds** that one 48-hour auction sells) – but **never
+  beyond the prices your sales actually cleared at**, so the curve can't extrapolate a fantasy
+  premium. It self-tunes to your own history as it grows.
+- **Sell odds** are shown next to Fair and for the current price, so you always see *why* a price is
+  what it is – and how likely the market is to take it.
+- Fair is **never pushed below the market level**: if the odds stay low even at Fair, the item is
+  oversupplied (or the market too thin) and **posting less beats pricing lower**.
+- **vs Fair** is green from 15 % under Fair (cheap), red from 15 % over it (pricey) and grey in between –
+  the same line as the BUY/SELL "Today" call.
+- **Sell speed / liquidity** (Fast / Steady / Slow / Illiquid, plus ~N sold per day for items you trade)
+  is shown as well, because the main reason things don't sell is **over-supply, not price** – so don't
+  post more than the market absorbs per day.
+- **Quick-sell** is a fast, at-the-floor price (~2% under floor/Fair) for when you want speed over margin.
+
+Hover the **"?"** on any item's detail card, or a table column header, to see the method in-game.
+
+## Community sync (share scan data with other Midas users)
+Midas users share scan data automatically, so your archive grows even on days you don't scan –
+because someone else did. It works in two layers:
+- **Guild** (always on): after each scan Midas sends the rows that scan changed to your **guild**
+  (and your party/raid if grouped); on login and at the AH it also shares a small **manifest** (per-day
+  row counts) so guildmates can pull anything they're missing.
+- **Cross-guild / nearby** (on by default, `yell`; Classic Era only – WoW Forever blocks say/yell addon messages): at the auction house Midas also beacons that tiny
+  manifest to **nearby players in other guilds** and answers their backfill requests – that's how data
+  crosses guild boundaries, since Midas users meet at the AH. Pick the channel or turn it off in the
+  **Settings > Data sharing** or with `/midas vicinity say|yell|off`.
+- **Live log:** **Settings > Advanced** lists the Midas users online (last 10 minutes) with their version and
+  keeps a scrollable log of the last 300 sync events – **PUSH** = sent by you, **PULL** = received or asked
+  for, **WARN** = throttled or unreadable traffic, **INFO** = everything else.
+
+- **Completely invisible:** everything travels over WoW's hidden addon-message channel (`CHAT_MSG_ADDON`),
+  which the chat UI never shows – players with or without the addon see **nothing**, and nothing appears in
+  say/yell/guild chat or `/chatlog`. The say/yell setting only sets the delivery *range* of those invisible
+  messages, never any visible text. (Questie, NovaWorldBuffs etc. work the same way.)
+- **Never trips the chat throttle:** the send pump checks each message's result and, if the client would
+  throttle it, keeps the message and backs off instead of forcing it through; a conservative message + byte
+  budget keeps the sustained rate well under the limit. So the *"Number of messages that can be sent is
+  limited"* error can't appear. Only the light pull traffic (manifest + request) ever uses the public range –
+  full scan data always stays on the guild channel.
+- **Why it stays consistent:** daily values merge with fixed rules – `low = MIN`, `qty = MAX`,
+  current price = **latest scan wins** (by scan timestamp). These merges are order-independent and
+  idempotent, so every client converges to the same archive no matter who sent what, or over how many hops.
+- **Safety:** rows are bounds-checked, and an absurd undercut (below 5% of the known price) from outside
+  your guild is dropped. `/midas trust` restricts to guild-only data; `/midas vicinity off` drops the
+  cross-guild layer; `/midas share` turns the whole feature off. Traffic is rate-limited and pauses during scans.
+- Backfill covers the last 60 days; the full history can still be shipped as `MidasImport.lua`.
+
+## Datalink (midasmarket.app)
+Midas works together with the free **Midas Companion** desktop app (download: midasmarket.app/download).
+Addons cannot use the network, so the app does it for them; until 1.2.28 this needed the separate addon
+Midas_Uplink, which is now part of Midas: once the companion app is version 1.3.0 or newer, delete the
+Midas_Uplink folder - your settings carry over (an older app still needs it, so update the app first).
+
+- **Share my scans** (Settings > Data sharing or `/midas datalink on`, **off by default**): after every full scan
+  the offer book (the 20 cheapest unit prices of each item, units and auctions listed) is handed to the app,
+  which uploads it after the next `/reload` or logout; once per market the daily prices of your last 90 days
+  follow. Realm, faction and game version come along, and for the scanned items their names and item data
+  (icon, type, level) from the game - no character, account, guild, gold or bag data. While sharing is on,
+  a full scan that another addon starts is shared as well, and so is every complete price scan between full
+  scans (Midas' own or another addon's): the cheapest unit price and units listed of each item (uploaded
+  by the companion app from version 1.3.1).
+- **Server prices** (on by default, `/midas prices off`): the app downloads the daily prices of your markets
+  into `Prices.lua`; Midas imports them as the source "Midas Server" like Auctionator data - your own scans
+  always win. Along with them come the prices every scanner saw over the last 7 days in 3-hour steps: the big
+  chart shows them on 1W and 1D between your own scans, and Midas never stores them. Works without sharing; to fetch them the app asks midasmarket.app for the markets you play
+  on (realm, faction).
+- `/uplink` still works as a short form of the Datalink commands.
+
+## Net worth tracking
+Net worth is kept per **realm + faction**: only characters that trade on the same auction house are
+added up, and each scope keeps its own daily history.
+Each character stores its own bags + money (bank/mail/**active auctions** while the respective window is open).
+The **Net Worth** tab sums these across all your characters, values items at their market **Fair price** (or vendor
+price), adds the value tied up in active auctions, and writes one daily snapshot to `MidasDB` – so the history
+grows by itself. Accuracy improves the more you log into each character (and visit your AH **Auctions** tab so
+the active lots get cached).
+
+**Soulbound items are ignored:** a BoE only has market value while it is still unbound, so once it has been
+equipped (now soulbound) – or for any looted BoP item – it no longer counts toward net worth.
+
+**Auction discount:** an active auction is not realized gold yet, so it is counted at `ask × sell-chance`.
+The sell-chance is high for liquid mats (Crafting ~0.90, Consumables ~0.86) and low for slow movers (Recipes
+~0.62, Gear/BoE ~0.45), with an extra haircut the more expensive the listing is (e.g. a 100g+ BoE is cut hard).
+This keeps net worth realistic instead of valuing an overpriced BoE at its full asking price.
+
+## Ledger (beta: every gold and item flow)
+The ledger books two things and nothing else: every change of the gold you carry, and every change of the
+items in your bags, bank (while it is open) and equipment. Each change is matched to its cause – the
+loot window, a quest turn-in, a merchant, the mailbox, the auction house, a flight master, a trainer,
+the trade window, a craft, a destroyed item or a used potion – so the booked gold always adds up to your
+real gold change. What cannot be tied to a cause is booked honestly as *Other income / Other spending*
+(the UNMATCHED share). Items are valued at Fair when they arrive or leave; sales and purchases count at
+the gold that changed hands. Moving gold or items between your own characters is a transfer, not income.
+Gold counts when it lands in your bags – an auction sale waiting in the mailbox joins when you take it,
+which is why the Ledger and the Trades tab (dated by the mail) can differ for a few days.
+The ledger starts with version 1.2.17 – nothing before it was ever recorded. It is in **beta**: the
+cause matching is still being tuned against real play, so categories may shift between versions.
+"Record ledger" (in the Ledger tab and in Settings) stops new bookings.
+
+## Gold timer (gold per hour)
+Right-click the minimap coin (or `/midas timer`) and a small stopwatch opens and starts counting what comes
+in: looted, quest and sales gold plus the value of the items you loot, gather or receive (Fair, or the vendor
+price for items without scan data). Hovering it lists every gold source, your top items, costs such as
+repairs, flights, AH fees and the potions or ammo you used up, and the net – each with its rate per hour,
+plus the rate of the last 10 minutes. Selling or using loot swaps its counted value for the gold or the
+result, so nothing counts twice; gold and items moved between your own characters do not count.
+**Pause** stops the clock, **Reset** starts over (it asks once after five minutes), and closing the window
+only hides it – the clock keeps going. Each character has its own timer; it survives reloads and logouts
+and pauses while you are offline. The timer uses the ledger's cause matching but works with
+"Record ledger" switched off too.
+
+## Crafting tree (beta)
+The **Crafting (beta)** tab knows every recipe of your game version – Classic Era, TBC Anniversary or WoW Forever,
+each from the game's own data tables, so changed Forever recipes show as they are there. Pick an item
+(search, **Top crafts**, the *Craft tree* chip on the Charts tab, any item's right-click menu or
+`/midas tree <item>`):
+- **Top crafts** – the start view lists the crafts with market data by profit now; **All professions** narrows
+  it to one profession, **Known recipes** in the bar above to what one of your characters on this realm and faction can make.
+  **Columns** under the list picks what it shows – profession, materials, AH price, profit, profit with every
+  material bought or with make or buy, margin, making saves, sales per day, recipe payoff; a column that does not fit next to the
+  item name says "no room" there. Click a column header to sort the list by it, highest first (Payoff: fewest crafts first).
+- **Recipe payoff** – for a recipe you learn from an item (Recipe, Pattern, Plans, Formula, Schematic ...): how many
+  crafts it takes until their profit after the 5% AH cut has paid for the recipe item, at its cheapest listing
+  (or a merchant price Midas knows), now and at Fair. It shows on the recipe item's tooltip (*Payoff*, with the days a
+  cooldown recipe needs for it), in the **Payoff** column of Top crafts (with the recipe's price below, or *known*)
+  and in the footer of an item none of your characters here knows yet. Recipes taught by a trainer and enchants (no item
+  to sell) have no payoff.
+- **The tree** – the item sits on the right, its materials fan out to the left, level by level. Every card
+  shows the quantity for one craft, what this step costs in total (big) and per unit (small), **now**
+  (cheapest listing of the newest scan, Fair when nothing is listed) in gold and **Fair** in purple below
+  it, and on its bottom line where it comes from (AH, vendor, CRAFT) and what making it **saves** over
+  buying it (or what it would cost extra). Hover a card for the step in numbers: needed, buy, make, saving.
+- **The field** – the tree sits in its own framed field with a scroll bar on the right and one at the
+  bottom. Drag the field to move the tree, also past its own edges, or use the bars. The mouse wheel zooms around the mouse
+  pointer, **−** / **+** in the field's corner zoom in steps of 10%, and **Fit** shows the whole tree
+  (click again for 100%). A small tree sits in the middle, and a new item opens with the item in view.
+- **Tree or table** – **Tree | Table** in the field's top right corner shows the chain as a table instead: one
+  row per step, indented by level, with what making and what buying it costs (the way Midas counts it is
+  bright), what making saves and what making it to sell would earn, and **Make | Buy** for each material.
+  Your choice counts for this item's tree, table and footer (a gold tag on its card); Top crafts and the
+  tooltips keep the cheapest way, and **Reset choices** drops them. The rows count for the items set in the
+  footer box. The **TOTAL** row under the last step sums it up: MAKE is everything you buy for the craft, BUY
+  the items themselves instead, then the saving, the profit and how many materials you buy.
+- **Shopping at the auction house (with Auctionator)** – right-click a card or a table row: **Search the
+  auction house** takes the amount you need for the items set in the footer box along, and **Search all
+  materials** looks up everything the recipe buys at the auction house in one list, each with its amount
+  (a click on the **TOTAL** row does the same). Without Auctionator the search takes the name alone.
+- **Make or buy** – each material is bought or made from its own materials, whichever is cheaper right now
+  (a green *CRAFT* tag); **+** opens a material's recipe for reference even when buying is cheaper. Off, every
+  material is bought. **Buy unknown** next to it only makes a material when one of your characters knows
+  its recipe; every other material with a price is bought.
+- **Prices** – AH prices from your scans, vendor materials at what a merchant charged you (visit one once;
+  until then a marked estimate from the game data). A card without any price says so, and the totals are
+  flagged as partial.
+- **The footer** – the answer first: **MAKE IT** or **BUY IT** at today's prices and by how much, and what
+  crafting one to sell earns after the 5% AH cut. Next to it the numbers behind that – make, buy, making
+  saves, sell after cut, profit – now (gold) over Fair (purple), every column explained on hover, for as
+  many items as set in the box in its corner (type a number or turn the mouse wheel; 1 = one item). For
+  more than one, the bottom line checks your newest full scan: whether enough of each material you buy is
+  listed, and how far the prices climb when you buy them all. Below it how much the materials you make yourself cut the cost and which of your characters
+  knows the recipe (Midas reads it when you open a profession window); the item's card then has a green frame.
+  A red card marks a step none of your characters on this realm and faction has the recipe for – the item itself or a material made
+  on the way.
+- **Cards** – click a card to put that item at the root, right-click it for the item menu (chart, offer
+  book, your trades, your stock, watchlist).
+- **Side column** – on top the item's other pages as chips (chart, offer book, your trades, your stock,
+  watch), then what the item is **used in** (best profit first), what gear **disenchants into** with
+  the expected value and whether disenchanting, selling or vendoring pays most, and for dust, essences and
+  shards **which disenchants yield them**. Disenchant odds are the known approximate values.
+- **Tooltips** – items carry a *Craft* line (cost now and Fair with the profit), gear a *Disenchant* line,
+  recipe items a *Payoff* line and materials a *Used in* count; Settings > Tooltips > *Craft cost lines* turns them off.
+- **Charts** – the market line shows **Crafted** (what it costs to make now, with its distance to Current)
+  next to Current and Fair. The big chart draws it as a mint line over time: each earlier day priced with
+  that day's materials (on 1D each scan with the materials' prices at that moment), so you see what got cheaper
+  or dearer to make; a point at which a material had no price yet stays empty. The *Crafted* tick box in the
+  window header, left of *Fair*, hides the line. The preview charts of the Watchlist and Trades tabs draw the
+  same line by day; there the same tick box hides it, and Midas remembers both choices apart. Hover the underlined value
+  or the *Craft tree* chip next to the name for a small preview of the tree, click to open it.
+- **Beta switch** – crafting is in beta. **Enable crafting** next to the BETA plaque in the tab (or Settings >
+  *Crafting (beta)*) turns all of it off: the tree, the Crafted price and line in Charts, the tooltip craft
+  lines and the *Craft tree* links. The recipes your characters know keep being recorded meanwhile.
+
+## Trading history & sellability
+The **Trades** tab needs no setup beyond **collecting your auction-house mail**. Whenever your mailbox is open,
+Midas reads the AH mails and records each event into `MidasDB.trade` (account-wide):
+- **sold** – your auction sold (net proceeds = the gold actually in the mail; the AH cut is read from the invoice),
+- **returned** – an auction expired and came back unsold,
+- **bought** – you won an auction (counts against your profit),
+- **outbid** – your bid was refunded (logged, but never counted as profit).
+
+Mail subjects are matched via WoW's own localized strings, so this works in every client language, and each
+physical mail is de-duplicated so re-opening the mailbox never double-counts. Trades are dated by the day
+their mail arrived.
+
+Two more sources join the ledger:
+- **vendor buys** – booked once the gold has left; buys of items you never sell (arrows, drinks) count as
+  own use, not as trading cost,
+- **the player trade window** – items one way and gold the other book as *Trade sell* / *Trade buy* (the gold
+  split over several items by Fair); swaps and gifts are listed without a price, trades with your own
+  characters are transfers and stay out. Trade-window sales count toward your gold, not toward the
+  auction sell-through.
+
+**Sellability** is the sell-through rate over the last 60 days: `sold / (sold + returned)`.
+- **Underpriced** (~all sold) → you probably could have asked for more,
+- **Well priced** (some sold, some returned) → the price was about right,
+- **Overpriced** (~all returned) → it was listed too high.
+
+Items need at least 3 finished auctions in the window before they get a rating. Thresholds live in `Core.lua`
+(`SELL_WINDOW`, `SELL_MIN_N`, `SELL_HOT`, `SELL_COLD`).
+
+**Minimap sell tips:** mouseover the minimap button lists 3–4 items from your **own holdings**
+(bags, bank, mail) whose current price is above **Fair** – sorted by sell score
+(distance above Fair × liquidity × confidence). Bags are read live; bank and mail are remembered
+once you open the respective window.
+
+## Public API (for other addons / TSM)
+Midas exposes its numbers on the global table **`MidasAPI`** (available as soon as the addon
+loads; no embedding needed). Prices are **copper**, odds are fractions (0–1), and every getter
+returns `nil` while Midas has no data for the item (`Has` and `IsWatched` return `false`). `item` accepts an itemID (number or string),
+a full **item link**, or a raw archive key (`gr:...` for suffixed gear).
+
+- `MidasAPI.GetFairPrice(item)` / `GetCurrentPrice(item)` / `GetQuickSellPrice(item)` – the three
+  headline prices. **TradeSkillMaster** can consume them directly as external price sources
+  (e.g. `MidasMarket`, `MidasCurrent`, `MidasQuickSell`) – TSM passes item links, which work as-is.
+- `MidasAPI.GetSellOdds(item, ask)` – estimated chance that ONE 48h auction at `ask` sells
+  (omit `ask` for the current price).
+- `MidasAPI.GetScore(item)` – the opportunity score (for ranking items against each other).
+- `MidasAPI.GetMarketInfo(item)` – one table with fair/current/quick, odds, opportunity score,
+  median/min/max, 7-day floor, liquidity class, avg daily quantity and data depth.
+- `MidasAPI.GetHistory(item, days)` – the daily price series `{day, time, low, qty}`, oldest first.
+- `MidasAPI.GetIntraday(item, hours)` – your own scans of the item `{time, day, low, qty}`, oldest
+  first (a short tail of the last days); `GetServerIntraday(item, hours)` – the same from
+  midasmarket.app (median of all scanners per time bucket, with `from`/`to`). Plain item ids only.
+- `MidasAPI.GetLivePrice(item)` – the newest price the AH showed after your last full scan
+  `{low, qty, time, day, listed, current}`.
+- `MidasAPI.GetMarket()` – this character's auction house (client, region, realm, faction, ruleset);
+  `GetServerInfo()` – the state of the server prices (Midas Companion)
+  `{enabled, app, checked, market, time, itemCount}`; `GetServerHistory(item, days)` – the
+  server's daily prices `{day, time, low, qty}`, oldest first (plain item ids only).
+- `MidasAPI.GetScanState()` – the AH scan right now `{active, kind, frac, label, ahOpen, cooldown}`
+  (`kind` = `"full"`, `"quick"` or `"price"`; `cooldown` = seconds until a full scan is possible,
+  always 0 on the classic AH).
+- `MidasAPI.RequestScan(kind, items)` – start a scan like the Scan button: `"full"` (default),
+  `"quick"` (optionally for a list of up to 500 item ids) or `"price"` (quick and price scans only on
+  the modern AH; `Has("scan.request")` is true on both). It only starts while the AH is open and
+  no scan runs, and returns `true` or `false` plus a reason, checked in this order: `"invalid"`
+  (unknown kind), `"unsupported"` (not possible on this client), `"closed"` (before login or AH
+  closed), `"busy"` (a scan runs or the last one's `SCAN_COMPLETE` / `SCAN_STOPPED` are still
+  due, or the call comes from a `SCAN_STARTED`, `SCAN_PROGRESS`, `SCAN_STOPPED` or
+  `SCAN_COMPLETE` callback – use `C_Timer.After`), `"invalid"` (bad items), `"cooldown"` (full
+  snapshot locked), `"fresh"` (less than 60 s since the last requested scan ended or since the
+  player's own search stopped a scan, less than 10 s since the player searched – modern AH
+  only –, or prices scanned less than a minute ago) and `"empty"`. A refusal never prints to chat; a
+  requested full scan prints one line ("another addon asked for a full scan."). Whether the game
+  lets a full scan start without a key press or click of the player is not confirmed on every
+  client – then the call returns `false, "unsupported"`, or the scan ends with `SCAN_STOPPED` and
+  stores nothing.
+- `MidasAPI.GetWatchlist()` / `IsWatched(item)` – your watchlist with its groups;
+  `GetAlerts()` – your price alerts on this realm.
+- `MidasAPI.GetCraftCost(item)` – what one unit costs to make `{now, fair, complete, spellID, yield}`.
+- `MidasAPI.GetDepth(item)` – the offer book (sell-side depth) of the newest scan `{ts, units, auctions, levels}`;
+  `GetDepthSnapshot()` returns it for every item plus the market (client, region, realm, faction, ruleset).
+- `MidasAPI.GetLastScanRows()` – the rows of the newest price scan `{ts, depth = false, market, items = {[itemID] = {low, qty}}}`;
+  nil once a full scan followed (use `GetDepthSnapshot()` then).
+- `MidasAPI.GetTradeStats(item)` – your own record: sold/expired, sell-through, avg buy,
+  median sell, sales per day, sellability rating.
+- `MidasAPI.GetNetWorth()` – account totals (money/items/auctions, graveyard, per character).
+- `MidasAPI.GetItemKeys()`, `GetLastScanDay()`, `GetLastScanTime()`, `GetVersion()`, `IsReady()`.
+- `MidasAPI.Has(feature)` – check for a feature instead of a version number: `prices`, `history`,
+  `depth`, `scanrows`, `trades`, `networth`, `events`, `import`, `market`, `intraday`, `live`,
+  `server`, `watchlist`, `alerts`, `craftcost`, `ready`, `server.history`, `scan.state`,
+  `scan.request`, `events.scan`, `events.alert`, `events.trade`, `events.ah`, `events.server`,
+  `modules` and `modules.ui` (only while the Midas window is loaded), `tiles` (API version 4: a
+  module's tile on the Start page); unknown names return `false`.
+- `MidasAPI.RegisterCallback(event, fn)` for `"SCAN_COMPLETE"`, `"ANALYSIS_COMPLETE"`,
+  `"IMPORT_COMPLETE"` and `"READY"` (saved data loaded after login; registered later, the callback
+  runs at once) – plus `UnregisterCallback`. Since API version 3 also:
+  `"SCAN_STARTED"` `{kind}`, `"SCAN_PROGRESS"` `{frac, label, kind}` (at most 4 per second),
+  `"SCAN_STOPPED"` `{kind}` (every end of a scan, the last event of it; a stored full or price scan
+  sends `SCAN_COMPLETE` just before), `"PRICE_ALERT"` `{item, price, limit, below}`,
+  `"TRADE_RECORDED"` `{kind, item, name, count, gross, fee, net, src, time, day, realm,
+  faction}` (a new entry of your trade record; realm and faction as in `GetMarket`),
+  `"AH_SHOW"` / `"AH_CLOSED"` `{}` and `"SERVER_PRICES_LOADED"` `{time, itemCount}` (once
+  after `READY`, when server prices for this market are loaded).
+  Their payload is a fresh copy for each delivery (changing it changes nothing in Midas); all
+  callbacks of one delivery share it, so don't change it. A delivery reaches each callback
+  registered when it began and still registered at its turn, once.
+- `MidasAPI.RegisterImportSource(def)` – feed your addon's price history **into** Midas
+  (same contract as the built-in Auctionator/aux sources, see `Import.lua`).
+
+### Modules
+Another addon can add a **module** to Midas with one call, `MidasAPI.RegisterModule(desc)`: a tab
+of its own (behind "More" until the player moves it), options in Settings, entries in Help, `/midas <id>` commands, rows in the
+item menu and the events above. Commands and events work at once, also without the Midas window;
+the window builds the rest when it loads. `Has("modules")` is true whenever Midas runs. A module
+draws its tab with `MidasAPI.UI`, the same widgets the built-in tabs use; it exists only while the
+window (`Midas_UI`) is loaded, `Has("modules.ui")` tells. A module switches the window to a tab or a
+chart only in answer to something the player did (a click, a menu row, a command, a setting it
+changed), never from a callback that only reads or draws; from a timer or frame of its own only
+through the `ui` handed to its `Build`, and only while the player is on that module's tab of the open window. Since API version 4 a module may also bring a **tile** for the Start page
+(`tile = { title, sizes, size, tall, Build(frame, ui), Refresh(frame, width, height) }`, `Has("tiles")`):
+it starts off the page, the player puts it on in the tray or in Settings, its title row names the module
+and opens its tab, and an error shows a card inside the tile. Every callback of a module runs trapped: ten errors stop the module
+for the session (`/midas modules` lists the modules, `/midas modules reset <id>` starts one
+again), Midas itself keeps running. The call returns `true` or `false` plus a fixed word and the
+field it refers to, and never prints to chat. Every field with its limits is listed at the top of
+`API.lua`.
+
+`/midas api` prints the API status in-game; full signatures are documented at the top of `API.lua`.
+
+## Notes
+- **Modern flat UI in the Midas gold theme** – warm dark backgrounds, gold edges, and every
+  price/value line drawn in gold ("what Midas touches turns to gold"); cool blue marks secondary
+  statistics (Floor MA, trimmed days), green/red/purple keep their buy/sell/Fair meaning.
+  Ships with a bundled **Inter** font (folder `Midas_UI\Fonts\`) – keep that folder when copying the
+  addon; if it is missing, Midas automatically falls back to a built-in font.
+- Self-contained: **Auctionator is not required** (any previously imported data stays in the archive).
+- **Realm names are Midas' own** (realm + faction), whether Auctionator is loaded or not. History
+  that older versions stored under Auctionator's realm name moves over at login; if that name is
+  shared with characters of another realm or faction, a chat note names the
+  `/midas realmmerge <old name>` to run instead.
+- **WoW Forever hides the realm** from addons since the hotfix of 20 November 2026. Midas keeps the
+  realm of every character itself (the name the game last gave, else the realm the character is
+  stored under, else the realm of its ruleset you played on last); a new account starts as
+  "Forever <region> <ruleset>".
+  What 1.3.2 stored under an empty realm moves back at login. `/midas market` shows the realm used.
+- Accuracy grows with regular scanning incl. weekends.
+- Data source = only what you scan yourself at the AH.
+- Vendor items are learned automatically whenever you open a merchant (unlimited, gold-only items),
+  and seeded once from Auctionator's vendor cache if that addon is still installed – so they drop out
+  of the picks over time. Check the count with `/midas vendor`.
+
+## Parameters
+All thresholds live in `Core.lua` under `M.C` and mirror the Excel logic
+(`opportunities.py` / `build_full.py`).
