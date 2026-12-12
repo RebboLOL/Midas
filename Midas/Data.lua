@@ -565,7 +565,14 @@ function M.CutSpikes(key, t0, t1, above)
   local list = cutsOf(key, rk, true)
   list[#list + 1] = c
   while #list > CUT_MAX do table.remove(list, 1) end
-  M.DirtyAnalysis()
+  -- the newest full-scan day only moves when a full-scan row of that day went
+  local ldc = M._lastDayCache
+  if ldc and ldc[rk] and c.rows then
+    for day, r in pairs(c.rows) do
+      if day >= ldc[rk] and not r.quick then ldc[rk] = nil; break end
+    end
+  end
+  M.DirtyItems({ key }, "cut")
   M.Print(string.format("%s: removed %d scan%s and %d day%s above %s%s.", M.ItemName and M.ItemName(key) or key,
     done.scans, done.scans == 1 and "" or "s", done.rows, done.rows == 1 and "" or "s", M.MoneyPlain(c.above),
     done.srv > 0 and string.format(", %d server point%s hidden", done.srv, done.srv == 1 and "" or "s") or ""))
@@ -612,6 +619,9 @@ function M.UndoCut(key, i)
         local rec = it[day]
         if not rec then
           it[day] = { low = r.low, qty = r.qty or 0, cur = r.cur, ts = r.ts, quick = r.quick }
+          -- a full-scan day back: raise the newest one instead of the walk
+          local ldc = M._lastDayCache
+          if ldc and ldc[rk] and not r.quick and day > ldc[rk] then ldc[rk] = day end
         else
           if r.low < rec.low then rec.low = r.low end
           if (r.qty or 0) > (rec.qty or 0) then rec.qty = r.qty end
@@ -627,7 +637,7 @@ function M.UndoCut(key, i)
       if type(rec) == "table" and type(v) == "table" and rec.ts == v.ts and rec.cur == v.to then rec.cur = v.cur end
     end
   end
-  M.DirtyAnalysis()
+  M.DirtyItems({ key }, "undo")
   M.Fire("DATA_CHANGED", "prices", true)
   return true
 end
@@ -934,7 +944,8 @@ function M.CommitScan(acc, opts)
   -- dropping it (the next reader would walk the whole archive for it)
   local ldc = M._lastDayCache
   if items > 0 and ldc and ldc[rk] and day > ldc[rk] then ldc[rk] = day end
-  M.DirtyAnalysis(items == 0 or (ldc and ldc[rk]) ~= nil)
+  -- every item again: thousands of rows changed and the realm's live prices went
+  M.DirtyAnalysis(items == 0 or (ldc and ldc[rk]) ~= nil, false, "scan")
   M.Print(string.format("%s stored: %d items, day %s.%s", noDepth and "Price scan" or "Full scan",
     items, M.DayLabel(day), (opts and opts.note) or ""))
   if M.CheckAlerts then M.CheckAlerts() end
@@ -966,10 +977,12 @@ function M.CommitQuick(acc)
   end
   local store = Store()
   local rk = M.RealmKey()
+  local touched = {}
   for itemID, a in pairs(acc) do
     if type(a) == "table" and type(a.low) == "number" and a.low > 0 then
       items = items + 1
       local key = tostring(itemID)
+      touched[#touched + 1] = key
       local low, qty = unitPrice(math.floor(a.low)), a.qty or 0
       local it = store[key]; if not it then it = {}; store[key] = it end
       pushIntra(rk, key, low, qty, now)
@@ -985,7 +998,7 @@ function M.CommitQuick(acc)
     end
   end
   if items == 0 then return 0 end
-  M.DirtyAnalysis(true, true)   -- quick rows never move the newest scan day, only touch today
+  M.DirtyItems(touched, "quick", true)   -- quick rows never move the newest scan day, only touch today
   if M.CheckAlerts then M.CheckAlerts() end
   M.Fire("SCAN_COMMITTED", "quick", day, items, false)
   M.Fire("DATA_CHANGED", "prices", true)
@@ -1028,10 +1041,12 @@ function M.LiveListed(e)
   return (e and e.ts and M.DayOf(e.ts) >= M.LastScanDay()) and true or false
 end
 
-local liveTimer = false
+local liveTimer, liveKeys = false, {}
 local function liveSettled()
   liveTimer = false
-  M.DirtyAnalysis(true, true)   -- live prices stay out of the archive
+  local keys = liveKeys
+  liveKeys = {}
+  M.DirtyItems(keys, "live", true)   -- live prices stay out of the archive
   if M.CheckAlerts then M.CheckAlerts() end
   M.Fire("DATA_CHANGED", "live", true)
 end
@@ -1055,8 +1070,9 @@ function M.ObserveLive(itemID, unit, qty)
   if M._mCache and M._mCache.items then M._mCache.items[key] = nil end
   -- the same price again (an Auctionator scan writes thousands): only its
   -- time moves, no new table and no whole-archive refresh
-  if old and old.p == unit and old.q == qty then old.ts = time(); return end
+  if old and old.p == unit and old.q == qty then old.ts = time(); M.DirtySoft(key); return end
   ls[key] = { p = unit, q = qty, ts = time() }
+  liveKeys[key] = true
   if not liveTimer then
     liveTimer = true
     C_Timer.After(LIVE_SETTLE, liveSettled)
@@ -1383,7 +1399,7 @@ function M.RepairRecipeRows()
   end
   db.config.recipeRowsFixed = 1
   if changed > 0 then
-    M.DirtyAnalysis()
+    M.DirtyAnalysis(false, false, "repair")
     M.Print(string.format("Recipe prices: %d stored prices of %d recipes were the price of the item they teach (an old Quick Scan mix-up) and are corrected.",
       changed, items))
   end
@@ -1486,7 +1502,7 @@ function M.RepairGroupedRows()
     end
   end
   db.config.groupRowsFixed = 1
-  M.DirtyAnalysis()
+  M.DirtyAnalysis(false, false, "repair")
   if M.CheckAlerts then M.CheckAlerts() end   -- alerts fired by a wrong live price re-arm
   if fixed > 0 then
     M.Print(string.format("Prices: put right %d day prices that were read too low from the auction house's item list.", fixed))
@@ -1586,18 +1602,21 @@ end
 -- Sync rows trickle in message by message. A changed item's own numbers update
 -- at once (its metrics entry is dropped); the whole-archive refresh - ranked
 -- lists, craft costs, every other cached item - follows once per burst.
-local syncTimer = false
+local syncTimer, syncKeys = false, {}
 local function syncSettled()
   syncTimer = false
-  M.DirtyAnalysis(true)   -- MergeSharedRows raised the newest scan day itself
+  local keys = syncKeys
+  syncKeys = {}
+  M.DirtyItems(keys, "sync")   -- MergeSharedRows raised the newest scan day itself
 end
 
 function M.MergeSharedRows(day, rows, fromGuild)
   if not M.db or type(rows) ~= "table" then return 0 end
   local store = Store()
   local frac = M.C.SHARE_MIN_FRAC or 0.05
-  local improved = 0
+  local improved, moved = 0, false
   local memo = M._mCache and M._mCache.items
+  local impCut = M.KeepImportedDays and (M.GetScanDay() - M.KeepImportedDays())
   for i = 1, #rows do
     local r = rows[i]
     local key = tostring(r.id)
@@ -1609,10 +1628,14 @@ function M.MergeSharedRows(day, rows, fromGuild)
       if not ref then local nk = next(it); ref = nk and it[nk] end
     end
     -- poison guard: an absurd undercut from outside the guild is dropped;
-    -- a day row a spike repair removed (M.CutBlocksRow) does not come back
+    -- a day row a spike repair removed (M.CutBlocksRow) does not come back;
+    -- a row without a scan time (the other player's import) older than what
+    -- the archive keeps of such rows (M.KeepImportedDays) stays out unless it
+    -- only adds to a scanned row
     local rec0 = it and it[day]
     if not ((not fromGuild) and ref and ref.low and low < ref.low * frac)
-       and not (not rec0 and M.CutBlocksRow(key, day, low)) then
+       and not (not rec0 and M.CutBlocksRow(key, day, low))
+       and not (not r.ts and impCut and day <= impCut and not (rec0 and rec0.ts)) then
       if not it then it = {}; store[key] = it end
       local rec = it[day]
       if not rec then
@@ -1620,6 +1643,7 @@ function M.MergeSharedRows(day, rows, fromGuild)
         if cur and M.CutHides(key, r.ts, cur) then cur = low end
         it[day] = { low = low, qty = r.qty or 0, cur = cur, ts = r.ts }
         improved = improved + 1
+        syncKeys[key] = true
         if memo then memo[key] = nil end
       else
         local ch = false
@@ -1628,26 +1652,31 @@ function M.MergeSharedRows(day, rows, fromGuild)
         if cur and r.ts and r.ts > (rec.ts or 0) and not M.CutHides(key, r.ts, cur) then
           if rec.cur ~= cur then ch = true end
           rec.cur, rec.ts = cur, r.ts
+          -- a newer row time also decides whether a live price is still newer
+          -- (M.FreshLive): the item is worked out again even without a change
+          moved = true
+          if not syncKeys[key] then syncKeys[key] = true; if memo then memo[key] = nil end end
         end
         -- a peer's full scan covered this item on that day: no quick row any more
         if rec.quick then rec.quick = nil; ch = true end
         if ch then
           improved = improved + 1
+          syncKeys[key] = true
           if memo then memo[key] = nil end
         end
       end
     end
   end
   if M.perf then M.perf.sync = M.perf.sync + 1 end
+  if (improved > 0 or moved) and not syncTimer then
+    syncTimer = true
+    C_Timer.After(LIVE_SETTLE, syncSettled)
+  end
   if improved > 0 then
     -- a newer scan day is known at once, without the walk over the archive
     local ldc = M._lastDayCache
     local rk = M.RealmKey()
     if ldc and ldc[rk] and day > ldc[rk] then ldc[rk] = day end
-    if not syncTimer then
-      syncTimer = true
-      C_Timer.After(LIVE_SETTLE, syncSettled)
-    end
     -- price alerts also watch synced prices (debounced; sync rows trickle in)
     if M.CheckAlerts and not M._alertCheck then
       M._alertCheck = true
@@ -1718,12 +1747,15 @@ function M.MergeImport()
   if M.db.config.importStamp == MidasImport.stamp then MidasImport = nil; return end
   local store = Store(MidasImport.realm or M.RealmKey())
   local newItems, rows = 0, 0
+  -- days the archive would not keep without a scan stay out (M.KeepImportedDays)
+  local minDay = M.GetScanDay() - (M.KeepImportedDays and M.KeepImportedDays() or M.C.PRUNE_DAYS)
   for key, days in pairs(MidasImport.items) do
     local it = store[key]
-    if not it then it = {}; store[key] = it; newItems = newItems + 1 end
+    local fresh = not it
+    if fresh then it = {}; store[key] = it; newItems = newItems + 1 end
     for day, lq in pairs(days) do
       local low, qty = lq[1], lq[2] or 0
-      if type(low) == "number" then
+      if type(low) == "number" and (tonumber(day) or minDay + 1) > minDay then
         low = unitPrice(low)
         local cur = it[day]
         if not cur then
@@ -1736,9 +1768,10 @@ function M.MergeImport()
         end
       end
     end
+    if fresh and next(it) == nil then store[key] = nil; newItems = newItems - 1 end
   end
   M.db.config.importStamp = MidasImport.stamp
-  M.DirtyAnalysis()
+  M.DirtyAnalysis(false, false, "import")
   MidasImport = nil   -- free the ~1 MB blob from memory after merging
   M.Print(string.format("Imported shared prices: %d new items, %d day-rows merged.", newItems, rows))
   M.Fire("DATA_CHANGED", "prices", true)
@@ -1761,7 +1794,7 @@ function M.TrimBefore(cutoffDay, stamp)
     end
   end
   if stamp then M.db.config.trimStamp = stamp end
-  M.DirtyAnalysis()
+  M.DirtyAnalysis(false, false, "trim")
   M.Print(string.format("Trimmed %d old daily values (%d items dropped) before %s.", rows, items, M.DayLabel(cutoffDay)))
   M.Fire("DATA_CHANGED", "prices", true)
 end
@@ -1791,7 +1824,7 @@ function M.RepairZeroPrices()
       end
     end
   end
-  if n > 0 then M.DirtyAnalysis() end
+  if n > 0 then M.DirtyAnalysis(false, false, "repair") end
   return n
 end
 
@@ -1853,26 +1886,189 @@ function M.RepairServerPrices()
     if type(per) == "table" then per[rk] = nil end
   end
   if n > 0 then
-    if M.DirtyAnalysis then M.DirtyAnalysis() end
+    if M.DirtyAnalysis then M.DirtyAnalysis(false, false, "repair") end
     M.Print(string.format("Server prices: midasmarket.app mixed RP-PvP and PvP auction houses until 23 November. Cleaned %d daily values of that time - your own scans stay, the corrected prices load again.", n))
   end
   return n
 end
 
--- Remove days older than the horizon
-function M.Prune()
-  local cutoff = M.GetScanDay() - M.C.PRUNE_DAYS
-  local removed = 0
-  for _, store in pairs(M.db.realms) do
-    for key, it in pairs(store) do
-      for day in pairs(it) do
-        if day <= cutoff then it[day] = nil; removed = removed + 1 end
+-- ===== Archive clean-up (1.4.2) =============================================
+-- Every daily value is a table of its own, and the server prices, Auctionator and
+-- aux fill up to 90 days per item: a busy market grows past a million of them -
+-- memory, a slow login and stutter. The clean-up removes, in every market of
+-- M.db.realms (the neutral stores too):
+--   (a) each daily value older than M.KeepDays(),
+--   (b) each daily value without an own scan (no ts) older than M.KeepImportedDays(),
+-- drops items left without a day and counts what stays. It walks the archive a
+-- slice per frame on the import pump (Import.lua M.RunArchiveJob): never next to
+-- an import or the analysis build, and those wait for it in turn.
+-- Rows with a ts count as scans: your own, and a guild mate's scan of the same
+-- market that came over the sync (it carries the scan time) - the archive cannot
+-- tell them apart and both are observed prices. A synced row without a ts is the
+-- other player's import and goes like yours.
+-- Side stores keyed by item stay as they are: intraday tails (MidasDB.intra2,
+-- 8 days, trimmed on the next scan), spike repairs (M.PruneCuts), live prices
+-- (M.PruneLive), names, watchlist and alerts are the user's or keep their own time.
+
+-- "1,018,000"
+function M.CountText(n)
+  local s = string.format("%d", math.floor((tonumber(n) or 0) + 0.5))
+  local neg, digits = s:match("^(%-?)(%d+)$")
+  if not digits then return s end
+  local out = digits:reverse():gsub("(%d%d%d)", "%1,"):reverse()
+  if out:sub(1, 1) == "," then out = out:sub(2) end
+  return neg .. out
+end
+
+-- The walk itself (a coroutine body; yields every M.C.PRUNE_CHUNK daily values).
+-- res: filled in place - removed, removedImp (of them without a scan), dropped
+-- (items left without a day), rows, noScan (what stays, all markets), markets = { [realm] =
+-- { rows, noScan, removed } }, keep, keepImp, at.
+function M.PruneWalk(res)
+  res = res or {}
+  local db = M.db
+  local keep, keepImp = M.KeepDays(), M.KeepImportedDays()
+  local today = M.GetScanDay()
+  local cutAll, cutImp = today - keep, today - keepImp
+  res.keep, res.keepImp, res.today = keep, keepImp, today
+  res.removed, res.removedImp, res.dropped, res.rows, res.noScan = 0, 0, 0, 0, 0
+  res.markets = {}
+  local chunk = (M.C.PRUNE_CHUNK or 20000)
+  local seen = 0
+  local realms = {}
+  for rk, store in pairs(db.realms or {}) do
+    if type(store) == "table" then realms[#realms + 1] = rk end
+  end
+  for _, rk in ipairs(realms) do
+    -- keys of this market in one frame: scans and the sync may add items while
+    -- the walk waits for the next frame, and pairs() across that is undefined
+    local store = db.realms[rk]
+    local keys, n = {}, 0
+    if type(store) == "table" then
+      for key in pairs(store) do n = n + 1; keys[n] = key end
+    end
+    local mk = { rows = 0, noScan = 0, removed = 0 }
+    res.markets[rk] = mk
+    for i = 1, n do
+      store = db.realms[rk]
+      if type(store) ~= "table" then break end      -- the market went (realm merge)
+      local key = keys[i]
+      local it = store[key]
+      if type(it) == "table" then
+        for day, rec in pairs(it) do
+          seen = seen + 1
+          if type(day) == "number" then
+            local scanned = type(rec) == "table" and rec.ts ~= nil
+            if day <= cutAll or (day <= cutImp and not scanned) then
+              it[day] = nil
+              mk.removed = mk.removed + 1
+              if not scanned then res.removedImp = res.removedImp + 1 end
+            else
+              mk.rows = mk.rows + 1
+              if not scanned then mk.noScan = mk.noScan + 1 end
+            end
+          end
+        end
+        if next(it) == nil then store[key] = nil; res.dropped = res.dropped + 1 end
       end
-      if next(it) == nil then store[key] = nil end
+      if seen >= chunk then seen = 0; coroutine.yield() end
+    end
+    res.removed = res.removed + mk.removed
+    res.rows = res.rows + mk.rows
+    res.noScan = res.noScan + mk.noScan
+  end
+  res.at = time()
+  return res
+end
+
+-- the chat line of a clean-up started by hand
+local function pruneSay(res)
+  local what = "older than " .. M.KeepLabel(res.keep)
+  if res.keepImp < res.keep then
+    what = what .. ", prices you did not scan older than " .. M.KeepLabel(res.keepImp)
+  end
+  if res.removed > 0 then
+    M.Print(string.format("Archive cleanup: removed %s daily values (%s). The archive holds %s daily values, %s of them not your own scans.",
+      M.CountText(res.removed), what, M.CountText(res.rows), M.CountText(res.noScan)))
+  else
+    M.Print(string.format("Archive cleanup: nothing %s. The archive holds %s daily values, %s of them not your own scans.",
+      what, M.CountText(res.rows), M.CountText(res.noScan)))
+  end
+end
+
+local function pruneDone(res, quiet)
+  M._pruneRunning = nil
+  M.lastPrune = res   -- the count for the settings row (Settings > Advanced > Archive cleanup)
+  if res.removed > 0 then
+    M.DirtyAnalysis(false, false, "prune")
+    M.Fire("DATA_CHANGED", "prices", true)
+  end
+  -- an analysis asked for while the walk ran starts now
+  if M.EnsureAnalysis then M.EnsureAnalysis() end
+  if not quiet then pruneSay(res) end
+end
+
+-- M.Prune(quiet) -> true when the clean-up runs or waits for its turn, false
+-- without data. quiet: no chat line (the run after the login). The result goes
+-- to M.lastPrune (this session only). One run at a time; while an import
+-- or the analysis build walks the archive it waits.
+function M.Prune(quiet)
+  if not (M.db and type(M.db.realms) == "table") then return false end
+  if M._pruneRunning then
+    if not quiet then M.Print("Archive cleanup: already running.") end
+    return true
+  end
+  M._pruneRunning = true
+  local function start()
+    if not M.db then M._pruneRunning, M._pruneWaiting = nil, nil; return end
+    local res = {}
+    local function body() M.PruneWalk(res) end
+    local function finish(ok, err)
+      if ok then
+        pruneDone(res, quiet)
+      else
+        M._pruneRunning = nil
+        M.Print("Archive cleanup error: " .. tostring(err))
+      end
+    end
+    if M.RunArchiveJob then
+      if not M.RunArchiveJob(body, finish) then
+        -- an import or the analysis walks the archive: try again shortly
+        M._pruneWaiting = true
+        C_Timer.After(1, start)
+        return
+      end
+      M._pruneWaiting = nil
+    else
+      -- no pump (Import.lua missing): one go
+      M._pruneWaiting = nil
+      local co = coroutine.create(body)
+      local ok, err = true, nil
+      while ok and coroutine.status(co) ~= "dead" do ok, err = coroutine.resume(co) end
+      finish(ok, err)
     end
   end
-  M.DirtyAnalysis()
-  M.Print(string.format("Prune: removed %d old daily values (horizon %d days).", removed, M.C.PRUNE_DAYS))
+  start()
+  return true
+end
+
+-- Once per session after the login (Core.lua): waits until the imports of the
+-- login are through, then the same clean-up, silently. Only where Settings keep
+-- less than the default (Keep history under 2 years, or prices you did not scan
+-- kept shorter): by default the archive keeps everything and nothing walks it.
+function M.PruneAuto(tries)
+  if M._pruneAutoDone or not M.db then return end
+  if M.KeepDays() >= (M.C.PRUNE_DAYS or 730) and M.KeepImportedDays() >= M.KeepDays() then
+    M._pruneAutoDone = true
+    return
+  end
+  tries = tonumber(tries) or 0
+  if M._importChain and tries < 150 then
+    C_Timer.After(2, function() M.PruneAuto(tries + 1) end)
+    return
+  end
+  M._pruneAutoDone = true
+  M.Prune(true)
 end
 
 -- Access ---------------------------------------------------------------------
@@ -1898,7 +2094,10 @@ function M.LastScanDay(realm)
       if day > last and not (type(rec) == "table" and rec.quick) then last = day end
     end
   end
-  M._lastDayCache[realm] = last        -- invalidated by M.DirtyAnalysis on any archive change
+  -- writers that only add rows raise the cached day (CommitScan, MergeSharedRows,
+  -- imports, UndoCut); only a writer that removes rows drops it, through
+  -- M.DirtyAnalysis or CutSpikes, and the next reader walks the archive again
+  M._lastDayCache[realm] = last
   return last
 end
 

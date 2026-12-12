@@ -73,9 +73,10 @@ local function RealmHash()
   return realmHash
 end
 
+-- a day the archive keeps (Core.lua M.KeepDays, Settings > Advanced > Archive)
 local function ValidDay(day)
   local today = M.GetScanDay()
-  return day > today - M.C.PRUNE_DAYS and day <= today + 1
+  return day > today - (M.KeepDays and M.KeepDays() or M.C.PRUNE_DAYS) and day <= today + 1
 end
 
 -- scan day as people read it in the log ("Nov 03"), the raw number as fallback
@@ -316,6 +317,18 @@ end
 
 -- ===== backfill: request days we lack, one at a time =========================
 local wantDays, reqCooldown, lastDRx, pendingDay = {}, {}, {}, nil
+-- A day older than what the archive keeps of rows without a scan
+-- (M.KeepImportedDays) shows fewer rows here than at a peer that keeps them: its
+-- imported rows stay out (Data.lua M.MergeSharedRows), so the counts never
+-- match. Such a day is asked for once per session, for the scans in it.
+local oldAsked = {}
+local function oldDayAsk(day)
+  if not M.KeepImportedDays or M.KeepImportedDays() >= (M.KeepDays and M.KeepDays() or M.C.PRUNE_DAYS) then return true end
+  if day > M.GetScanDay() - M.KeepImportedDays() then return true end
+  if oldAsked[day] then return false end
+  oldAsked[day] = true
+  return true
+end
 local reqTicker
 local function RequestNext()
   if pendingDay and GetTime() - (lastDRx[pendingDay] or 0) < 5 then return end
@@ -439,7 +452,7 @@ local function HandleMsg(text, chan, sender, isSelf)
         local lc, lk = e and e.cnt or 0, e and e.ck or 0
         -- day-quality gate: only pull days that look like a real full scan;
         -- thin "orphan" days (a handful of rows) would re-import junk history
-        if cnt >= M.C.SYNC_MIN_ROWS and (cnt > lc or (cnt == lc and ck ~= lk)) then QueueWant(day) end
+        if cnt >= M.C.SYNC_MIN_ROWS and (cnt > lc or (cnt == lc and ck ~= lk)) and oldDayAsk(day) then QueueWant(day) end
         if lc > cnt then iHaveMore = true end
       end
     end

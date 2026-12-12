@@ -73,7 +73,9 @@ M.RegisterImportSource({
     -- that look like the documented shape
     if type(v) ~= "table" or (type(v.h) ~= "table" and type(v.l) ~= "table") then return nil end
     local today = M.GetScanDay()
-    local minDay = today - (M.C.PRUNE_DAYS or 730)
+    -- only days the archive keeps without an own scan (Core.lua M.KeepImportedDays):
+    -- what the clean-up removed does not come back
+    local minDay = today - (M.KeepImportedDays and M.KeepImportedDays() or M.C.PRUNE_DAYS or 730)
     local out, any = {}, false
     local function take(dayStr)
       local d = tonumber(dayStr)
@@ -138,7 +140,7 @@ M.RegisterImportSource({
     local npRaw, dmbRaw, points = rec:match("^([^#]*)#([^#]*)#(.*)$")
     if not npRaw then return nil end
     local today = M.GetScanDay()
-    local minDay = today - (M.C.PRUNE_DAYS or 730)
+    local minDay = today - (M.KeepImportedDays and M.KeepImportedDays() or M.C.PRUNE_DAYS or 730)
     local D0 = M.C.SCAN_DAY_0
     local out, any = {}, false
     local function put(d, low)
@@ -182,6 +184,11 @@ local function runImport(src, handle, fp, force)
                                   -- the AH) and pairs() across frames is UB
   local CHUNK = M.C.IMPORT_CHUNK or 400
   local items, rows = 0, 0
+  local dirty, newest = {}, -1   -- keys this import changed, newest day it added
+  -- imported rows carry no scan time: only the days the archive keeps of such
+  -- rows (Core.lua M.KeepImportedDays) - for every source, also one an addon
+  -- registered through MidasAPI
+  local minDay = M.GetScanDay() - (M.KeepImportedDays and M.KeepImportedDays() or M.C.PRUNE_DAYS or 730)
   for i = 1, #keys do
     local okRow, itemKey, days = pcall(src.Rows, handle, keys[i])
     if okRow and itemKey and days then
@@ -189,12 +196,14 @@ local function runImport(src, handle, fp, force)
       -- ran in between) joins its text key here
       if itemKey ~= keys[i] and store[keys[i]] ~= nil and M.GearKey(keys[i]) == itemKey then
         pcall(M.FoldGearKey, store, keys[i], itemKey)
+        dirty[#dirty + 1] = keys[i]; dirty[#dirty + 1] = itemKey
       end
       local it = store[itemKey]
       if not it then it = {}; store[itemKey] = it end
       local touched = false
       for day, lq in pairs(days) do
         local rec = it[day]
+        local old = type(day) == "number" and day <= minDay
         -- both addons file the neutral AH under the faction's key: a day low
         -- the neutral AH may have set stays out
         local neutral = M.NeutralBlocks and M.NeutralBlocks(itemKey, day, lq[1])
@@ -202,10 +211,14 @@ local function runImport(src, handle, fp, force)
         if not neutral and not rec and M.CutBlocksRow and M.CutBlocksRow(itemKey, day, lq[1]) then
           neutral = true
         end
+        -- a day older than the window: a scanned row may still take the lower
+        -- price, a row without a scan is not made
+        if old and not (rec and rec.ts) then neutral = true end
         if not neutral then
           if not rec then
             it[day] = { low = lq[1], qty = lq[2] }
             rows = rows + 1; touched = true
+            if type(day) == "number" and day > newest then newest = day end
           else
             local ch = false
             if lq[1] < rec.low then rec.low = lq[1]; ch = true end
@@ -214,7 +227,7 @@ local function runImport(src, handle, fp, force)
           end
         end
       end
-      if touched then items = items + 1 end
+      if touched then items = items + 1; dirty[#dirty + 1] = itemKey end
       if next(it) == nil then store[itemKey] = nil end
     end
     if i % CHUNK == 0 then coroutine.yield() end
@@ -226,8 +239,14 @@ local function runImport(src, handle, fp, force)
   local prev = per[M.RealmKey()]
   per[M.RealmKey()] = { fp = fp, at = time(), items = items, rows = rows,
                         totItems = ((prev and prev.totItems) or 0) + items }
+  -- only the items it touched are worked out again; a newer day it added
+  -- raises the cached newest scan day (imported rows are full-scan rows)
+  if dirty[1] then
+    local ldc, rk = M._lastDayCache, M.RealmKey()
+    if ldc and ldc[rk] and newest > ldc[rk] then ldc[rk] = newest end
+    M.DirtyItems(dirty, "import")
+  end
   if rows > 0 then
-    M.DirtyAnalysis()
     local msg = string.format("imported %d items / %d day-rows from %s.", items, rows, src.name)
     if wasEmpty then msg = msg .. "  Open /midas to explore." end
     M.Print(msg)
@@ -245,14 +264,28 @@ local function ensureFrame()
     local job = M._importJob
     if not job then fr:Hide(); return end
     local ok, err = coroutine.resume(job)
+    -- a job of M.RunArchiveJob brings its own end (finish(ok, err))
+    local fin = M._importFinish
     if not ok then
       M._importJob = nil; fr:Hide()
-      M.Print("import error: " .. tostring(err))
+      M._importFinish, M._archiveJob = nil, nil
+      if fin then
+        local okF, errF = pcall(fin, false, err)
+        if not okF then M.Print("archive job error: " .. tostring(errF)) end
+      else
+        M.Print("import error: " .. tostring(err))
+      end
       if M._importNext then local nx = M._importNext; M._importNext = nil; nx() end
     elseif coroutine.status(job) == "dead" then
       M._importJob = nil; fr:Hide()
-      if M.EnsureAnalysis then M.EnsureAnalysis() end   -- suppressed during import
-      M.Fire("DATA_CHANGED", "prices", true)
+      M._importFinish, M._archiveJob = nil, nil
+      if fin then
+        local okF, errF = pcall(fin, true)
+        if not okF then M.Print("archive job error: " .. tostring(errF)) end
+      else
+        if M.EnsureAnalysis then M.EnsureAnalysis() end   -- suppressed during import
+        M.Fire("DATA_CHANGED", "prices", true)
+      end
       if M._importNext then local nx = M._importNext; M._importNext = nil; nx() end
     end
   end)
@@ -260,11 +293,25 @@ local function ensureFrame()
   return fr
 end
 
+-- Another job over the whole archive on this pump (Data.lua M.Prune): it starts
+-- only while neither an import nor the analysis build walks the archive, and
+-- both wait while it runs (EnsureAnalysis sees M._importJob, the import queue
+-- below tries again). fn = coroutine body, finish(ok, err) runs when it ends.
+-- Returns false when the pump is busy - the caller tries again later.
+function M.RunArchiveJob(fn, finish)
+  if not M.db or M._importJob or M._analysisJob then return false end
+  M._importJob = coroutine.create(fn)
+  M._importFinish = finish
+  M._archiveJob = true
+  ensureFrame():Show()
+  return true
+end
+
 -- Walk the queue of available sources SEQUENTIALLY (one coroutine at a time).
 -- Each source: poll Ready() (12 x 5 s, then give up silently this session),
 -- fingerprint early-out, and never start while an analysis build is running.
 local function runNext(q, i, force, tries)
-  if i > #q or not M.db then return end
+  if i > #q or not M.db then M._importChain = nil; return end
   local src = q[i]
   local function nextSource() runNext(q, i + 1, force, 0) end
   local ok, handle = pcall(src.Ready)
@@ -278,6 +325,11 @@ local function runNext(q, i, force, tries)
   end
   local okFp, fp = pcall(src.Fingerprint, handle)
   if not okFp then fp = "err:" .. M.GetScanDay() end
+  -- a shorter window of what is kept belongs in it: keeping more again reads
+  -- the source once more (the import takes only days the archive keeps). With
+  -- the default the fingerprint stays as before, so nothing is read again.
+  local kimp = M.KeepImportedDays and M.KeepImportedDays()
+  if kimp and kimp < (M.C.PRUNE_DAYS or 730) then fp = tostring(fp) .. ":k" .. kimp end
   local per = M.db.config.impSrc and M.db.config.impSrc[src.name]
   local last = per and per[M.RealmKey()]
   if not force and last and last.fp == fp then nextSource(); return end
@@ -285,7 +337,15 @@ local function runNext(q, i, force, tries)
     C_Timer.After(2, function() runNext(q, i, force, tries) end)
     return
   end
-  if M._importJob then return end   -- foreign job (shouldn't happen) -> bail
+  if M._importJob then
+    -- the archive clean-up runs (M.RunArchiveJob): wait for it
+    if M._archiveJob then
+      C_Timer.After(2, function() runNext(q, i, force, tries) end)
+    else
+      M._importChain = nil                  -- foreign job (shouldn't happen) -> bail
+    end
+    return
+  end
   M._importNext = nextSource
   M._importJob = coroutine.create(function() runImport(src, handle, fp, force) end)
   ensureFrame():Show()
@@ -356,14 +416,25 @@ local function foldGearKeys()
   pcall(M.FoldGearRefs)
   db.config.gearKeysFolded = 1
   if moved > 0 then
-    M.DirtyAnalysis()
+    M.DirtyAnalysis(false, false, "gear")
     M.Print(string.format("Gear with a random suffix (of the Eagle, of the Bear ...) carries its full name again: %d price histories put together.", moved))
   end
 end
 
 -- Login entry point AND "/midas import" (force = re-check despite fingerprint).
 function M.ImportExternal(force)
-  if not M.db or M._importJob then return end
+  if not M.db then return end
+  if M._importJob then
+    -- the archive clean-up runs: the import follows it
+    if M._archiveJob then
+      M._importChain = true
+      C_Timer.After(2, function() M.ImportExternal(force) end)
+    end
+    return
+  end
+  -- M._importChain: the imports of this call are under way (Data.lua M.PruneAuto
+  -- waits for them); cleared when the queue is through
+  M._importChain = true
   -- once, ahead of the sources: suffix numbers in the archive become text
   if not (M.db.config and M.db.config.gearKeysFolded) and not M._gearFoldRan then
     M.db.config = M.db.config or {}
@@ -393,6 +464,7 @@ function M.ImportExternal(force)
     if ok and av then q[#q + 1] = sources[i] end
   end
   if #q == 0 then
+    M._importChain = nil
     if force then M.Print("import: no other price-database addon found (Auctionator, aux).") end
     return
   end

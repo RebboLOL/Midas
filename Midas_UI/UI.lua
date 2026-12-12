@@ -1247,6 +1247,15 @@ local function dockHint()
   end
 end
 
+-- the same on every dock's X before it is clicked: how long the dock stays
+-- away and where it is switched off for good (setting = its title in Settings)
+local function dockCloseTip(xb, setting)
+  if not T.HelpTip then return end
+  T.HelpTip(xb, "Hide until your next visit", {
+    "This dock comes back the next time you open the auction house.",
+    "Settings > Auction house > " .. setting .. " turns it off for good." }, "ANCHOR_TOP")
+end
+
 local function ahBookPanel()
   if ahb then return ahb end
   local AH = _G.AuctionFrame or _G.AuctionHouseFrame   -- classic / modern client
@@ -1279,6 +1288,7 @@ local function ahBookPanel()
       ahb:Hide()
       dockHint()
     end)
+    dockCloseTip(xb, "Offer book")
   end
   local hb = CreateFrame("Button", nil, ahb)   -- title block opens the Midas chart
   hb:SetPoint("TOPLEFT", 6, -6); hb:SetPoint("TOPRIGHT", -26, -6); hb:SetHeight(36)
@@ -1496,11 +1506,13 @@ ahbEv:SetScript("OnEvent", function(_, ev, a1)
       end
     end
     M.AHPick(id)   -- slot emptied -> id nil -> hide
+  -- the answer to a search a module announced (MidasAPI.BackgroundSearch: a
+  -- running Live Snipe, its finder) is not the player's pick
   elseif ev == "ITEM_SEARCH_RESULTS_UPDATED" then
     local id = a1 and a1.itemID
-    if id then M.AHPick(id) end
+    if id and not (M.IsBackgroundSearch and M.IsBackgroundSearch(id)) then M.AHPick(id) end
   elseif ev == "COMMODITY_SEARCH_RESULTS_UPDATED" then
-    if type(a1) == "number" then M.AHPick(a1) end
+    if type(a1) == "number" and not (M.IsBackgroundSearch and M.IsBackgroundSearch(a1)) then M.AHPick(a1) end
   end
 end)
 -- classic: clicking a browse row selects it. The whole block only runs where
@@ -1548,6 +1560,7 @@ end
 do
 local ahc                 -- the docked chart, built lazily
 local ahPickID            -- the item the AH picked last (nil: none / slot emptied)
+local ahPickedVisit       -- true once a feeder picked (or emptied) an item this AH visit
 local AHC_W = 420
 local AHC_RANGES = { { key = "1", label = "1D" }, { key = "7", label = "1W" }, { key = "30", label = "1M" },
                      { key = "90", label = "3M" }, { key = "all", label = "All" } }
@@ -1798,6 +1811,7 @@ local function ahChartPanel()
       paintToggles()
       dockHint()
     end)
+    dockCloseTip(xb, "Price chart")
   end
   local hb = CreateFrame("Button", nil, ahc)   -- title block opens the Midas chart
   hb:SetPoint("TOPLEFT", 6, -6); hb:SetPoint("TOPRIGHT", -26, -6); hb:SetHeight(36)
@@ -1900,13 +1914,63 @@ function M.ShowAHChart(id)
   ahChartFill()
 end
 
+-- something to show for the item at this AH (realm + faction): a ladder in the
+-- newest full scan for the book, a price history for the chart
+local function bookHasData(id)
+  local ok, d = pcall(function() return M.GetDepth and M.GetDepth(id) end)
+  return ok and type(d) == "table" and type(d.levels) == "table" and d.levels[1] ~= nil
+end
+local function chartHasData(id)
+  local ok, s = pcall(function() return M.GetSeries and M.GetSeries(tostring(id)) end)
+  return ok and type(s) == "table" and next(s) ~= nil
+end
+
 -- the one place every AH feeder hands its item to: the offer book (unchanged
--- M.ShowAHBook) and the chart beside it. nil (slot emptied) hides both.
+-- M.ShowAHBook) and the chart beside it. nil (slot emptied) hides both. An item
+-- a dock really showed with data is kept in config.ahLastPick: the next AH
+-- visit opens with it (also after /reload or a relog).
 function M.AHPick(id)
   ahPickID = id
+  ahPickedVisit = true
   M.ShowAHBook(id)
   hookBook()
   M.ShowAHChart(id)
+  ahChartPlace()
+  paintToggles()
+  if id == nil then return end
+  local cfg = M.db and M.db.config
+  if type(cfg) ~= "table" then return end
+  local inBook = ahb and ahb:IsShown() and ahb._id == id and bookHasData(id)
+  local inChart = ahc and ahc:IsShown() and ahc._id == id and ahc._hasData
+  if inBook or inChart then cfg.ahLastPick = id end
+end
+
+-- a new AH visit: book and chart show the item they showed last, each only when
+-- switched on, not at a neutral AH and only with data for it here. The AH window
+-- may not exist yet (the modern client loads it on demand): try again shortly.
+-- A pick made meanwhile wins.
+local function ahRestore(try)
+  if ahPickedVisit or not M.AHOpen then return end
+  local cfg = M.db and M.db.config
+  local id = type(cfg) == "table" and tonumber(cfg.ahLastPick) or nil
+  if not id or id <= 0 or id % 1 ~= 0 then return end
+  if not (_G.AuctionFrame or _G.AuctionHouseFrame) then
+    if (try or 0) < 10 and C_Timer and C_Timer.After then
+      C_Timer.After(0.1, function() ahRestore((try or 0) + 1) end)
+    end
+    return
+  end
+  -- switches, the X and a neutral AH: M.ShowAHBook / M.ShowAHChart decide
+  local book, chart = bookHasData(id), chartHasData(id)
+  if not (book or chart) then return end
+  if book then
+    M.ShowAHBook(id)
+    hookBook()
+  end
+  if chart then M.ShowAHChart(id) end
+  if (ahb and ahb:IsShown() and ahb._id == id) or (ahc and ahc:IsShown() and ahc._id == id) then
+    ahPickID = id
+  end
   ahChartPlace()
   paintToggles()
 end
@@ -1963,8 +2027,15 @@ function M.AHChartRedraw(force)
 end
 
 local ahcEv = CreateFrame("Frame")
+M.SafeRegister(ahcEv, "AUCTION_HOUSE_SHOW")
 M.SafeRegister(ahcEv, "AUCTION_HOUSE_CLOSED")
-ahcEv:SetScript("OnEvent", function()
+ahcEv:SetScript("OnEvent", function(_, ev)
+  if ev == "AUCTION_HOUSE_SHOW" then
+    ahPickedVisit = nil
+    -- next frame: the scanners' own handlers set M.AHOpen first
+    if C_Timer and C_Timer.After then C_Timer.After(0, function() ahRestore(0) end) end
+    return
+  end
   ahPickID = nil
   -- the next visit draws afresh (older rows from sync or imports, Crafted line)
   if ahc then ahc:Hide(); ahc._dismissed = nil; ahc._sig = nil; ahc._fp = nil end
@@ -2034,6 +2105,7 @@ local function sellDockPanel(host)
       sdk:Hide()
       dockHint()
     end)
+    dockCloseTip(xb, "Sell helper")
   end
   sdk.empty = T.Text(sdk, T.SIZE.small, "sub")
   sdk.empty:SetPoint("TOPLEFT", 10, -32)
@@ -7730,6 +7802,21 @@ M.NEWS = {
       M.OpenSettings("dlShare")
     end,
   },
+  {
+    id = "snipe-1.4.1", version = "1.4.1", title = "Live Snipe",
+    text = "A new module for WoW Forever, switched off until you switch it on. It watches the item "
+      .. "open in the auction house against a buy limit and a sell limit of yours, and one button "
+      .. "turns to BUY or SELL when the market crosses them. Every purchase and every post stays one "
+      .. "press of yours - the module never buys or posts by itself.",
+    where = "Live Snipe tab  \226\128\186  Switch on   \194\183   Settings  \226\128\186  Live Snipe",
+    preview = "snipe", needs = "snipe",
+    open = function()
+      M.EnsureUI()
+      M.frame:Show()
+      local d = M.TabDesc and M.TabDesc("snipe")
+      if d and d.index then M.SelectTab(d.index) end
+    end,
+  },
 }
 
 -- ===== Get-started tour =====================================================
@@ -8152,6 +8239,38 @@ local function drawGoldTimerPreview(f)
   end
 end
 
+-- tiny Live Snipe dock: the two limits and the one button, armed to BUY;
+-- regions only, like every preview
+local function drawSnipePreview(f)
+  local B, G = C.border, C.green
+  local win = f:CreateTexture(nil, "BORDER")
+  win:SetColorTexture(B[1], B[2], B[3], 1)
+  win:SetPoint("TOPLEFT", 10, -12); win:SetSize(160, 116)
+  local fill = f:CreateTexture(nil, "ARTWORK")
+  fill:SetColorTexture(C.bg1[1], C.bg1[2], C.bg1[3], 1)
+  fill:SetPoint("TOPLEFT", win, "TOPLEFT", 1, -1); fill:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -1, 1)
+  local kick = T.Text(f, T.SIZE.tiny, "muted", T.FONT_SEMI)
+  kick:SetPoint("TOPLEFT", win, "TOPLEFT", 8, -6); kick:SetText("LIVE SNIPE")
+  local st = T.Text(f, T.SIZE.tiny, "green", T.FONT_MED)
+  st:SetPoint("LEFT", kick, "RIGHT", 6, 0); st:SetText("watching")
+  local rows = { { "Buy up to", "2s" }, { "Sell from", "5s" } }
+  for i, r in ipairs(rows) do
+    local y = -24 - (i - 1) * 16
+    local l = T.Text(f, T.SIZE.tiny, "sub", T.FONT_MED); l:SetPoint("TOPLEFT", win, "TOPLEFT", 8, y); l:SetText(r[1])
+    local v = T.Text(f, T.SIZE.tiny, "text", T.FONT_MED); v:SetPoint("TOPRIGHT", win, "TOPRIGHT", -8, y); v:SetText(r[2])
+  end
+  local rim = f:CreateTexture(nil, "ARTWORK", nil, 1)
+  rim:SetColorTexture(G[1], G[2], G[3], 0.85)
+  rim:SetPoint("BOTTOMLEFT", win, "BOTTOMLEFT", 8, 8); rim:SetSize(144, 44)
+  local face = f:CreateTexture(nil, "ARTWORK", nil, 2)
+  face:SetColorTexture(C.bg0[1], C.bg0[2], C.bg0[3], 0.86)
+  face:SetPoint("TOPLEFT", rim, "TOPLEFT", 1, -1); face:SetPoint("BOTTOMRIGHT", rim, "BOTTOMRIGHT", -1, 1)
+  local big = T.Text(f, T.SIZE.body, "green", T.FONT_SEMI)
+  big:SetPoint("TOP", rim, "TOP", 0, -7); big:SetText("BUY")
+  local small = T.Text(f, T.SIZE.tiny, "sub", T.FONT_MED)
+  small:SetPoint("BOTTOM", rim, "BOTTOM", 0, 7); small:SetText("41 for 41s  \194\183  your press")
+end
+
 -- tiny crafting tree: three materials feed one product, each priced now (gold)
 -- over Fair (purple); regions only, like every preview
 local function drawCraftingPreview(f)
@@ -8330,7 +8449,8 @@ local function renderNews(f)
     elseif item.preview == "crafting" then drawCraftingPreview(f.preview)
     elseif item.preview == "links" then drawLinksPreview(f.preview)
     elseif item.preview == "datalink" then drawDatalinkPreview(f.preview)
-    elseif item.preview == "home" then drawHomePreview(f.preview) end
+    elseif item.preview == "home" then drawHomePreview(f.preview)
+    elseif item.preview == "snipe" then drawSnipePreview(f.preview) end
   end
   f.pager:SetText(f._idx .. " / " .. n)
   local multi = n > 1

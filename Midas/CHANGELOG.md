@@ -1,5 +1,17 @@
 # Midas – Changelog
 
+## 1.4.2 – 2026-12-12
+- **Faster with a large archive.** Midas now recalculates only the items that changed instead of the whole market, so new mail, a price update or a sync message cost far less.
+- **Archive: keep less if you like.** Two new settings under Advanced > Archive limit how long Midas keeps prices - your own scans and the ones filled in from the server or other addons; by default everything stays as before, and the clean-up runs by itself at login only once you pick a shorter time.
+- **Live Snipe: the mouse wheel can press the button.** A new option in Settings > Live Snipe makes one notch of the wheel one press on BUY, CONFIRM or SELL while a snipe runs; it is off by default.
+- **Live Snipe: offer book and price chart stay on your item.** The module's own searches no longer move the two docks or the item remembered for your next visit; other addons can announce such searches with MidasAPI.BackgroundSearch.
+- **Crafting: recipes match the current game version.** Bags, two cooking recipes and the SAF-T engineering recipes on WoW Forever use the materials the game asks for now.
+
+## 1.4.1 – 2026-12-11
+- **New module: Live Snipe (WoW Forever), switched off by default.** It watches one item at the auction house against your buy and sell limit and turns one button to BUY or SELL - every purchase and every post stays one press of yours; switch it on in Settings > Live Snipe or on its tab, and restart the game once after updating, as it comes as a fifth folder.
+- **Auction house: offer book and price chart are back when you open it.** Both docks show the item they showed last as soon as the auction house opens, instead of waiting for your first pick.
+- **Auction house: the x of a dock says what it does.** Its tooltip tells that the dock returns with your next visit and where Settings turns it off for good.
+
 ## 1.4.0 – 2026-12-10
 - **Midas now installs as four folders.** Midas (scans and prices), Midas_UI (the window), Midas_Ledger and Midas_Crafting come in one download, and a folder switched off in the addon list runs Midas without that part; restart the game once after updating, as /reload does not load the new folders. Old files in the Midas folder can stay - they are not loaded.
 - **Auction house: Midas Scan without the window.** With Midas_UI switched off, the scan button and the slash commands keep recording prices, and /midas scanbtn unlocks the button for dragging or hides it.

@@ -429,19 +429,25 @@ end
 function M.Metrics(series, key)
   -- memo: v3 metrics are not cheap (two window scans, a sort, odds maths), and some
   -- UI paths ask for many items in one frame. Results are pure functions of the
-  -- archive + trade log, both of which bump _analysisGen via M.DirtyAnalysis -- so
-  -- one generation-stamped cache makes every repeat call free. `false` = "no data".
+  -- archive, the live prices and the trade log: every writer drops the entries it
+  -- touched (M.DirtyItems, Core.lua) or the whole memo (M.DirtyAnalysis); an
+  -- entry whose liquidity class's sell-odds anchor moved since (M.DirtyClasses
+  -- counts M._classGen up) is worked out again; a new scan day (the trade
+  -- windows count from today) or another market starts a fresh memo.
+  -- `false` = "no data".
   local memo
   if key then
     memo = M._mCache
-    if not (memo and memo.gen == (M._analysisGen or 0)) then
-      memo = { gen = M._analysisGen or 0, items = {} }
+    local today, realm = M.GetScanDay(), M.RealmKey()
+    if not (memo and memo.day == today and memo.realm == realm) then
+      memo = { gen = M._analysisGen or 0, day = today, realm = realm, items = {} }
       M._mCache = memo
     end
     local hit = memo.items[key]
     if hit ~= nil then
       if hit == false then return nil end
-      return hit
+      local cg = M._classGen
+      if hit._cg == ((cg and cg[hit.liqLabel]) or 0) then return hit end
     end
   end
   local days, lastDay, avgQty = quickScan(series)
@@ -549,6 +555,7 @@ function M.Metrics(series, key)
     margin = margin, liq = liq, conf = conf, score = score,
     cur = cur, delta = (fair > 0) and (cur / fair - 1) or 0,
     liveTs = live and live.ts or nil, liveQty = live and live.q or nil,
+    _cg = (M._classGen and M._classGen[liqLabel]) or 0,   -- class anchor counter it was built with
   }
   if memo then memo.items[key] = m end
   return m
@@ -657,66 +664,236 @@ local CHUNK = M.C.ANALYSIS_CHUNK or 300
 local SLICE_MS = M.C.ANALYSIS_SLICE_MS or 6
 local SLICE_CHECK = 25   -- items between two clock reads
 
--- One chunked pass over the archive -> ranked list (Opportunities) + Top Picks.
+-- One build: the ranked list (Opportunities), Top Picks and the browse list.
+--
+-- STEP BY STEP: what a build worked out per item stays in RAM (M._anState, never
+-- in the SavedVariables) and the next build redoes only the items a writer marked
+-- (M.DirtyItems / M.DirtyClasses, Core.lua; the dependencies are listed there).
+-- Every item again on: the first build, M.DirtyAnalysis (M._anFull), another
+-- realm, a new scan day, or a stale mark that named no items. Every long loop
+-- runs in slices - the lists are put together again from the kept entries and
+-- swapped in at the end; a published list is never changed afterwards. Equal
+-- scores and deltas sort by item key, so a step-by-step build and a build from
+-- scratch give the same order.
+--
+-- M._anState = {
+--   realm, day,
+--   E      = { [key] = entry }  the entry of the browse list: key, m (the full
+--            metrics, else a thin shell), _f (newest full-scan day of the item),
+--            _rent (its entry of the ranked list), _pk (its Top Picks record)
+--   list   = the browse list (published as M._analysis.all)
+--   last   = the newest full-scan day of the realm (the highest _f)
+--   cands  = { [key] = entry }  Top Picks candidates (before the newest-day test)
+--   pend   = { [key] = true }   item info not loaded yet: asked again next build
+--   idKeys = { [id] = { [key] = true } }  variant keys of an item id (M._anIdKeys)
+--   ranked = the last ranked list (sorted)
+-- }
+local function rankBefore(a, b)
+  local sa, sb = a.m.score, b.m.score
+  if sa ~= sb then return sa > sb end
+  return a.key < b.key
+end
+local function buyBefore(a, b)
+  if a.delta ~= b.delta then return a.delta < b.delta end
+  return a.key < b.key
+end
+local function sellBefore(a, b)
+  if a.delta ~= b.delta then return a.delta > b.delta end
+  return a.key < b.key
+end
+
+-- Sort in slices: blocks of SORT_BLOCK sorted one by one, then merged pair by
+-- pair; tick(n) after every block and every element merged. `less` is a strict
+-- total order (ties broken by the key), so the result is the one order a single
+-- table.sort of the whole array gives.
+local SORT_BLOCK = 256
+local function sliceSort(a, less, tick)
+  local n = #a
+  if n <= SORT_BLOCK then table.sort(a, less); return a end
+  local src = {}
+  for lo = 1, n, SORT_BLOCK do
+    local blk, bn = {}, 0
+    for k = lo, math.min(lo + SORT_BLOCK - 1, n) do bn = bn + 1; blk[bn] = a[k] end
+    table.sort(blk, less)
+    for k = 1, bn do src[lo + k - 1] = blk[k] end
+    tick(SORT_BLOCK)
+  end
+  local width = SORT_BLOCK
+  while width < n do
+    local dst = {}
+    for lo = 1, n, 2 * width do
+      local mid = math.min(lo + width, n + 1)
+      local hi = math.min(lo + 2 * width, n + 1)
+      local i, j, k = lo, mid, lo
+      while i < mid and j < hi do
+        if less(src[j], src[i]) then dst[k] = src[j]; j = j + 1 else dst[k] = src[i]; i = i + 1 end
+        k = k + 1; tick(1)
+      end
+      while i < mid do dst[k] = src[i]; i = i + 1; k = k + 1; tick(1) end
+      while j < hi do dst[k] = src[j]; j = j + 1; k = k + 1; tick(1) end
+    end
+    src = dst
+    width = width * 2
+  end
+  return src
+end
+
 local function runAnalysis()
   local C = M.C
   local clock = rawget(_G, "debugprofilestop")
   local sliceAt = clock and clock()
   local genAtStart = M._analysisGen or 0
   local realm = M.RealmKey()
+  local today = M.GetScanDay()
   local store = M.IterItems(realm)
+  local S = M._anState
+  local dirty, soft, classes = M._anDirty, M._anSoft, M._anClasses
+  local full = M._anFull or not S or S.realm ~= realm or S.day ~= today
+               or not (M._analysis and M._analysis.ready)
+               or (dirty == nil and soft == nil and classes == nil)   -- stale, but no items named
+  M._anDirty, M._anSoft, M._anFull, M._anClasses = nil, nil, nil, nil
+  if full then
+    S = { realm = realm, day = today, E = {}, list = {}, last = -1, cands = {},
+          pend = {}, idKeys = {}, ranked = {} }
+  end
+  -- published at once: a writer marking items while this build runs finds the
+  -- ones already done (the variants of M.DirtyItems)
+  M._anState, M._anIdKeys = S, S.idKeys
+  local E, cands, pend, idKeys = S.E, S.cands, S.pend, S.idKeys
+  -- the newest full-scan day: raised along the way; an item that held it and
+  -- lost it sends the build once over the list for the new one
+  local last, recount = S.last, false
+
+  -- long loops: a clock check every LIST_CHECK steps (tick(n) counts n steps)
+  local LIST_CHECK, step, nextAt, checks = 500, 0, 500, 0
+  local function tick(w)
+    step = step + (w or 1)
+    if step < nextAt then return end
+    nextAt = step + LIST_CHECK
+    if clock then
+      if clock() - sliceAt >= SLICE_MS then coroutine.yield(); sliceAt = clock() end
+    else
+      checks = checks + 1
+      if checks % 8 == 0 then coroutine.yield() end
+    end
+  end
+
   -- Snapshot the key list in ONE synchronous pass (no yield): iterating the live
   -- store across frames is unsafe -- a sync merge may insert new items between
   -- chunks, and adding keys during a pairs() traversal is undefined behavior in
-  -- Lua. O(#items) appends are cheap; the per-item work below re-reads the series
-  -- fresh (one item is always processed within a single frame, so its day-table
-  -- cannot mutate mid-iteration).
-  local keys, kn = {}, 0
-  for key in pairs(store) do kn = kn + 1; keys[kn] = key end
+  -- Lua. The per-item work below re-reads the series fresh (one item is always
+  -- processed within a single frame, so its day-table cannot mutate mid-iteration).
+  -- A full build gives the walk a slice of its own.
+  local keys, kn, work = {}, 0, nil
+  if full then
+    for key in pairs(store) do kn = kn + 1; keys[kn] = key end
+    coroutine.yield()
+    sliceAt = clock and clock()
+  else
+    work = {}
+    for _, set in ipairs({ dirty or {}, soft or {}, pend }) do
+      for key in pairs(set) do
+        if not work[key] then kn = kn + 1; keys[kn] = key; work[key] = true end
+      end
+    end
+    if classes then
+      -- the items of these liquidity classes: their sell-odds anchor moved
+      -- (the published list does not change while this build runs)
+      local old = S.list
+      for i = 1, #old do
+        local e = old[i]
+        local lbl = e.m.liqLabel
+        if lbl and classes[lbl] and not work[e.key] then kn = kn + 1; keys[kn] = e.key; work[e.key] = true end
+        tick()
+      end
+    end
+  end
   local prog = { done = 0, total = kn }   -- the start page counts along (M.AnalysisProgress)
   M._analysisProgress = prog
-  local ranked, cand, all = {}, {}, {}
-  local maxDay = -1
+  local P = M.perf
+  if P then
+    if full then P.full = P.full + 1 else P.part = P.part + 1 end
+    P.items = P.items + kn
+  end
+
+  local newRanked, nr = {}, 0
+  local added, na, gone = {}, 0, nil
   for i = 1, kn do
     local key = keys[i]
+    local e = E[key]
+    local was = e and e._f
     local series = store[key]
-    if series then
-      local days, lastDay, avgQty = quickScan(series)    -- cheap gate before full Metrics
-      if lastDay > maxDay then
-        -- the newest scan day is a FULL scan's day (like M.LastScanDay): a row
-        -- only a quick scan wrote must not make every other item "not listed"
-        local full = lastDay
-        local lr = series[lastDay]
-        if lr and lr.quick then
-          full = -1
-          for d, v in pairs(series) do
-            if v.low and not v.quick and d > full then full = d end
-          end
-        end
-        if full > maxDay then maxDay = full end
+    local days, lastDay, avgQty = 0, -1, 0
+    if series then days, lastDay, avgQty = quickScan(series) end   -- cheap gate before full Metrics
+    if days == 0 then
+      if e then
+        -- gone from the archive: out of the browse list
+        E[key], cands[key] = nil, nil
+        gone = gone or {}
+        gone[key] = true
+        if was == last then recount = true end
       end
-      local m
+      pend[key] = nil
+    else
+      -- the newest FULL scan day (like M.LastScanDay): a row only a quick scan
+      -- wrote must not make every other item "not listed"
+      local fullDay = lastDay
+      local lr = series[lastDay]
+      if lr and lr.quick then
+        fullDay = -1
+        for d, v in pairs(series) do
+          if v.low and not v.quick and d > fullDay then fullDay = d end
+        end
+      end
+      local m, rk, cd, tp
       if days >= C.MIN_DAYS and avgQty >= C.RANK_MIN_QTY then
         m = M.Metrics(series, key)
-        if m and m.buy >= C.RANK_MIN_PRICE and m.margin > 0 then
-          ranked[#ranked + 1] = { key = key, m = m }
-        end
+        rk = m and m.buy >= C.RANK_MIN_PRICE and m.margin > 0
         -- Top-Picks candidate: qty >= PICK_MIN_QTY (>= RANK_MIN_QTY, so m is already
-        -- computed); the latest-scan-day test is applied after the pass, once maxDay is known.
-        if m and avgQty >= C.PICK_MIN_QTY and m.fair >= C.PICK_MIN_PRICE
-           and (not C.PICK_TRADEABLE_ONLY or M.IsTradeable(key) == true) then
-          cand[#cand + 1] = { key = key, m = m, lastDay = lastDay }
+        -- computed); the latest-scan-day test is applied after the pass, once the
+        -- newest day is known.
+        if m and avgQty >= C.PICK_MIN_QTY and m.fair >= C.PICK_MIN_PRICE then
+          if not C.PICK_TRADEABLE_ONLY then cd = true
+          else
+            local t = M.IsTradeable(key)
+            cd = (t == true)
+            tp = (t == nil)               -- item info still loading: ask again next build
+          end
         end
       end
       -- browse list ("all items" view): full metrics where the ranking computed
       -- them, otherwise a thin shell (fair/score render as "-"). RAM only.
-      if days > 0 then
-        if not m then
-          local le = series[lastDay]
-          m = { cur = le and (le.cur or le.low), days = days, avgQty = avgQty, lastDay = lastDay }
-        end
-        all[#all + 1] = { key = key, m = m }
+      local em = m
+      if not em then
+        local le = series[lastDay]
+        em = { cur = le and (le.cur or le.low), days = days, avgQty = avgQty, lastDay = lastDay }
       end
+      if e then
+        e.m, e._f, e._pk = em, fullDay, nil
+      else
+        e = { key = key, m = em, _f = fullDay }
+        E[key] = e
+        na = na + 1; added[na] = e
+        if not tonumber(key) then
+          local id = tonumber(key:match("^gr?:(%d+)"))   -- BaseID of a gear key
+          if id then
+            local vk = idKeys[id]
+            if not vk then vk = {}; idKeys[id] = vk end
+            vk[key] = true
+          end
+        end
+      end
+      if fullDay > last then last = fullDay; recount = false
+      elseif was == last and fullDay < last then recount = true end
+      if rk then
+        local r = e._rent
+        if not (r and r.m == m) then r = { key = key, m = m }; e._rent = r end
+        nr = nr + 1; newRanked[nr] = r
+      else
+        e._rent = nil
+      end
+      if cd then cands[key] = e else cands[key] = nil end
+      if tp then pend[key] = true else pend[key] = nil end
     end
     if clock then
       if i % SLICE_CHECK == 0 and clock() - sliceAt >= SLICE_MS then
@@ -729,27 +906,86 @@ local function runAnalysis()
       coroutine.yield()
     end
   end
-  -- Finalize Top Picks: only items on the newest scan day, with a real move.
-  local last = maxDay
-  local buys, sells = {}, {}
-  for i = 1, #cand do
-    local p = cand[i]
-    if p.lastDay >= last then   -- seen in the newest full scan, or by a quick scan since
-      local m = p.m
-      if math.abs(m.cur - m.fair) >= C.PICK_MIN_MOVE then
-        local rec = { key = p.key, cur = m.cur, fair = m.fair, delta = m.delta,
-                      qty = math.floor(m.avgQty + 0.5), days = m.days,
-                      liqLabel = m.liqLabel, speed = m.speed, quick = m.quick }
-        if m.delta <= -C.PICK_DELTA then buys[#buys + 1] = rec
-        elseif m.delta >= C.PICK_DELTA then sells[#sells + 1] = rec end
+  prog.done = kn
+
+  -- the browse list: a new table each build (the window caches its sorted view
+  -- per list), the kept entries in their order and the new ones behind them
+  local list
+  if full then
+    list = added
+  else
+    list = {}
+    local old, n = S.list, 0
+    for i = 1, #old do
+      local e = old[i]
+      if not (gone and gone[e.key]) then
+        n = n + 1; list[n] = e
+        -- names and categories the client had not loaded at the last build
+        -- (UI.lua keeps them on the entry while sorting)
+        local nm = e._nm
+        if nm and nm:byte(1) == 105 and nm:sub(1, 6) == "item #" then e._nm = nil end
+        if e._ct == "" then e._ct = nil end
       end
+      tick()
+    end
+    for i = 1, na do n = n + 1; list[n] = added[i] end
+  end
+  S.list = list
+
+  -- the newest full scan day of the realm
+  if recount then
+    last = -1
+    for i = 1, #list do
+      local f = list[i]._f
+      if f > last then last = f end
+      tick()
     end
   end
-  table.sort(ranked, function(a, b) return a.m.score > b.m.score end)
-  table.sort(buys,  function(a, b) return a.delta < b.delta end)
-  table.sort(sells, function(a, b) return a.delta > b.delta end)
+  S.last = last
+
+  -- ranked: the kept part of the last list (already in order) merged with the
+  -- items done now
+  newRanked = sliceSort(newRanked, rankBefore, tick)
+  local ranked
+  if full then
+    ranked = newRanked
+  else
+    local old, rn, j = S.ranked, 0, 1
+    ranked = {}
+    for i = 1, #old do
+      local r = old[i]
+      if not work[r.key] then
+        while j <= nr and rankBefore(newRanked[j], r) do rn = rn + 1; ranked[rn] = newRanked[j]; j = j + 1 end
+        rn = rn + 1; ranked[rn] = r
+      end
+      tick()
+    end
+    while j <= nr do rn = rn + 1; ranked[rn] = newRanked[j]; j = j + 1 end
+  end
+  S.ranked = ranked
+
+  -- Finalize Top Picks: only items on the newest scan day, with a real move.
+  local buys, sells = {}, {}
+  for key, e in pairs(cands) do   -- only this build changes cands
+    local m = e.m
+    if m.lastDay >= last and math.abs(m.cur - m.fair) >= C.PICK_MIN_MOVE then   -- seen in the newest full scan, or by a quick scan since
+      local p = e._pk
+      if not p then
+        p = { key = key, cur = m.cur, fair = m.fair, delta = m.delta,
+              qty = math.floor(m.avgQty + 0.5), days = m.days,
+              liqLabel = m.liqLabel, speed = m.speed, quick = m.quick }
+        e._pk = p
+      end
+      if m.delta <= -C.PICK_DELTA then buys[#buys + 1] = p
+      elseif m.delta >= C.PICK_DELTA then sells[#sells + 1] = p end
+    end
+    tick()
+  end
+  buys = sliceSort(buys, buyBefore, tick)
+  sells = sliceSort(sells, sellBefore, tick)
   -- ALWAYS publish (a near-fresh result beats an empty tab). If the archive moved
   -- while we built, stay marked stale so the driver schedules ONE follow-up pass.
+  local all = list
   M._analysis = { ready = true, ranked = ranked, buys = buys, sells = sells, all = all, last = last }
   M._analysisStale = (M._analysisGen or 0) ~= genAtStart
   if not M._analysisStale then
@@ -769,6 +1005,8 @@ end
 function M.EnsureAnalysis()
   if M._importJob then return end                          -- foreign import is writing the
                                                            -- store: no pairs() walks now
+  if M._pruneWaiting then return end                       -- the archive clean-up goes first
+                                                           -- (Data.lua M.Prune), then this
   if M._analysisJob then return end                        -- already building
   if M._analysis and not M._analysisStale then return end  -- fresh, nothing to do
   M._analysisJob = coroutine.create(runAnalysis)

@@ -1,6 +1,6 @@
 -- Midas – Core: namespace, constants, helpers, events, slash, init
 local ADDON, M = ...
-M.version = "1.4.0"
+M.version = "1.4.2"
 -- Folders of this Midas that may share the namespace. A folder gets M only
 -- with the same version stamp: an old Midas_UI next to a new base stays off
 -- instead of half-working. Asking again gives M again. A module folder (true
@@ -25,20 +25,32 @@ M.DISCORD_URL = "https://discord.gg/CfZgeyxAn5"
 
 -- "/midas perf": what Midas did in the background over 15 seconds. The modules
 -- only count (tooltip rebuilds, chart draws, analysis builds, sync merges).
-M.perf = { tip = 0, tipMs = 0, build = 0, chart = 0, runs = 0, runMs = 0, sync = 0 }
+-- runs = finished analysis builds (full: every item, part: the changed ones),
+-- items = items a build worked out again, why = what asked for a rebuild
+-- (M.DirtyAnalysis / M.DirtyItems, one count per call and reason).
+M.perf = { tip = 0, tipMs = 0, build = 0, chart = 0, runs = 0, runMs = 0, sync = 0,
+           full = 0, part = 0, items = 0, why = {} }
 function M.PerfReport()
   if M._perfRun then M.Print("perf: already measuring.") return end
   M._perfRun = true
-  local secs, P, was = 15, M.perf, {}
-  for k, v in pairs(P) do was[k] = v end
+  local secs, P, was, wasWhy = 15, M.perf, {}, {}
+  for k, v in pairs(P) do if type(v) == "number" then was[k] = v end end
+  for k, v in pairs(P.why) do wasWhy[k] = v end
   M.Print("perf: measuring for " .. secs .. " seconds - hover a few items now.")
   C_Timer.After(secs, function()
     M._perfRun = nil
     local function d(k) return P[k] - was[k] end
     M.Print(string.format("perf: item tooltips rebuilt %d times (%.1f per second), Midas lines built %d times, chart drawn %d times, %.1f ms in total",
       d("tip"), d("tip") / secs, d("build"), d("chart"), d("tipMs")))
-    M.Print(string.format("perf: market analysis rebuilt %d times (%.0f ms), sync messages merged %d, frame rate now %.0f",
-      d("runs"), d("runMs"), d("sync"), (GetFramerate and GetFramerate()) or 0))
+    M.Print(string.format("perf: market analysis rebuilt %d times (%d full, %d partial, %d items recalculated, %.0f ms), sync messages merged %d, frame rate now %.0f",
+      d("runs"), d("full"), d("part"), d("items"), d("runMs"), d("sync"), (GetFramerate and GetFramerate()) or 0))
+    local why = {}
+    for k, v in pairs(P.why) do
+      local n = v - (wasWhy[k] or 0)
+      if n > 0 then why[#why + 1] = k .. " " .. n end
+    end
+    table.sort(why)
+    M.Print("perf: changes " .. (why[1] and table.concat(why, ", ") or "none"))
   end)
 end
 
@@ -95,7 +107,8 @@ M.C = {
   RANK_MIN_QTY   = 5,
   RANK_MIN_PRICE = 100,   -- 0.01g
   RANK_TOP       = 100,
-  PRUNE_DAYS     = 730,   -- history horizon
+  PRUNE_DAYS     = 730,   -- history horizon: the default of "Keep history" (M.KeepDays)
+  PRUNE_CHUNK    = 20000, -- daily values the archive clean-up looks at per frame (Data.lua M.Prune)
   -- Trades / sellability (mail-based)
   SELL_WINDOW    = 60,    -- rolling days used for the sellability rating
   SELL_MIN_N     = 3,     -- min sold+returned auctions before we rate an item
@@ -115,7 +128,38 @@ M.C = {
   TRADE_LOG_DAYS = 75,    -- trade-mail log retention: full SELL_WINDOW (60d) + slack
 }
 
-local WD = { "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
+-- How long the price archive keeps a daily value (Settings > Advanced > Archive).
+-- config.keepDays: 365, 180, 90 or 60 days; nil = PRUNE_DAYS (2 years).
+-- config.keepImported: a daily value without an own scan (no ts: the server prices
+-- of the companion app, Auctionator, aux and other imports) goes after 90, 30 or
+-- 14 days; nil = as long as the rest. Any other value in the SavedVariables reads
+-- as the default. Every window over the archive asks these two: the imports, the
+-- guild sync and the clean-up (Data.lua M.Prune).
+M.KEEP_DAYS = { 730, 365, 180, 90, 60 }
+M.KEEP_IMPORTED = { 90, 30, 14 }
+local function keepOf(v, list)
+  for _, x in ipairs(list) do if v == x then return x end end
+  return nil
+end
+function M.KeepDays()
+  local c = M.db and M.db.config
+  return (type(c) == "table" and keepOf(c.keepDays, M.KEEP_DAYS)) or M.C.PRUNE_DAYS
+end
+-- never longer than KeepDays: a row without a scan does not outlive the rest
+function M.KeepImportedDays()
+  local keep = M.KeepDays()
+  local c = M.db and M.db.config
+  local imp = type(c) == "table" and keepOf(c.keepImported, M.KEEP_IMPORTED)
+  if imp and imp < keep then return imp end
+  return keep
+end
+-- "2 years", "6 months", "14 days" (settings, chat lines)
+local KEEP_LABEL = { [730] = "2 years", [365] = "1 year", [180] = "6 months", [90] = "3 months", [60] = "2 months" }
+function M.KeepLabel(days)
+  return KEEP_LABEL[days] or (tostring(days) .. " days")
+end
+
+local WD ={ "Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun" }
 M.WD = WD
 
 -- Output ---------------------------------------------------------------------
@@ -489,14 +533,136 @@ end
 -- pastSame: the change left every earlier day's row alone (live prices, quick
 -- rows of today), so what was built from past days only - the Crafted line's
 -- day costs (Crafting.lua M.CraftCostOn) - stays valid; M._pastGen counts the rest.
-function M.DirtyAnalysis(keepLastDay, pastSame)
+-- why: a short word for /midas perf ("scan", "sync", ...), "all" when not given.
+--
+-- This is the "everything" path: the next build works out every item again.
+-- A change that touches known items goes through M.DirtyItems instead (below),
+-- and the next build only redoes those. Which writer takes which path:
+--   every item     own full / price scan (CommitScan: thousands of rows and the
+--                  live prices of the realm go), archive clean-up (Prune), the
+--                  one-off repairs, MergeImport, TrimBefore, the realm merge, the
+--                  gear-key move, RepairTrades, SeedVendor, the Fair settings,
+--                  the scan day rolling over, a trade log whose window moved
+--   some items     quick scan, live prices, sync merges, foreign imports, spike
+--                  cut and undo, new trade mail (its item ids, and the classes
+--                  of the sell-odds curve it fed: M.DirtyClasses), vendor prices
+--                  seen at a merchant, trade-window and vendor buys
+function M.DirtyAnalysis(keepLastDay, pastSame, why)
   M._analysisStale = true   -- keep M._analysis on screen until the rebuild lands
+  M._anFull       = true    -- the next build redoes every item (Logic.lua)
+  M._anDirty      = nil
+  M._anSoft       = nil
+  M._anClasses    = nil
   M._rankCache    = nil
   if not keepLastDay then M._lastDayCache = nil end
   M._curveAnchor  = nil   -- sell-odds class anchors (Logic.lua) depend on trade data
-  M._mCache       = nil   -- per-item metrics memo (Logic.lua), generation-stamped
+  M._mCache       = nil   -- per-item metrics memo (Logic.lua)
   M._analysisGen  = (M._analysisGen or 0) + 1
   if not pastSame then M._pastGen = (M._pastGen or 0) + 1 end
+  local P = M.perf
+  if P then local w = (type(why) == "string") and why or "all"; P.why[w] = (P.why[w] or 0) + 1 end
+end
+
+-- What one item's numbers (M.Metrics and its place in the lists) read, so what
+-- has to mark it here when it changes:
+--   its own daily rows ...... Floor7, DemandBase (FAIR_* constants and the Fair
+--                             half-life setting: those go through DirtyAnalysis)
+--   its live price .......... M.FreshLive (MidasDB.live, when newer than its rows)
+--   its trade outcomes ...... M.OutcomeCounts / M.RealizedSell by item id; the
+--                             realized ratio also reads Floor7 of the plain id's
+--                             rows, sales per day the oldest day of the log
+--   the class anchor ........ sell-odds counters of its liquidity class
+--                             (M.CurveNote) -> M.DirtyClasses
+--   Top Picks only .......... M.IsTradeable: item info and M.VendorPins (vendor
+--                             price + Fair of the plain id)
+--   today ................... the trade windows: a new scan day rebuilds all
+-- A plain item id passes the mark on to its variants (gear "gr:id:..." keys),
+-- which read its rows through VendorPins and the realized ratio.
+-- keys: array of keys or set (key -> true). deep: the variants' own numbers
+-- changed as well (trade outcomes by id), not only their Top Picks check.
+-- pastSame as for DirtyAnalysis. Nothing in the analysis is thrown away: the
+-- last lists stay on screen and the next build redoes just these items.
+function M.DirtyItems(keys, why, pastSame, deep)
+  if type(keys) ~= "table" then return end
+  local d = M._anDirty
+  local memo = M._mCache and M._mCache.items
+  local idKeys = M._anIdKeys
+  local rc = M._realizedCache and M._realizedCache[M.RealmKey()]
+  local n = 0
+  for k, v in pairs(keys) do
+    local key = (v == true) and k or v
+    if key ~= nil then
+      key = tostring(key)
+      if not d then d = {}; M._anDirty = d end
+      d[key] = true
+      n = n + 1
+      if memo then memo[key] = nil end
+      local id = tonumber(key)
+      if id and tostring(id) == key then
+        -- a realized ratio reads this id's rows: the sales cache is rebuilt.
+        -- No sales cache right now (a trade booking drops it without naming
+        -- items) = the id may have sold: its variants' numbers go as well.
+        local sold = (not rc) or (rc[id] and true or false)
+        if rc and rc[id] then M._realizedCache = nil; rc = nil end
+        local vk = idKeys and idKeys[id]
+        if vk then
+          for k2 in pairs(vk) do
+            d[k2] = true
+            if memo and (deep or sold) then memo[k2] = nil end
+          end
+        elseif memo and (deep or sold) and not idKeys then
+          M._mCache = nil; memo = nil      -- variants unknown yet: all go
+        end
+      end
+    end
+  end
+  if n == 0 then return end
+  M._analysisStale = true
+  M._rankCache    = nil
+  M._analysisGen  = (M._analysisGen or 0) + 1
+  if not pastSame then M._pastGen = (M._pastGen or 0) + 1 end
+  local P = M.perf
+  if P then local w = why or "item"; P.why[w] = (P.why[w] or 0) + 1 end
+end
+
+-- The sell-odds counters of these liquidity classes moved (Trades.lua
+-- M.CurveNote): every item of the class reads that anchor. classes = set
+-- (class -> true); classes.all = the counters rolled over, every class.
+-- Nothing is walked here: the class counter (M._classGen) makes every memo
+-- entry of the class stale (Logic.lua M.Metrics), and the next build looks
+-- the class's items up in its own slices (M._anClasses).
+function M.DirtyClasses(classes, why)
+  if type(classes) ~= "table" or next(classes) == nil then return end
+  if classes.all then M.DirtyAnalysis(true, false, why); return end
+  M._curveAnchor = nil
+  local cg = M._classGen
+  if not cg then cg = {}; M._classGen = cg end
+  local ac = M._anClasses
+  if not ac then ac = {}; M._anClasses = ac end
+  for c in pairs(classes) do
+    cg[c] = (cg[c] or 0) + 1
+    ac[c] = true
+  end
+  M._analysisStale = true
+  M._rankCache    = nil
+  M._analysisGen  = (M._analysisGen or 0) + 1
+  M._pastGen      = (M._pastGen or 0) + 1
+  local P = M.perf
+  if P then local w = why or "class"; P.why[w] = (P.why[w] or 0) + 1 end
+end
+
+-- Same price again from the auction house (Data.lua M.ObserveLive): only its
+-- time moved. Not worth a build of its own - the next build of any kind takes
+-- these items along.
+function M.DirtySoft(key)
+  local s = M._anSoft
+  if not s then s = {}; M._anSoft = s end
+  key = tostring(key)
+  s[key] = true
+  -- the variants' Top Picks check reads this item's Fair (M.VendorPins)
+  local id = tonumber(key)
+  local vk = id and M._anIdKeys and M._anIdKeys[id]
+  if vk then for k2 in pairs(vk) do s[k2] = true end end
 end
 
 -- Money: copper -> short text ------------------------------------------------
@@ -1088,12 +1254,12 @@ function M.OnLogin()
       -- one try: an error must not come back at every login
       if M.db and not pcall(M.RepairRecipeRows) and M.db.config then
         M.db.config.recipeRowsFixed = 1
-        if M.DirtyAnalysis then M.DirtyAnalysis() end   -- what it put right before the error
+        if M.DirtyAnalysis then M.DirtyAnalysis(false, false, "repair") end   -- what it put right before the error
       end
       -- 1.3.15, once: prices read too low from grouped item-list rows (Live.lua)
       if M.db and M.RepairGroupedRows and not pcall(M.RepairGroupedRows) and M.db.config then
         M.db.config.groupRowsFixed = 1
-        if M.DirtyAnalysis then M.DirtyAnalysis() end
+        if M.DirtyAnalysis then M.DirtyAnalysis(false, false, "repair") end
       end
     end)
   end
@@ -1188,6 +1354,10 @@ function M.OnLogin()
   -- seed/refresh the archive from other addons' scan databases (Auctionator,
   -- aux) -- fingerprint-gated, background-chunked, idempotent (Import.lua)
   if M.ImportExternal then C_Timer.After(6, M.ImportExternal) end
+  -- archive upkeep (Data.lua M.PruneAuto): once per session, silently, after the
+  -- imports above, and only where Settings keep less than the default - it waits
+  -- for them and never runs next to the analysis
+  if M.PruneAuto then C_Timer.After(15, M.PruneAuto) end
   -- build the whole-archive analysis (Top Picks, ranking) in the background
   -- soon after login: the first open - usually together with the AH - then
   -- shows it at once instead of "analyzing market data..." for a second or
@@ -1356,7 +1526,7 @@ function M.MergeRealm(old)
       if type(ch) == "table" and ch.scope == oldKey then ch.scope = new end
     end
   end
-  if M.DirtyAnalysis then M.DirtyAnalysis() end
+  if M.DirtyAnalysis then M.DirtyAnalysis(false, false, "realm") end
   M.Fire("DATA_CHANGED", "realm")
   return true, moved, oldKey
 end
@@ -1772,7 +1942,7 @@ end, "/midas vendor  -  number of known vendor-sold items", { order = 220 })
 M.RegisterSlash("prune", function(rest)
   if rest ~= "" then return false end
   M.Prune()
-end, "/midas prune  -  drop archive days older than 2 years", { order = 230 })
+end, "/midas prune  -  clean up the price archive now (Settings > Advanced > Archive sets how long it keeps prices)", { order = 230 })
 M.RegisterSlash("share", function(_, _, msg)
   if not (msg == "share" or msg == "share on" or msg == "share off") then return false end
   if msg == "share on" then M.db.config.share = true

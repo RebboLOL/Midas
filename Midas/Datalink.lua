@@ -108,7 +108,7 @@ local PRICES_V    = 1
 local LEGACY      = "Midas_Uplink"    -- the old separate addon
 -- Midas day index: days since 2020-01-01 LOCAL midnight (M.C.SCAN_DAY_0)
 local DAY_0       = time({ year = 2020, month = 1, day = 1, hour = 0 })
-local PRUNE_DAYS  = 730               -- Midas history horizon (M.C.PRUNE_DAYS)
+local PRUNE_DAYS  = 730               -- Midas history horizon (M.C.PRUNE_DAYS), if M.KeepImportedDays is missing
 local LOW_MAX     = 5e8               -- same plausibility limits as Midas' imports
 local QTY_MAX     = 1e5
 local PSEUDO_MIN  = 8000000           -- Prices.lua keys from here up: server intraday, no items
@@ -587,7 +587,10 @@ local function itemCount(e)
 end
 
 -- "off:low:qty;..." of one item -> archive key, { [midasDay] = { low, qty } } | nil.
--- A UTC day is filed under the Midas (local) day that holds its noon.
+-- A UTC day is filed under the Midas (local) day that holds its noon. Only the
+-- days the archive keeps of prices without an own scan (Core.lua
+-- M.KeepImportedDays, Settings > Advanced > Archive): the import does not bring
+-- back what the clean-up removed, and M.ServerHistory hands out the same days.
 local function priceRows(e, key)
   local id = tonumber(key)
   if not id or id < 1 or id > ITEM_ID_MAX or id % 1 ~= 0 or id >= PSEUDO_MIN then return nil end
@@ -597,7 +600,7 @@ local function priceRows(e, key)
   if not day0 then return nil end
   local base = day0 + 43200 - DAY_0
   local today = scanDay()
-  local minDay = today - PRUNE_DAYS
+  local minDay = today - ((M.KeepImportedDays and M.KeepImportedDays()) or PRUNE_DAYS)
   local out, any = {}, false
   for seg in s:gmatch("[^;]+") do
     local o, l, q = seg:match("^%s*(%d+):(%d+):(%d+)%s*$")

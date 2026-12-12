@@ -17,15 +17,17 @@ Questions, bug reports and feature ideas: **[Midas Discord](https://discord.gg/C
 Midas detects the client by its auction-house API, so the same download runs on both.
 
 ## Installation
-Midas comes in one download with four folders that belong together:
+Midas comes in one download with five folders that belong together:
 - `Midas` – scans and prices: the Midas Scan button at the auction house, the slash commands,
   the price recording, the community sync, the Datalink and `MidasAPI`.
 - `Midas_UI` – the window: its tabs, charts, Settings and Help, plus the item tooltip lines,
   the minimap coin and the gold timer.
 - `Midas_Ledger` – the Ledger tab.
 - `Midas_Crafting` – the Crafting tab and the craft tree.
+- `Midas_Snipe` – the Live Snipe module (WoW Forever), switched off until you switch it on
+  (see "Live Snipe" below).
 
-The CurseForge app installs all four. By hand, copy all four folders into `Interface\AddOns`
+The CurseForge app installs all five. By hand, copy all five folders into `Interface\AddOns`
 (files an older version left in the `Midas` folder can stay – they are not loaded). Enable them on
 the character screen (tick "Load out of date AddOns" if needed). **After an update restart the game
 once** – `/reload` does not load new folders or files.
@@ -36,6 +38,8 @@ Don't want a part? Switch its folder off in the addon list:
   the button for dragging, `/midas scanbtn off` hides it. `Midas_Ledger` and `Midas_Crafting` need
   the window and stay off without it.
 - Without `Midas_Ledger` or `Midas_Crafting` only that tab is missing – the data is still recorded.
+- Without `Midas_Snipe` only Live Snipe is missing. It is a module on the public interface
+  (`MidasAPI.RegisterModule`) with saved data of its own.
 
 All folders must carry the same version. A folder of another version stays off, and Midas 1.4.0 or
 later says so in chat.
@@ -142,7 +146,10 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
 - `/midas realmmerge <old name>` – move another stored market's price archive, trades, net worth
   and alerts under the current one (after a realm rename)
 - `/midas vendor` – how many vendor-sold items Midas knows (excluded from picks)
-- `/midas prune` – remove daily values beyond the horizon
+- `/midas prune` – clean up the price archive now: removes the daily values older than **Keep history**
+  and the prices you did not scan older than **Keep prices you did not scan** (Settings > Advanced >
+  Archive). The same clean-up runs by itself at every login once one of the two keeps less than
+  its default.
 - `/midas modules` – the modules Midas has loaded (built in and from other addons) with their errors;
   `modules reset <id>` starts a stopped module again
 - `/midas discord` – invite link to the Midas Discord (help, bugs, ideas) in a copy box
@@ -245,7 +252,8 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    the item-tooltip style with a live preview, the text size of every Midas window (90-130%), the
    click-shortcut keys, the chart timeframes and lines, the Fair half-life with a live chart, the
    beta modules, a "what leaves your PC" summary for the Datalink and the community sync, and under
-   **Advanced** the sync log, price imports, archive cleanup and a performance check.
+   **Advanced** the sync log, price imports, the archive (how long it keeps prices, cleanup) and a
+   performance check.
    `/midas set <word>` opens the tab with that search (`/midas set coin`).
 
 9. **Help** – ten topics on the left (**Start here, Prices & signals, Selling, The tabs, Item pages,
@@ -516,6 +524,29 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   *Crafting (beta)*) turns all of it off: the tree, the Crafted price and line in Charts, the tooltip craft
   lines and the *Craft tree* links. The recipes your characters know keep being recorded meanwhile.
 
+## Live Snipe (WoW Forever, switched off by default)
+Live Snipe is a module that ships with Midas in a folder of its own (`Midas_Snipe`). It stays off until
+you switch it on: **Settings > Live Snipe**, the **Switch on** button of the Live Snipe tab or
+`/midas snipe on`. Switched off it does nothing at the auction house.
+
+Switched on, a dock comes with the auction house window. Open one item, set a **buy limit** and, if you
+like, a **sell limit**, and press Start: the module asks the auction house for this item every few
+seconds. When other sellers offer it at or below your buy limit, the dock's button turns to **BUY**;
+while nobody else is below your sell limit and you hold the item in your bags, it turns to **SELL**.
+**Every purchase and every post is one press of yours** on that button – the module never buys or posts
+by itself. A commodity purchase takes two presses (ask for the price, then confirm it). The snipe stops
+when you close the auction house, open another item or start another search. With **Mouse wheel
+presses the button** (Settings > Live Snipe, off by default) one notch of the wheel is one such press
+while a snipe runs. The module's own searches leave the offer book and the price chart on the item
+you picked.
+
+The **Opportunity Finder** on the dock looks through your newest scan for bait – a few units of a
+common item offered far below its market level – checks the best candidates at the auction house and
+lists what is still there; a click puts the item on the dock, it never buys. The Live Snipe tab adds up
+what your presses bought and posted. The x of the dock hides it until your next visit, `/midas snipe`
+shows or hides it, `/midas snipe off` switches the module off again. On Classic Era and Anniversary
+(classic auction house) the module stays inactive.
+
 ## Trading history & sellability
 The **Trades** tab needs no setup beyond **collecting your auction-house mail**. Whenever your mailbox is open,
 Midas reads the AH mails and records each event into `MidasDB.trade` (account-wide):
@@ -607,7 +638,12 @@ a full **item link**, or a raw archive key (`gr:...` for suffixed gear).
   `server`, `watchlist`, `alerts`, `craftcost`, `ready`, `server.history`, `scan.state`,
   `scan.request`, `events.scan`, `events.alert`, `events.trade`, `events.ah`, `events.server`,
   `modules` and `modules.ui` (only while the Midas window is loaded), `tiles` (API version 4: a
-  module's tile on the Start page); unknown names return `false`.
+  module's tile on the Start page), `search.background` (since Midas 1.4.2, on clients with item
+  searches); unknown names return `false`.
+- `MidasAPI.BackgroundSearch(itemID)` – call it right before your own
+  `C_AuctionHouse.SendSearchQuery` for that item: the answer still becomes the item's live price, but
+  the offer book and the price chart at the auction house keep the item the player picked. It covers
+  that one search and its answers for 10 seconds; a search of the same item by the player ends it.
 - `MidasAPI.RegisterCallback(event, fn)` for `"SCAN_COMPLETE"`, `"ANALYSIS_COMPLETE"`,
   `"IMPORT_COMPLETE"` and `"READY"` (saved data loaded after login; registered later, the callback
   runs at once) – plus `UnregisterCallback`. Since API version 3 also:
@@ -660,6 +696,16 @@ field it refers to, and never prints to chat. Every field with its limits is lis
   stored under, else the realm of its ruleset you played on last); a new account starts as
   "Forever <region> <ruleset>".
   What 1.3.2 stored under an empty realm moves back at login. `/midas market` shows the realm used.
+- **Archive size.** Every daily price of every item is a value of its own in the SavedVariables, and
+  the server prices of the companion app, Auctionator and aux fill up to 90 days per item - a busy
+  market can reach more than a million of them, which costs memory and can make the game stutter.
+  Settings > Advanced > Archive sets how long Midas keeps them: **Keep history** (2 years, 1 year,
+  6 months, 3 months or 2 months) and **Keep prices you did not scan** (as long as your own, 90, 30
+  or 14 days). By default Midas keeps everything as before; once you pick a shorter time, the
+  clean-up runs at every login without a chat line, and **Clean up** (or `/midas prune`) runs it
+  now. What was removed cannot be brought back, and the imports leave those days out. With a large
+  archive Midas does less work in play: after a quick scan, new mail, a price update or a sync
+  message it works out only the items that changed.
 - Accuracy grows with regular scanning incl. weekends.
 - Data source = only what you scan yourself at the AH.
 - Vendor items are learned automatically whenever you open a merchant (unlimited, gold-only items),

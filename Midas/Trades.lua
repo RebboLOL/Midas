@@ -53,7 +53,54 @@ local function syncDay()
   M._tradeDay = d
   dropCaches()
   -- deferred: this runs inside Metrics via RealizedSell/OutcomeCounts
-  if rolled and M.DirtyAnalysis then C_Timer.After(0, M.DirtyAnalysis) end
+  if rolled and M.DirtyAnalysis then
+    C_Timer.After(0, function() M.DirtyAnalysis(true, false, "day") end)
+  end
+end
+
+-- Where the realized-sales window of the realm starts (M.RealizedSell: sales
+-- per day count only the days the log covers, from its oldest entry on).
+local function windowStart(t, realm)
+  local cutoff = M.GetScanDay() - (M.C.SELL_WINDOW or 60)
+  local oldest
+  for _, e in ipairs(t.log) do
+    if e.realm == realm and e.day and (not oldest or e.day < oldest) then oldest = e.day end
+  end
+  return math.max(cutoff, oldest or cutoff)
+end
+
+-- After the log changed: ids = set of the item ids whose entries came or went
+-- (their sell-through and realized sales), ws0 = windowStart before the change.
+-- A moved window changes the sales per day of every item that sold: all again.
+-- The liquidity classes the sell-odds curve took in (M.CurveNote) follow.
+local function logChanged(t, ws0, ids, why)
+  dropCaches()
+  local cls = M._curveTouched
+  M._curveTouched = nil
+  if not M.DirtyItems then return end
+  if ws0 and windowStart(t, M.RealmKey()) ~= ws0 then
+    M.DirtyAnalysis(true, false, why)   -- the archive did not move: keep the newest day
+    return
+  end
+  local keys = {}
+  for id in pairs(ids) do keys[#keys + 1] = tostring(id) end
+  if keys[1] then M.DirtyItems(keys, why, false, true) end
+  if cls then M.DirtyClasses(cls, why) end
+end
+
+-- drop the oldest entries over the hard cap; their ids go into `ids`
+local function capLog(t, ids)
+  local max = M.C.TRADE_LOG_MAX or 20000   -- hard cap: runaway backstop only
+  local n = #t.log - max
+  if n <= 0 then return false end
+  for i = 1, n do
+    local e = t.log[i]
+    if e.id then ids[e.id] = true end
+  end
+  local keep = {}
+  for i = n + 1, #t.log do keep[#keep + 1] = t.log[i] end
+  t.log = keep
+  return true
 end
 
 -- Strip the trailing "(N)" stack size the AH puts in mail subjects, so a name is
@@ -211,6 +258,9 @@ function M.ScanTradeMail()
   local legacy = legacyIndex(t)
   t.mailSince = t.mailSince or now
   local anchors = {}
+  -- for the analysis: the window start before the first change, the item ids
+  -- whose entries came or went
+  local ws0, ids = nil, {}
 
   for i = 1, n do
     local _, _, _, subject, money, _, daysLeft = GetInboxHeaderInfo(i)
@@ -319,6 +369,8 @@ function M.ScanTradeMail()
           if daysLeft and daysLeft > 0 and daysLeft <= 30 then
             tday = math.floor((expiry - MAIL_LIFE - M.C.SCAN_DAY_0) / 86400)
           end
+          ws0 = ws0 or windowStart(t, realm)
+          if id then ids[id] = true end
           logTrade(t, {
             ts = now, day = tday, kind = kind,
             id = id, name = name, count = count,
@@ -390,17 +442,24 @@ function M.ScanTradeMail()
   for i = 1, #t.log do
     if (t.log[i].ts or 0) < cutoff then drop = drop + 1 else break end
   end
+  local removed = false
   if drop > 0 then
+    ws0 = ws0 or windowStart(t, realm)
     local keep, n = {}, 0
+    for i = 1, drop do local e = t.log[i]; if e.id then ids[e.id] = true end end
     for i = drop + 1, #t.log do n = n + 1; keep[n] = t.log[i] end
     t.log = keep
+    removed = true
   end
-  local max = M.C.TRADE_LOG_MAX or 20000   -- hard cap: runaway backstop only
-  while #t.log > max do table.remove(t.log, 1) end
+  if #t.log > (M.C.TRADE_LOG_MAX or 20000) then
+    ws0 = ws0 or windowStart(t, realm)
+    removed = capLog(t, ids) or removed
+  end
 
+  -- Fair depends on trade outcomes: the items of these mails (and the classes
+  -- of the sell-odds curve they fed) are worked out again
+  if added > 0 or removed then logChanged(t, ws0, ids, "mail") end
   if added > 0 then
-    dropCaches()
-    if M.DirtyAnalysis then M.DirtyAnalysis() end   -- fair depends on trade outcomes now
     M.Fire("DATA_CHANGED", "trades", true)
   end
 end
@@ -539,6 +598,10 @@ local function curveDB()
   if not c then c = { epoch = day, cur = {}, prev = {} }; t.curve[realm] = c end
   if day - (c.epoch or 0) >= (M.C.CURVE_DAYS or 30) then
     c.prev, c.cur, c.epoch = c.cur, {}, day
+    -- every class's counters moved
+    local ct = M._curveTouched
+    if not ct then ct = {}; M._curveTouched = ct end
+    ct.all = true
   end
   return c
 end
@@ -559,6 +622,10 @@ function M.CurveNote(class, r, wasSold)
     b.sn  = (b.sn or 0) + 1
   end
   M._curveAnchor = nil
+  -- the analysis redoes the items of this class (Trades logChanged, M.DirtyClasses)
+  local ct = M._curveTouched
+  if not ct then ct = {}; M._curveTouched = ct end
+  ct[class] = true
 end
 
 -- merged counters for a class (cur + prev bucket): sold, total, sum-of-ratios,
@@ -604,6 +671,9 @@ function M.SeedCurve()
       end
     end
   end
+  local ct = M._curveTouched
+  M._curveTouched = nil
+  if ct and M.DirtyClasses then M.DirtyClasses(ct, "curve") end
   return n
 end
 
@@ -763,7 +833,7 @@ function M.RepairTrades()
   if touched > 0 then
     t.log = kept
     dropCaches()
-    if M.DirtyAnalysis then M.DirtyAnalysis() end
+    if M.DirtyAnalysis then M.DirtyAnalysis(true, false, "trades") end
   end
   return touched
 end
@@ -965,16 +1035,17 @@ local pendingBuys, lastMoney = {}, nil
 local function bookVendorBuy(p, cost)
   local t = tradeDB(); if not t then return end
   if p.id and p.name then t.nameIndex[p.name:lower()] = p.id end
+  local ws0, ids = windowStart(t, M.RealmKey()), {}
   logTrade(t, {
     ts = time(), day = M.GetScanDay(), kind = "bought", src = "vendor",
     id = p.id, name = p.name, count = p.count,
     gross = cost, fee = 0, net = -cost,
     char = charKey(), realm = M.RealmKey(),
   })
-  local max = M.C.TRADE_LOG_MAX or 20000
-  while #t.log > max do table.remove(t.log, 1) end
-  -- vendor buys change cost stats, not the sell-odds curve -> no DirtyAnalysis
-  dropCaches()
+  capLog(t, ids)
+  -- vendor buys change cost stats, not the sell-odds curve; Fair only hears of
+  -- them when they move the start of the sales window or push sales out
+  logChanged(t, ws0, ids, "trade")
   M.Fire("DATA_CHANGED", "trades")
 end
 
@@ -1127,6 +1198,7 @@ local function bookTrade(snap)
   if #mine == 0 and #theirs == 0 then return end
   local goldIn = (snap.theirGold or 0) - (snap.myGold or 0)
   local now, day, char, realm = time(), M.GetScanDay(), charKey(), M.RealmKey()
+  local ws0, ids = windowStart(t, realm), {}
   local function add(kind, it, gross)
     if it.id and it.name then t.nameIndex[it.name:lower()] = it.id end
     logTrade(t, {
@@ -1147,9 +1219,10 @@ local function bookTrade(snap)
     for _, it in ipairs(mine) do add("given", it, 0) end
     for _, it in ipairs(theirs) do add("received", it, 0) end
   end
-  local max = M.C.TRADE_LOG_MAX or 20000
-  while #t.log > max do table.remove(t.log, 1) end
-  dropCaches()
+  -- trade-window sales stay out of Fair (src = "trade"): only a moved window
+  -- start or sales pushed out of the log reach it
+  capLog(t, ids)
+  logChanged(t, ws0, ids, "trade")
   M.Fire("DATA_CHANGED", "trades")
 end
 M.BookTrade = bookTrade

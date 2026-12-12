@@ -55,7 +55,7 @@ local function scanMerchant()
   scanPending = false
   local v = ensure(); if not v then return end
   local n = GetMerchantNumItems() or 0
-  local added = 0
+  local added, ids = 0, {}
   for i = 1, n do
     local name, _, price, quantity, numAvailable = M.GetMerchantItemInfo(i)
     local extended = (GetMerchantItemCostInfo and GetMerchantItemCostInfo(i) or 0) > 0
@@ -67,13 +67,14 @@ local function scanMerchant()
         local unit = math.floor(price / (quantity or 1))
         -- only a new item or a lower price is a change: a merchant seen before
         -- must not refresh the whole analysis again
-        if not v[id] or unit < v[id] then v[id] = unit; added = added + 1 end
+        if not v[id] or unit < v[id] then v[id] = unit; added = added + 1; ids[#ids + 1] = id end
       end
     end
   end
   if added > 0 then
     vendorN = nil
-    M.DirtyAnalysis(true)   -- vendor prices never move the newest scan day
+    -- only these items' Top Picks check reads a vendor price (M.VendorPins)
+    M.DirtyItems(ids, "vendor")
   end
 end
 
@@ -93,7 +94,7 @@ function M.SeedVendor()
   end
   if n > 0 then
     vendorN = nil
-    M.DirtyAnalysis(true)
+    M.DirtyAnalysis(true, false, "vendor")
     M.Fire("DATA_CHANGED", "vendor", true)
   end
 end

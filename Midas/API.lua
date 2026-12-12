@@ -131,6 +131,13 @@
 --       the game lets a full scan start without a key press or click of the player is
 --       not confirmed on every client: then the call returns false, "unsupported", or
 --       the scan ends with SCAN_STOPPED and no SCAN_COMPLETE.
+--   MidasAPI.BackgroundSearch(itemID) -> true | false   (modern AH; Has("search.background"))
+--       Call it right before your own C_AuctionHouse.SendSearchQuery for that item: the
+--       answer still becomes the item's live price, but the docks at the auction house
+--       (offer book, price chart) keep the item the player picked and the item
+--       remembered for the next visit stays. It covers the next search of that item
+--       only, and the answers that follow it for 10 s; a search of the same item the
+--       player starts himself ends it. false: no item ID, or this client has no such search.
 --
 --   MidasAPI.RegisterCallback(event, fn) / UnregisterCallback(event, fn)
 --     fn(event, payload) is called after the fact; errors are trapped. Events:
@@ -177,7 +184,8 @@
 --       v3: server.history, scan.state, scan.request, events.scan, events.alert,
 --           events.trade, events.ah, events.server, modules (RegisterModule),
 --           modules.ui (MidasAPI.UI - only while the window, Midas_UI, is loaded)
---       v4: tiles (RegisterModule: tile, a tile on the Start page)
+--       v4: tiles (RegisterModule: tile, a tile on the Start page);
+--           search.background (BackgroundSearch, since Midas 1.4.2, modern AH only)
 --
 --   MidasAPI.RegisterModule(desc) -> true | false, err, field
 --     A module of another addon: its own tab, a tile on the Start page,
@@ -344,8 +352,66 @@ local FEATURES = {
   tiles = true,
 }
 
+-- Background searches ----------------------------------------------------------
+-- A module that asks the auction house for an item on its own (a watch that
+-- looks every few seconds, a finder that walks through candidates) announces
+-- the search here. The answers then leave the docks alone (UI.lua asks
+-- M.IsBackgroundSearch before it hands the item to M.AHPick); the live price
+-- is taken as always. The mark belongs to the next search of that item and
+-- holds for BG_HOLD seconds of answers; any other search of the item - the
+-- player's own - takes it away.
+local BG_HOLD = 10
+local BG_ANNOUNCE = 1        -- seconds an announcement waits for its search
+local bgNext, bgNextAt, bgUntil = nil, 0, {}
+local bgHooked = false
+local function bgClock() return (GetTime or time)() end
+
+do
+  local AH = C_AuctionHouse
+  if type(AH) == "table" and hooksecurefunc then
+    if type(AH.SendSearchQuery) == "function" then
+      bgHooked = pcall(hooksecurefunc, AH, "SendSearchQuery", function(key)
+        local id = type(key) == "table" and key.itemID
+        if type(id) == "number" then
+          -- an announcement whose search never left (an error in between) is
+          -- not handed on to a later search of the player
+          if bgNext == id and bgClock() - bgNextAt <= BG_ANNOUNCE then
+            bgUntil[id] = bgClock() + BG_HOLD
+          else
+            bgUntil[id] = nil
+          end
+        end
+        bgNext = nil
+      end)
+    end
+    if bgHooked and type(AH.SendSellSearchQuery) == "function" then
+      pcall(hooksecurefunc, AH, "SendSellSearchQuery", function(key)
+        local id = type(key) == "table" and key.itemID
+        if type(id) == "number" then bgUntil[id] = nil end
+        bgNext = nil
+      end)
+    end
+  end
+end
+
+function API.BackgroundSearch(itemID)
+  local id = tonumber(itemID)
+  if not (bgHooked and id) then return false end
+  bgNext, bgNextAt = id, bgClock()
+  return true
+end
+
+-- the answer for this item belongs to a search a module announced
+function M.IsBackgroundSearch(id)
+  local u = id and bgUntil[id]
+  if not u then return false end
+  if bgClock() > u then bgUntil[id] = nil; return false end
+  return true
+end
+
 function API.Has(feature)
   if feature == "modules.ui" then return type(API.UI) == "table" end   -- only with the window
+  if feature == "search.background" then return bgHooked end          -- clients with item searches only
   return type(feature) == "string" and FEATURES[feature] == true
 end
 

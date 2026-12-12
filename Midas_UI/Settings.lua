@@ -312,7 +312,7 @@ local OPTS = {
     get = function() return (M.FairHalflife and M.FairHalflife()) or 7 end,
     set = function(v)
       cfg().fairHalflife = (v ~= 7) and v or nil
-      if M.DirtyAnalysis then M.DirtyAnalysis() end
+      if M.DirtyAnalysis then M.DirtyAnalysis(true, false, "settings") end
       redraw(); refreshUI()
     end,
     live = function(v, s) if s.renderFair then s.renderFair(v) end end,
@@ -458,10 +458,47 @@ local OPTS = {
     status = importLine,
     desc = "Reads the price databases of Auctionator and aux into your history.",
     tags = { "auctionator", "aux", "import", "other addons", "price database" }, cmd = "/midas import" },
+  -- how long the archive keeps daily prices (Core.lua M.KeepDays, M.KeepImportedDays);
+  -- the clean-up (Data.lua M.Prune) runs on "Clean up", and at every login while
+  -- one of the two keeps less than the default (M.PruneAuto)
+  { id = "keepDays", g = "adv", sec = "Archive", title = "Keep history", kind = "seg", def = "730", badge = "NEW",
+    opts = { { key = "730", label = "2 years" }, { key = "365", label = "1 year" }, { key = "180", label = "6 months" },
+      { key = "90", label = "3 months" }, { key = "60", label = "2 months" } },
+    get = function() return tostring(M.KeepDays and M.KeepDays() or 730) end,
+    set = function(k)
+      local d = tonumber(k)
+      cfg().keepDays = (d and d ~= 730) and d or nil
+    end,
+    desc = "How long Midas keeps the daily prices of an item, your own scans included. Older ones are removed at the next login or with Clean up below. A shorter history saves memory and makes the login faster.",
+    tags = { "keep history", "history length", "how long", "retention", "memory", "crash", "stutter", "lag", "database size",
+      "file size", "savedvariables", "slow login", "delete old data", "storage", "companion" } },
+  { id = "keepImported", g = "adv", sec = "Archive", title = "Keep prices you did not scan", kind = "seg", def = "all", badge = "NEW",
+    opts = { { key = "all", label = "As long as your own" }, { key = "90", label = "90 days" }, { key = "30", label = "30 days" },
+      { key = "14", label = "14 days" } },
+    get = function()
+      local v = cfg().keepImported
+      if v == 90 or v == 30 or v == 14 then return tostring(v) end
+      return "all"
+    end,
+    set = function(k) cfg().keepImported = tonumber(k) end,
+    desc = "Daily prices no scan of yours brought in: the server prices of the companion app, Auctionator, aux and other imports, and rows the guild sync sends without a scan. Older ones are removed at the next login or with Clean up below, and the imports leave them out.",
+    tags = { "server prices", "companion", "imported prices", "auctionator", "aux", "import", "memory", "crash", "stutter",
+      "lag", "database size", "file size", "savedvariables", "midasmarket", "retention" } },
   { id = "prune", g = "adv", sec = "Archive", title = "Archive cleanup", kind = "button", btn = "Clean up", confirm = true,
     act = function() if M.Prune then M.Prune() end end,
-    desc = "Removes archive days older than two years. Saves memory and login time; it cannot be undone.",
-    tags = { "delete old data", "storage", "memory", "savedvariables", "file size", "slow login", "prune", "clean up" }, cmd = "/midas prune" },
+    status = function()
+      if M._pruneRunning then return GOLD .. "cleaning up ...|r" end
+      -- what the last clean-up of this session counted
+      local c = M.lastPrune
+      if type(c) ~= "table" or type(c.rows) ~= "number" then return nil end
+      local num = M.CountText or tostring
+      local t = WHT .. num(c.rows) .. "|r daily values"
+      if type(c.noScan) == "number" then t = t .. ", " .. WHT .. num(c.noScan) .. "|r not your own scans" end
+      return t
+    end,
+    desc = "Removes the daily prices older than Keep history, and the prices you did not scan older than their own limit. Runs by itself at every login once one of the two limits above is shorter than its default; Clean up runs it now. Saves memory and login time; it cannot be undone.",
+    tags = { "delete old data", "storage", "memory", "savedvariables", "file size", "slow login", "prune", "clean up",
+      "crash", "stutter", "lag", "database size", "companion", "server prices" }, cmd = "/midas prune" },
   -- its own row with a chart (buildSpike); title, desc and tags for the search
   { id = "spike", g = "adv", sec = "Archive", title = "Repair a price spike", kind = "spike",
     desc = "A bought-out market can leave scans far above the real price, and one such spike squashes the 1W chart. Pick the item and a limit: what lies above it leaves the item's history, and the guild sync, the server and the price imports cannot bring it back.",
@@ -2510,7 +2547,9 @@ function M.BuildSettings(panel)
     local parts = { tostring(i.app), tostring(i.found), tostring(i.checked), tostring(i.share), tostring(i.prices),
       tostring(i.market), tostring(i.priceTs), tostring(i.priceItems), tostring(i.queue), tostring(i.pqueue),
       tostring(i.newest), tostring(i.legacy), tostring(i.appReady), importLine() or "",
-      tostring(s.rows.syncNow:IsShown() and OPT.syncNow.status() or ""), tostring(T.fontScale) }
+      tostring(s.rows.syncNow:IsShown() and OPT.syncNow.status() or ""), tostring(T.fontScale),
+      -- the archive count changes when a clean-up ends
+      tostring(s.rows.prune:IsShown() and OPT.prune.status() or "") }
     for _, o in ipairs(OPTS) do
       if o.get then
         local ok, v = pcall(o.get)

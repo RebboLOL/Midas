@@ -2,7 +2,7 @@
 ## Title: Midas |cffE8B44AAH|r - Ledger
 ## Notes: Ledger tab of Midas: every gold and item flow as one Sankey. Needs Midas and Midas_UI.
 ## Author: Rebo
-## Version: 1.4.0
+## Version: 1.4.2
 ## Dependencies: Midas, Midas_UI
 ## X-Category: Auction/Economy
 ## X-License: MIT
