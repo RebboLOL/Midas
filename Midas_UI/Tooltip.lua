@@ -52,6 +52,41 @@ function M.CraftTipLines(tip, id, mode, header)
   return true
 end
 
+-- Settings > "Vendor price" (opt-in, config.tooltipVendor): what a merchant
+-- pays for one unit. With a current AH price the right side shows what the
+-- auction house leaves after its cut, amber when that is no more than the
+-- merchant pays. Returns the texts and the right side's color, or nil.
+local VENDOR_AH_CUT = 0.05
+local function vendorTexts(itemID, cur)
+  local cfg = M.db and M.db.config
+  if not (cfg and cfg.tooltipVendor == true) then return nil end
+  local sell = select(11, M.GetItemInfo(itemID))
+  if type(sell) ~= "number" or sell <= 0 then return nil end
+  local left = "Vendor  " .. M.MoneyTip(sell)
+  if not cur or cur <= 0 then return left end
+  local net = math.floor(cur * (1 - VENDOR_AH_CUT))
+  local right = "AH after cut  " .. M.MoneyTip(net)
+  if net <= sell then return left, right, 0.91, 0.70, 0.29 end
+  return left, right, 0.78, 0.76, 0.70
+end
+
+-- Settings > "Show on key" (config.tooltipKey: nil = always, "SHIFT" / "CTRL" /
+-- "ALT"): the hover tooltip gets the Midas lines and the docked chart only
+-- while that key is held. The window a clicked chat link opens always carries
+-- the lines: it stays open, nobody holds a key for it.
+local HELD = { SHIFT = "IsShiftKeyDown", CTRL = "IsControlKeyDown", ALT = "IsAltKeyDown" }
+local function tipKey()
+  local cfg = M.db and M.db.config
+  local k = cfg and cfg.tooltipKey
+  return HELD[k] and k or nil
+end
+local function tipHeld()
+  local k = tipKey()
+  if not k then return true end
+  local down = rawget(_G, HELD[k])
+  return (down and down()) and true or false
+end
+
 -- all Midas lines of one item, in order (empty = nothing to show)
 local function buildLines(itemID, mode)
   local tooltip = setmetatable({}, Rec)
@@ -59,7 +94,15 @@ local function buildLines(itemID, mode)
   local m = series and M.Metrics(series, tostring(itemID))
   if not m or not m.fair or m.fair <= 0 then
     -- no market data: a craftable or disenchantable item still gets its lines
-    if M.CraftTipLines then M.CraftTipLines(tooltip, itemID, mode, true) end
+    local had = M.CraftTipLines and M.CraftTipLines(tooltip, itemID, mode, true)
+    local vl = vendorTexts(itemID)
+    if vl and had then
+      tooltip:AddLine(vl, 0.78, 0.76, 0.70)
+    elseif vl then
+      -- nothing else to say: the title and the price share one line
+      tooltip:AddLine(" ")
+      tooltip:AddDoubleLine("|cffE8B44AMidas|r", vl, 0.91, 0.70, 0.29, 0.78, 0.76, 0.70)
+    end
     return tooltip
   end
 
@@ -106,6 +149,11 @@ local function buildLines(itemID, mode)
   tooltip:AddLine(" ")
   tooltip:AddDoubleLine("|cffE8B44AMidas|r", sig, 0.91, 0.70, 0.29, r, g, b)
   tooltip:AddDoubleLine(curTxt, fairTxt, r, g, b, 0.78, 0.76, 0.70)
+  do
+    local vl, vr, vr1, vr2, vr3 = vendorTexts(itemID, (not notListed) and cur or nil)
+    if vl and vr then tooltip:AddDoubleLine(vl, vr, 0.78, 0.76, 0.70, vr1, vr2, vr3)
+    elseif vl then tooltip:AddLine(vl, 0.78, 0.76, 0.70) end
+  end
   if M.CraftTipLines then M.CraftTipLines(tooltip, itemID, mode) end
   if mode == "reduced" then return tooltip end
   tooltip:AddDoubleLine("Sells  " .. liqTxt, "Quick-sell  " .. M.MoneyTip(m.quick), 0.78, 0.76, 0.70, 0.78, 0.76, 0.70)
@@ -157,6 +205,8 @@ local function annotate(tooltip, itemID)
   local cfg = M.db.config
   local mode = (cfg and cfg.tooltipMode) or "full"
   if mode == "off" then return end
+  -- Settings > Show on key: the hover tooltip stays plain until the key is down
+  if tooltip == GameTooltip and not tipHeld() then return end
   -- inside the Midas window the table row and the detail card already show
   -- these numbers -- the in-window item tooltip stays vanilla (no third copy),
   -- unless the caller asked for the full tooltip (start page, M.ShowItemTip)
@@ -167,16 +217,18 @@ local function annotate(tooltip, itemID)
   local gen = M._analysisGen or 0
   local craft = cfg and cfg.tooltipCraft
   local coins = cfg and cfg.coinIcons
+  local vendor = cfg and cfg.tooltipVendor
   local memo = M._mCache and M._mCache.items
   local hit = memo and memo[tostring(itemID)]
   if not (last.lines and last.id == itemID and last.mode == mode and last.gen == gen
-          and last.craft == craft and last.coins == coins and last.hit == hit
+          and last.craft == craft and last.coins == coins and last.vendor == vendor and last.hit == hit
           and now - last.t < LINES_TTL) then
     last.lines = buildLines(itemID, mode)
     if P then P.build = P.build + 1 end
     -- read after the build: that is the metrics entry these lines came from
     memo = M._mCache and M._mCache.items
     last.id, last.mode, last.gen, last.craft, last.coins, last.t = itemID, mode, gen, craft, coins, now
+    last.vendor = vendor
     last.hit = memo and memo[tostring(itemID)]
   end
   if #last.lines == 0 then return end
@@ -411,6 +463,7 @@ showChart = function(tooltip, itemID, placed)
   if tooltip ~= GameTooltip or not M.db then return end
   local rng = (M.db.config and M.db.config.tooltipRange) or "30"
   if rng == "off" or not itemID then hidePanel() return end
+  if not tipHeld() then hidePanel() return end   -- Settings > Show on key
   -- inside the Midas window the big chart is one click away - keep it clean
   -- (the start page asks for the full tooltip: its tiles carry no chart)
   local owner = tooltip.GetOwner and tooltip:GetOwner()
@@ -521,6 +574,53 @@ if not ok then
   end
   if GameTooltip.HookScript then GameTooltip:HookScript("OnTooltipSetItem", onSetItem) end
   if itemRef and itemRef.HookScript then itemRef:HookScript("OnTooltipSetItem", onSetItem) end
+end
+
+-- Settings > Show on key: pressing or letting go of the key redraws the open
+-- hover tooltip, so the lines come and go with the key and not with the next
+-- item. The tooltip is filled again from its source (the client's own refresh,
+-- else the owner's); a tooltip that offers neither gets the lines added on the
+-- press and keeps them until it closes.
+local function tipItem(tooltip)
+  if not tooltip.GetItem then return nil end
+  local _, link = tooltip:GetItem()
+  return link and tonumber(tostring(link):match("item:(%d+)")) or nil
+end
+
+local function refill(tooltip)
+  if tooltip.RefreshData then tooltip:RefreshData() return end
+  local owner = tooltip.GetOwner and tooltip:GetOwner()
+  if not owner then return end
+  if owner.UpdateTooltip then owner:UpdateTooltip(tooltip) return end
+  -- the owner's own hover script; never for a protected frame or in combat
+  local inCombat = rawget(_G, "InCombatLockdown")
+  if (inCombat and inCombat()) or (owner.IsProtected and owner:IsProtected()) then return end
+  local enter = owner.GetScript and owner:GetScript("OnEnter")
+  if enter then enter(owner) end
+end
+
+local function onTipKey(key)
+  local k = tipKey()
+  if not k or type(key) ~= "string" or not key:find(k, 1, true) then return end
+  local tooltip = GameTooltip
+  if not (tooltip.IsShown and tooltip:IsShown()) or not M.db then return end
+  local id = tipItem(tooltip)
+  if not id then return end
+  refill(tooltip)
+  if tipHeld() then
+    if tipItem(tooltip) == id then onItem(tooltip, id) end   -- no-op when the refill wrote the lines
+  else
+    hidePanel()
+  end
+end
+
+if CreateFrame then
+  local keys = CreateFrame("Frame")
+  keys:RegisterEvent("MODIFIER_STATE_CHANGED")
+  keys:SetScript("OnEvent", function(_, _, key)
+    -- in combat the client may keep tooltip values from addons: then nothing moves
+    pcall(onTipKey, key)
+  end)
 end
 
 -- "/midas ttchart": self-test. Renders the panel mid-screen for the first

@@ -1,6 +1,6 @@
 -- Midas – Core: namespace, constants, helpers, events, slash, init
 local ADDON, M = ...
-M.version = "1.4.2"
+M.version = "1.4.3"
 -- Folders of this Midas that may share the namespace. A folder gets M only
 -- with the same version stamp: an old Midas_UI next to a new base stays off
 -- instead of half-working. Asking again gives M again. A module folder (true

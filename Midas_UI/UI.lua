@@ -3938,7 +3938,7 @@ function M.BuildTrades(panel)
       if ItemMenuClick(mouse, btn.key) then return end
       if M.ModPostDown(mouse) and btn.key then M.PostItemStats(btn.key); return end
       if M.ModSearchDown(mouse) and btn.key then
-        GoChart(btn.key)
+        M.ItemShiftAction(btn.key)
         return
       end
       if mouse == "RightButton" then return end
@@ -4623,7 +4623,7 @@ function M.BuildWealth(panel)
       HideTip()
       if ItemMenuClick(mouse, tostring(e.id)) then return end
       if M.ModPostDown(mouse) then M.PostItemStats(tostring(e.id)); return end
-      if M.ModSearchDown(mouse) then GoChart(tostring(e.id)); return end
+      if M.ModSearchDown(mouse) then M.ItemShiftAction(tostring(e.id)); return end
       if M.ShowItemWorth then M.ShowItemWorth(tostring(e.id), e.qH or 0) end
     end)
   end
@@ -4993,12 +4993,12 @@ function M.BuildWealth(panel)
     btn:SetScript("OnClick", function(_, mouse)
       if not btn.key then return end
       -- drill-down chain: click = this item's holding-value history;
-      -- Shift-click = the full market chart; alt posts its price card;
+      -- the search click = the auction house search, or the full market chart away from it; alt posts its price card;
       -- right-click = the item menu with every page
       if ItemMenuClick(mouse, btn.key) then return end
       if M.ModPostDown(mouse) then M.PostItemStats(btn.key); return end
       if M.ModSearchDown(mouse) then
-        GoChart(btn.key)
+        M.ItemShiftAction(btn.key)
       elseif M.ShowItemWorth then
         HideTip(); M.ShowItemWorth(btn.key, btn.qty or 0, "this character")
       end
@@ -5290,7 +5290,7 @@ function M.BuildWealth(panel)
       if ItemMenuClick(mouse, self.key) then return end
       if M.ModPostDown(mouse) then M.PostItemStats(self.key); return end
       if M.ModSearchDown(mouse) then
-        GoChart(self.key)
+        M.ItemShiftAction(self.key)
       elseif M.ShowItemWorth then
         HideTip(); M.ShowItemWorth(self.key, self.qty or 0)
       end
@@ -5445,7 +5445,7 @@ function M.BuildWealth(panel)
       HideTip()
       if ItemMenuClick(mouse, tostring(e.id)) then return end
       if M.ModPostDown(mouse) then M.PostItemStats(tostring(e.id)); return end
-      if M.ModSearchDown(mouse) then GoChart(tostring(e.id)); return end
+      if M.ModSearchDown(mouse) then M.ItemShiftAction(tostring(e.id)); return end
       if M.ShowItemWorth then M.ShowItemWorth(tostring(e.id), e.qH or 0) end
     end)
     mo.rows[r] = btn

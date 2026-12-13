@@ -139,9 +139,17 @@ local HEAD_NODE = { root = true, need = 1 }      -- the heading tile stands for 
 
 -- left-click focuses the item in the tree, right-click opens the item menu
 -- with every page Midas has for it (chart, offer book, trades, stock, watch).
--- node = the step of the open recipe that was clicked (a card or a table row)
+-- node = the step of the open recipe that was clicked (a card or a table row).
+-- The click shortcuts come first, as on every Midas page: the price card to
+-- chat, and the search at the auction house with the amount the recipe wants.
 local function itemClick(id, button, node)
-  if button == "RightButton" then
+  if M.ModPostDown and M.ModPostDown(button) then
+    if M.PostItemStats then M.PostItemStats(tostring(id)) end
+  elseif M.ModSearchDown and M.ModSearchDown(button) then
+    local ctx = menuCtx(id, node)
+    GameTooltip:Hide()
+    if M.ItemShiftAction then M.ItemShiftAction(tostring(id), ctx and ctx.qty) end
+  elseif button == "RightButton" then
     GameTooltip:Hide()
     if M.ItemMenu then M.ItemMenu(tostring(id), menuCtx(id, node))
     elseif M.Go then M.Go("chart", tostring(id)) end
@@ -453,6 +461,9 @@ local function stepTip(n)
       or "None of your characters here knows this recipe", C.red[1], C.red[2], C.red[3])
   end
   tip:AddLine("Click: focus \194\183  right-click: all pages of the item", 0.52, 0.48, 0.39)
+  if M.AHOpen and M.ShortcutLabel and M.ModKey and M.ModKey("search", true) ~= "OFF" then
+    tip:AddLine(M.ShortcutLabel("search") .. ": search it at the auction house", 0.52, 0.48, 0.39)
+  end
   tip:Show()
 end
 
@@ -1135,10 +1146,35 @@ local function shopList()
   return list
 end
 
--- every material of that list in one search, each with its amount
+-- Without Auctionator the game's search box takes one name and no number:
+-- each call searches the next material of the list and says which one, with
+-- the amount to buy.
+local shopAt = { id = nil, n = 0, i = 0 }
+local function shopStep(list)
+  if shopAt.id ~= ct.id or shopAt.n ~= #list or shopAt.i >= #list then
+    shopAt.id, shopAt.n, shopAt.i = ct.id, #list, 0
+  end
+  shopAt.i = shopAt.i + 1
+  local e = list[shopAt.i]
+  M.ItemShiftAction(tostring(e.id))
+  M.Print(string.format("material %d of %d: %s, %d needed%s", shopAt.i, #list, nameOf(e.id), e.qty,
+    (shopAt.i < #list) and " - click again for the next one" or ""))
+end
+
+-- every material of that list in one search, each with its amount; without
+-- Auctionator one material per call (shopStep)
 local function shopAll()
   local list = shopList()
-  if #list == 0 or not M.ShopSearch then return end
+  if #list == 0 then return end
+  if not M.AHOpen then
+    M.Print("Open the auction house to search the materials.")
+    return
+  end
+  if not (M.CanShopSearch and M.CanShopSearch()) then
+    if M.ItemShiftAction then shopStep(list) end
+    return
+  end
+  if not M.ShopSearch then return end
   local n, skipped = M.ShopSearch(list)
   if skipped > 0 then
     M.Print(skipped .. ((skipped == 1) and " material is" or " materials are")
@@ -1249,7 +1285,7 @@ local function buildFoot(parent)
       "How many items to make. The table and the lines next to it show the totals for this many, at the same prices as for one: now (gold) and Fair (purple).",
       "For more than one, the line at the bottom checks your newest full scan: whether enough of each material you buy is listed, and how far its price climbs when you buy them all.",
       "Type a number or turn the mouse wheel over the box.",
-      "At the auction house with Auctionator, right-click a card or a table row: Search the auction house takes the amount for this many along, Search all materials looks up everything you buy." }, "ANCHOR_TOP")
+      "At the auction house, the search click on a card or a table row searches the item, and a click on the TOTAL row the materials you buy. With Auctionator the amounts for this many go along and all materials are searched at once; without it the TOTAL row searches one material per click." }, "ANCHOR_TOP")
   end
   ct.footHeads = {}
   for _, c in ipairs(FOOT_COLS) do
@@ -2213,9 +2249,10 @@ local function sumTip(self)
   if i.ah > 0 then tip:AddDoubleLine("Bought on the AH", GOLDH .. money(i.ah) .. "|r", L[1], L[2], L[3], 1, 1, 1) end
   if i.vendor > 0 then tip:AddDoubleLine("Bought from vendors", GOLDH .. money(i.vendor) .. "|r", L[1], L[2], L[3], 1, 1, 1) end
   if i.none > 0 then tip:AddDoubleLine("Without a price", REDH .. i.none .. "|r", L[1], L[2], L[3], 1, 1, 1) end
-  if i.shop > 0 and M.CanShopSearch and M.CanShopSearch() then
+  if i.shop > 0 and M.AHOpen then
     tip:AddLine(" ")
-    tip:AddLine("Click: search these materials at the auction house", 0.52, 0.48, 0.39)
+    tip:AddLine((M.CanShopSearch and M.CanShopSearch()) and "Click: search these materials at the auction house"
+      or "Click: search the next of these materials at the auction house", 0.52, 0.48, 0.39)
   end
   tip:Show()
 end
@@ -2389,7 +2426,7 @@ local function buildTable(field)
   -- at the auction house: one click searches everything the total buys there
   s:RegisterForClicks("LeftButtonUp")
   s:SetScript("OnClick", function()
-    if M.CanShopSearch and M.CanShopSearch() then GameTooltip:Hide(); shopAll() end
+    if M.AHOpen then GameTooltip:Hide(); shopAll() end
   end)
   s:Hide()
   ct.tblSum = s
@@ -2964,6 +3001,10 @@ if M.RegisterTab then
     hint = function()
       if M.CraftingOn and not M.CraftingOn() then
         return "beta: crafting is switched off   \194\183   tick \"Enable crafting\" above to turn it on"
+      end
+      -- at the auction house the line says how to shop from here
+      if M.AHOpen and M.ShortcutLabel and M.ModKey and M.ModKey("search", true) ~= "OFF" then
+        return "beta   \194\183   " .. M.ShortcutLabel("search") .. " a card or a row: search it at the auction house   \194\183   click the TOTAL row: search the materials   \194\183   right-click: all its pages"
       end
       return "beta   \194\183   click a card to open it   \194\183   + shows how a material is made   \194\183   right-click: all its pages   \194\183   wheel: zoom   \194\183   drag: move"
     end,

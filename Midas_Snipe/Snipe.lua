@@ -541,6 +541,37 @@ local function findStart()
   redrawFinder()
 end
 
+-- ===== the item in the auction house window ==================================
+-- A click on the dock's item or on a find opens the item in the auction house
+-- window too: its name goes into the search box and its offers into the buy
+-- view, as if the player had picked it from a search of their own. Only inside
+-- a click of the player. The search counts as the module's own, so a running
+-- snipe and the finder go on; it is not announced as a background search, so
+-- Midas' offer book and price chart follow it.
+local function openAtAH(id)
+  id = tonumber(id)
+  local ahf = AuctionHouseFrame
+  if not (id and ahOpen and type(ahf) == "table") then return false end
+  local bar = ahf.SearchBar
+  local name = itemName(id)
+  if type(bar) == "table" and bar.SetSearchText then pcall(bar.SetSearchText, bar, name) end
+  if type(ahf.SelectBrowseResult) == "function" then
+    own = true
+    local ok = pcall(ahf.SelectBrowseResult, ahf, { itemKey = makeKey(id) })
+    own = false
+    if ok then return true end
+  end
+  -- a window without that view: the search of the box itself; it ends a
+  -- running snipe like every search of the player, so only without one
+  if not run and type(bar) == "table" and bar.StartSearch then
+    own = true
+    local ok = pcall(bar.StartSearch, bar)
+    own = false
+    return ok and true or false
+  end
+  return false
+end
+
 -- a row of the list: the item goes into the panel; its buy limit is filled in
 -- only when the item has no limits of its own yet
 local function pick(b)
@@ -1004,8 +1035,9 @@ local function buildPanel(host)
   f.hint:SetWidth(190)
   f.hint:SetJustifyH("LEFT")
 
-  -- icon and name are the item, as on every Midas page: tooltip, chart, menu,
-  -- click shortcuts
+  -- icon and name are the item, as on every Midas page: tooltip, menu, click
+  -- shortcuts; a plain click opens it in the auction house window (search box
+  -- and offers), and the chart where that window has no such view
   local ib = CreateFrame("Button", nil, f)
   f.item = ib
   ib:SetPoint("TOPLEFT", 8, -22)
@@ -1022,7 +1054,10 @@ local function buildPanel(host)
   ib:SetScript("OnLeave", function() if GameTooltip then GameTooltip:Hide() end end)
   ib:SetScript("OnClick", function(_, mouse)
     local it = run or cand
-    if it then itemClick(it.id, mouse) end
+    if it then
+      local id = it.id
+      itemClick(id, mouse, function() if not openAtAH(id) then ask("chart", id) end end)
+    end
   end)
 
   -- the limits
@@ -1114,7 +1149,7 @@ local function buildPanel(host)
         GameTooltip:AddLine(string.format("%d unit(s) at up to %s, %s in all", d.qty, L.Money(d.top), L.Money(d.cost)), 1, 1, 1)
         GameTooltip:AddLine("Next regular offer " .. L.Money(d.wall) .. ", market level " .. L.Money(d.ref), 1, 1, 1)
         GameTooltip:AddLine(d.listed .. " units of other sellers listed", 1, 1, 1)
-        GameTooltip:AddLine("Click: into the dock  \194\183  right-click: Midas menu", 0.6, 0.6, 0.6)
+        GameTooltip:AddLine("Click: into the dock and the search  \194\183  right-click: Midas menu", 0.6, 0.6, 0.6)
         GameTooltip:Show()
       end
     end)
@@ -1124,7 +1159,7 @@ local function buildPanel(host)
     end)
     b:SetScript("OnClick", function(self, mouse)
       local d = self.data
-      if d then itemClick(d.id, mouse, function() pick(d) end) end
+      if d then itemClick(d.id, mouse, function() pick(d); openAtAH(d.id) end) end
     end)
     b:Hide()
     fl.rows[i] = b
@@ -1710,7 +1745,7 @@ S.core = {
   show = function() if not (panel and panel:IsShown()) then showPanel() end end,
   stop = function(note) stop(note) end,
   findStart = function() findStart() end,
-  pick = function(b) pick(b) end,
+  pick = function(b) pick(b); openAtAH(b.id) end,
 }
 
 -- entry points for offline tests

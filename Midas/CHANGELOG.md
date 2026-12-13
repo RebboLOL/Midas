@@ -1,5 +1,12 @@
 # Midas – Changelog
 
+## 1.4.3 – 2026-12-13
+- **Tooltip: vendor price, if you want it.** A new option in Settings > Tooltips adds what a merchant pays for the item, next to what the auction house leaves after its cut; it is off by default.
+- **Tooltip: only while you hold a key.** A new option in Settings > Tooltips shows the Midas lines and the tooltip chart only while you hold Shift, Ctrl or Alt over an item; by default they show always, as before.
+- **Crafting: shop for materials with a click.** At the auction house, Shift-click a card or a table row to search the item, and click the TOTAL row to search the materials - with Auctionator all at once with the amounts you need, without it one material per click.
+- **Live Snipe: a click opens the item at the auction house.** A click on the dock's item or on a find puts the name into the search box and opens its offers; a running snipe goes on.
+- **Item clicks: the search click searches everywhere.** In Trades and Net Worth it now searches the auction house when you stand at it, as on the other pages.
+
 ## 1.4.2 – 2026-12-12
 - **Faster with a large archive.** Midas now recalculates only the items that changed instead of the whole market, so new mail, a price update or a sync message cost far less.
 - **Archive: keep less if you like.** Two new settings under Advanced > Archive limit how long Midas keeps prices - your own scans and the ones filled in from the server or other addons; by default everything stays as before, and the clean-up runs by itself at login only once you pick a shorter time.

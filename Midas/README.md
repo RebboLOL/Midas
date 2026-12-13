@@ -485,10 +485,11 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   tooltips keep the cheapest way, and **Reset choices** drops them. The rows count for the items set in the
   footer box. The **TOTAL** row under the last step sums it up: MAKE is everything you buy for the craft, BUY
   the items themselves instead, then the saving, the profit and how many materials you buy.
-- **Shopping at the auction house (with Auctionator)** – right-click a card or a table row: **Search the
-  auction house** takes the amount you need for the items set in the footer box along, and **Search all
-  materials** looks up everything the recipe buys at the auction house in one list, each with its amount
-  (a click on the **TOTAL** row does the same). Without Auctionator the search takes the name alone.
+- **Shopping at the auction house** – the search click (Shift-click unless you changed it) on a card or a
+  table row searches the item, and a click on the **TOTAL** row the materials the recipe buys. With
+  Auctionator the amount you need for the items set in the footer box goes along, and the TOTAL row or
+  **Search all materials** in the right-click menu looks up everything in one list. Without Auctionator the
+  search takes the name alone, and the TOTAL row searches one material per click and says how many you need.
 - **Make or buy** – each material is bought or made from its own materials, whichever is cheaper right now
   (a green *CRAFT* tag); **+** opens a material's recipe for reference even when buying is cheaper. Off, every
   material is bought. **Buy unknown** next to it only makes a material when one of your characters knows
@@ -513,6 +514,8 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   shards **which disenchants yield them**. Disenchant odds are the known approximate values.
 - **Tooltips** – items carry a *Craft* line (cost now and Fair with the profit), gear a *Disenchant* line,
   recipe items a *Payoff* line and materials a *Used in* count; Settings > Tooltips > *Craft cost lines* turns them off.
+  *Vendor price* (off by default) adds what a merchant pays for one unit, next to what the auction house leaves after its cut.
+  *Show on key* (Always by default) shows the Midas lines and the tooltip chart only while you hold Shift, Ctrl or Alt over an item.
 - **Charts** – the market line shows **Crafted** (what it costs to make now, with its distance to Current)
   next to Current and Fair. The big chart draws it as a mint line over time: each earlier day priced with
   that day's materials (on 1D each scan with the materials' prices at that moment), so you see what got cheaper
@@ -542,7 +545,7 @@ you picked.
 
 The **Opportunity Finder** on the dock looks through your newest scan for bait – a few units of a
 common item offered far below its market level – checks the best candidates at the auction house and
-lists what is still there; a click puts the item on the dock, it never buys. The Live Snipe tab adds up
+lists what is still there; a click puts the item on the dock and opens it in the auction house window (as does a click on the dock's item), it never buys. The Live Snipe tab adds up
 what your presses bought and posted. The x of the dock hides it until your next visit, `/midas snipe`
 shows or hides it, `/midas snipe off` switches the module off again. On Classic Era and Anniversary
 (classic auction house) the module stays inactive.
