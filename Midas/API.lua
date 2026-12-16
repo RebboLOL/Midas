@@ -186,6 +186,9 @@
 --           modules.ui (MidasAPI.UI - only while the window, Midas_UI, is loaded)
 --       v4: tiles (RegisterModule: tile, a tile on the Start page);
 --           search.background (BackgroundSearch, since Midas 1.4.2, modern AH only)
+--       v5: modules.pages (RegisterModule: itemPages, a module's own chips on the
+--           link bars of an item; with the window MidasAPI.UI.API_VERSION = 2:
+--           OpenItem, ItemPages, LinkBar)
 --
 --   MidasAPI.RegisterModule(desc) -> true | false, err, field
 --     A module of another addon: its own tab, a tile on the Start page,
@@ -196,8 +199,8 @@
 --     COPIED (later changes to it do nothing), functions stay references.
 --     Every callback runs trapped: errors go to the error handler and count,
 --     10 errors stop the module for the session (/midas modules reset <id>).
---     A refusal never prints to chat. Unknown fields are ignored; itemPages is
---     reserved and ignored. true means every part is built as declared.
+--     A refusal never prints to chat. Unknown fields are ignored. true means
+--     every part is built as declared.
 --     Texts: at most the characters below and 4 bytes per character,
 --     well-formed UTF-8 ("value" otherwise); "|" is shown as it is (doubled:
 --     no color or texture codes). Fields:
@@ -239,7 +242,20 @@
 --                 | { cmd = "/..." 80 } | "@<entry id>"  (ids of this module)
 --       slash   at most 8 of { verb = "<id>" | "<id>-<word>" (40), help 200 (no "|"), run(rest) }
 --       itemMenu at most 8 of { label 40, shown(item) -> bool, run(item) }
---       events  at most 24: { [event name of RegisterCallback] = fn(payload) }
+--       itemPages (v5) at most 4 of { label 24, short 12, tip 200,
+--                 color accent|green|red|blue|teal|mint|purple (purple if left out),
+--                 shown(item) -> bool, extra(item) -> text (cut to 16), run(item) }
+--               a page of the module for an item: a chip on every link bar
+--               Midas shows for an item (Charts, offer book, heat map, your
+--               stock, Crafting, the chart cards, a module's own
+--               MidasAPI.UI.LinkBar) after Midas' own chips, and a row of the
+--               item menu under the module's name. shown and extra only read
+--               and are asked with every fill of a bar - keep them cheap;
+--               extra is the small text beside the label (a count, a price).
+--               run is the player's click: it may open the module's tab.
+--               At most 6 module chips on one bar, all modules together; what
+--               does not fit a narrow bar stays in the item menu.
+--       events at most 24: { [event name of RegisterCallback] = fn(payload) }
 --     err (fixed words): "desc" not a table; "id"; "reserved"; "duplicate" the
 --       id (or an option / entry / verb id inside) is taken; "limit" 32 modules
 --       this session; "api" newer than this Midas; "type" a field of the wrong
@@ -266,7 +282,7 @@ local ADDON, M = ...
 
 local API = _G.MidasAPI or {}
 _G.MidasAPI = API
-API.API_VERSION = 4
+API.API_VERSION = 5
 
 -- item argument -> archive key ("1529" or "gr:<id>:<suffix>"), nil if unusable
 local function keyOf(item)
@@ -350,6 +366,7 @@ local FEATURES = {
   ["events.ah"] = true, ["events.server"] = true,
   modules = true,
   tiles = true,
+  ["modules.pages"] = true,
 }
 
 -- Background searches ----------------------------------------------------------
@@ -1115,7 +1132,9 @@ end
 -- Modules.lua builds tab, settings, help and item menu rows from the queue.
 local MODULE_MAX = 32
 local LIM = { options = 64, help = 64, slash = 8, itemMenu = 8, events = 24, tags = 24, opts = 12,
-              helpLines = 8, go = 4 }
+              helpLines = 8, go = 4, itemPages = 4 }
+-- chip colors a module may name (the theme's keys; the base has no theme to ask)
+local PAGE_COLORS = { accent = true, green = true, red = true, blue = true, teal = true, mint = true, purple = true }
 local RESERVED_ID = { core = true, ui = true, midas = true, ledger = true, crafting = true }
 -- verbs of the window files: reserved even before (or without) the window loads
 local UI_VERBS = { "keys", "discord", "news", "set", "settings", "options", "config", "ttchart", "timer",
@@ -1584,6 +1603,24 @@ local function checkMenu(m)
   return out
 end
 
+local function checkPages(m)
+  local out = {}
+  for i, e in ipairs(list(m, "itemPages", LIM.itemPages)) do
+    local f = "itemPages[" .. i .. "]"
+    if type(e) ~= "table" then refuse("type", f) end
+    local color = get(e, "color")
+    if color ~= nil then
+      if type(color) ~= "string" then refuse("type", f .. ".color") end
+      if not PAGE_COLORS[color] then refuse("value", f .. ".color") end
+    end
+    out[i] = { label = text(e, "label", f .. ".label", 24, true), short = text(e, "short", f .. ".short", 12),
+               tip = text(e, "tip", f .. ".tip", 200), color = color,
+               shown = fn(e, "shown", f .. ".shown"), extra = fn(e, "extra", f .. ".extra"),
+               run = fn(e, "run", f .. ".run", true) }
+  end
+  return out
+end
+
 local function checkEvents(ev)
   local out, n = {}, 0
   for _ in next, ev do
@@ -1638,6 +1675,8 @@ local function checkDesc(desc)
   if slash then d.slash = checkSlash(slash, id) end
   local menu = tbl(desc, "itemMenu", "itemMenu")
   if menu then d.itemMenu = checkMenu(menu) end
+  local pages = tbl(desc, "itemPages", "itemPages")
+  if pages then d.itemPages = checkPages(pages) end
   local ev = tbl(desc, "events", "events")
   if ev then d.events = checkEvents(ev) end
   d._optionIds = nil

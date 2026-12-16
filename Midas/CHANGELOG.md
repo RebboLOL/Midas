@@ -1,5 +1,15 @@
 # Midas – Changelog
 
+## 1.4.4 – 2026-12-16
+- **Right-click: the item menu everywhere.** On the Start page, in the Watchlist and on price alerts a right-click now opens the item menu like on every other page; adding to and removing from the watchlist is a row in it.
+- **Auction house: the docks make way for other windows.** The offer book and the price chart no longer cover a game window that is open right of the auction house, such as your professions; they come back when it closes. A new option in Settings > Auction house keeps them from opening with the last item.
+- **Tooltip: disenchant results, if you want them.** Settings > Tooltips > Disenchant results lists under the Disenchant line what gear can turn into, with odds, count and the price now; it is off by default.
+- **Crafting: recipes match the December hotfixes (WoW Forever).** Flasks, elixirs and potions cost the reduced herb amounts, and the crafted gear recipes changed since launch use the materials the game asks for now.
+- **Auctionator scans: gear variants follow right away.** After a scan Midas reads along, the prices per suffix variant are imported at once instead of at the next login.
+- **Live Snipe: the button says why a purchase did not happen.** When someone else was faster, it shows that and the cheapest offer of now for a few seconds.
+- **Modules: every page of an item, and chips of their own.** Public API v5: a module opens an item's craft tree, offer book, heat map, trades or stock, shows the same row of chips as the Charts and Crafting tabs, and adds its own chips to those rows and to the item menu.
+- **Prices: fixed a bug where the current price stayed on an old low after a scan.** Away from UTC, server prices were filed a day ahead and hid today's scans until midnight.
+
 ## 1.4.3 – 2026-12-13
 - **Tooltip: vendor price, if you want it.** A new option in Settings > Tooltips adds what a merchant pays for the item, next to what the auction house leaves after its cut; it is off by default.
 - **Tooltip: only while you hold a key.** A new option in Settings > Tooltips shows the Midas lines and the tooltip chart only while you hold Shift, Ctrl or Alt over an item; by default they show always, as before.

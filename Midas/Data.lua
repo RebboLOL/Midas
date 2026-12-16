@@ -1777,6 +1777,39 @@ function M.MergeImport()
   M.Fire("DATA_CHANGED", "prices", true)
 end
 
+-- Day rows of tomorrow without a scan time: server prices filed a day ahead
+-- (Datalink.lua priceRows up to 1.4.3, away from UTC). Such a row was the
+-- item's newest one until midnight - its day minimum read as the current
+-- price, and no scan or live price of today got past it. At every login they
+-- move into today's row (low = MIN, qty = MAX, like every import). Rows with a
+-- scan time (a guild member's scan in a time zone ahead) stay. Returns how
+-- many rows moved.
+function M.FoldFutureRows()
+  if not (M.db and type(M.db.realms) == "table") then return 0 end
+  local today, n = M.GetScanDay(), 0
+  local ahead = today + 1
+  for _, store in pairs(M.db.realms) do
+    if type(store) == "table" then
+      for _, it in pairs(store) do
+        local r = type(it) == "table" and it[ahead]
+        if type(r) == "table" and not r.ts and type(r.low) == "number" then
+          local t = it[today]
+          if t == nil then
+            it[today] = r
+          elseif type(t) == "table" and type(t.low) == "number" then
+            if r.low < t.low then t.low = r.low end
+            if (r.qty or 0) > (t.qty or 0) then t.qty = r.qty end
+          end
+          it[ahead] = nil
+          n = n + 1
+        end
+      end
+    end
+  end
+  if n > 0 then M._lastDayCache = nil end
+  return n
+end
+
 -- One-shot cleanup: drop every daily value before a cutoff day. Used to purge an
 -- old, sparse external import (a guildmate's Auctionator history) that polluted the
 -- early archive. Stamp-guarded so it runs exactly once per distinct cutoff.

@@ -606,6 +606,12 @@ local function priceRows(e, key)
     local o, l, q = seg:match("^%s*(%d+):(%d+):(%d+)%s*$")
     if o then
       local d = math.floor((base + tonumber(o) * 86400) / 86400)
+      -- Away from UTC the noon of the newest UTC day can lie in tomorrow (the
+      -- Americas in the evening, the far east after noon). A row of tomorrow
+      -- would be the item's newest row until midnight: its day minimum then
+      -- reads as the current price, and today's own scans and live prices
+      -- stay behind it. It is traded today, so it is filed under today.
+      if d == today + 1 then d = today end
       local low, qty = tonumber(l), tonumber(q)
       if d > minDay and d <= today + 1 and low > 0 and low <= LOW_MAX then
         if qty > QTY_MAX then qty = 0 end

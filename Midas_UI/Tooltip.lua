@@ -218,10 +218,11 @@ local function annotate(tooltip, itemID)
   local craft = cfg and cfg.tooltipCraft
   local coins = cfg and cfg.coinIcons
   local vendor = cfg and cfg.tooltipVendor
+  local deRes = cfg and cfg.tooltipDE
   local memo = M._mCache and M._mCache.items
   local hit = memo and memo[tostring(itemID)]
   if not (last.lines and last.id == itemID and last.mode == mode and last.gen == gen
-          and last.craft == craft and last.coins == coins and last.vendor == vendor and last.hit == hit
+          and last.craft == craft and last.coins == coins and last.vendor == vendor and last.deRes == deRes and last.hit == hit
           and now - last.t < LINES_TTL) then
     last.lines = buildLines(itemID, mode)
     if P then P.build = P.build + 1 end
@@ -229,6 +230,7 @@ local function annotate(tooltip, itemID)
     memo = M._mCache and M._mCache.items
     last.id, last.mode, last.gen, last.craft, last.coins, last.t = itemID, mode, gen, craft, coins, now
     last.vendor = vendor
+    last.deRes = deRes
     last.hit = memo and memo[tostring(itemID)]
   end
   if #last.lines == 0 then return end

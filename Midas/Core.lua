@@ -1,6 +1,6 @@
 -- Midas – Core: namespace, constants, helpers, events, slash, init
 local ADDON, M = ...
-M.version = "1.4.3"
+M.version = "1.4.4"
 -- Folders of this Midas that may share the namespace. A folder gets M only
 -- with the same version stamp: an old Midas_UI next to a new base stays off
 -- instead of half-working. Asking again gives M again. A module folder (true
@@ -1267,6 +1267,8 @@ function M.OnLogin()
   if M.PruneCuts then pcall(M.PruneCuts) end
   if M.NWMigrate then M.NWMigrate() end   -- net worth history per realm+faction (1.2.1)
   if M.MergeForkedChars then M.MergeForkedChars() end   -- Forever short-name fork (1.2.4)
+  -- server prices filed under tomorrow (Data.lua) hid today's scans
+  if M.FoldFutureRows then pcall(M.FoldFutureRows) end
   if M.MergeImport then M.MergeImport() end
   -- One-shot: drop the old, sparse external import (guildmate data) by deleting
   -- every daily value before 27 May 2026; keeps the dense self-scanned history.

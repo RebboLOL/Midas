@@ -271,8 +271,9 @@ local function wireItemBtn(b)
     if M.ModPostDown(mouse) then M.PostItemStats(b.key); return end
     if M.ModSearchDown(mouse) then M.ItemShiftAction(b.key); return end
     if mouse == "RightButton" then
-      M.ToggleWatch(b.key)
-      if M.RefreshHome then M.RefreshHome() end
+      -- the item menu, as on every page (it adds to and removes from the watchlist)
+      HideTip()
+      if M.ItemMenu then M.ItemMenu(b.key) end
     else
       GoChart(b.key)
     end

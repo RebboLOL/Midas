@@ -1,2 +1,2 @@
 local ADDON, P = ...
-P.__midas = Midas_Link and Midas_Link(ADDON, "1.4.3") or nil
+P.__midas = Midas_Link and Midas_Link(ADDON, "1.4.4") or nil

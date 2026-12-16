@@ -35,6 +35,7 @@ local ANSWER_WAIT = 6       -- an unanswered search counts as lost after this
 local QUOTE_WAIT = 4        -- seconds to wait for the price of a commodity purchase
 local CONFIRM_HOLD = 8      -- a confirmed price is offered this long
 local ACT_WAIT = 4          -- seconds to wait for the answer to a purchase or a post
+local MISS_SHOW = 8         -- seconds the button names a purchase that did not happen
 local MAX_ROWS = 60         -- rows read per list (cheapest first)
 local DOCK_W, DOCK_H = 786, 96   -- the dock: a flat strip as wide as Midas' sell helper
 local LIST_H = 144          -- the list of opportunities below it
@@ -278,6 +279,7 @@ local function evaluate()
   r.have = have
   r.low = plan.low or L.LowestForeign(r.rows, r.commodity)
   r.noSell = r.sellMin > 0 and have > 0 and kind == nil
+  if plan.kind ~= "wait" then r.missed = nil end   -- the next chance is here
   if plan.kind ~= "wait" and was ~= plan.kind and db().sound and PlaySound then
     PlaySound((SOUNDKIT and SOUNDKIT.RAID_WARNING) or 8959, "Master")
   end
@@ -286,10 +288,13 @@ end
 
 -- back to watching; asks the auction house again at once. The rows read
 -- before go: after a purchase or a post they no longer show the market.
-local function rescan()
+-- why: a purchase that did not happen ("fast", "silent", "lapsed", "failed");
+-- the button names it for a few seconds, so a miss never looks like a hang.
+local function rescan(why)
   local r = run
   if not r then return end
   r.phase, r.phaseAt, r.plan, r.due = "scan", now(), nil, 0
+  r.missed = why and { at = now(), why = why } or nil
   r.rows, r.rowsAt, r.pending = nil, nil, false
   redraw()
 end
@@ -314,9 +319,9 @@ local function tick()
   if not ahOpen then stop("The auction house was closed."); return end
   local t = now()
   if r.phase == "quote" and t - r.phaseAt > QUOTE_WAIT then
-    cancelQuote(); rescan()
+    cancelQuote(); rescan("silent")
   elseif r.phase == "confirm" and t - r.phaseAt > CONFIRM_HOLD then
-    cancelQuote(); rescan()
+    cancelQuote(); rescan("lapsed")
   elseif (r.phase == "buying" or r.phase == "posting") and t - r.phaseAt > ACT_WAIT then
     rescan()
   end
@@ -1249,7 +1254,28 @@ local function limitsLine(r)
   return "your limits: " .. table.concat(parts, ", ")
 end
 
+-- a purchase that did not happen: the reason, and what the market shows now
+local MISS_TEXT = {
+  -- one line of the button each: about 30 letters
+  fast = "missed - someone was faster",
+  silent = "missed - no price came back",
+  lapsed = "missed - price not confirmed",
+  failed = "missed - purchase failed",
+}
+local function missLine(r)
+  local m = r.missed
+  if not m then return nil end
+  if now() - m.at > MISS_SHOW then r.missed = nil; return nil end
+  local market = "asking the auction house again ..."
+  if r.rows then
+    market = r.low and ("cheapest other offer now " .. L.Money(r.low)) or "no other offers now"
+  end
+  return (MISS_TEXT[m.why] or MISS_TEXT.failed) .. "\n" .. market
+end
+
 local function waitLine(r)
+  local miss = missLine(r)
+  if miss then return miss end
   if not r.rows then return "waiting for the auction house ..." end
   if r.noSell then return "selling this kind of item is not supported yet" end
   if r.plan and r.plan.short then return "an offer is within the limit, but money or budget is short" end
@@ -1465,11 +1491,11 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
         redraw()
       else
         -- the market moved since the list: nothing is bought above the plan
-        cancelQuote(); rescan()
+        cancelQuote(); rescan("fast")
       end
     end
   elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
-    if r.phase == "quote" or r.phase == "confirm" then cancelQuote(); rescan() end
+    if r.phase == "quote" or r.phase == "confirm" then cancelQuote(); rescan("fast") end
   elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
     if r.phase == "buying" and r.plan then
       stats.bought = stats.bought + (r.plan.qty or 0)
@@ -1479,7 +1505,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
       rescan()
     end
   elseif event == "COMMODITY_PURCHASE_FAILED" then
-    if r.phase == "buying" then rescan() end
+    if r.phase == "buying" then rescan("failed") end
   elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
     if r.phase == "buying" and r.plan and not r.plan.commodity then
       stats.bought = stats.bought + 1

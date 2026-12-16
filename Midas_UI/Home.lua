@@ -574,18 +574,18 @@ local function newPill(parent)
   return p
 end
 
--- item buttons: hover = tooltip, click = chart, right-click = watch / unwatch,
--- the configurable Alt/Shift shortcuts first (as everywhere in Midas)
+-- item buttons: hover = tooltip, click = chart, right-click = the item menu
+-- (with watch / unwatch), the configurable Alt/Shift shortcuts first (as
+-- everywhere in Midas)
 local function itemClick(self, mouse)
   local key = self.key
   if not key or arranging then return end
   if M.ModPostDown and M.ModPostDown(mouse) then M.PostItemStats(key); return end
   if M.ModSearchDown and M.ModSearchDown(mouse) then M.ItemShiftAction(key); return end
   if mouse == "RightButton" then
-    M.ToggleWatch(key)
     if M.HideTip then M.HideTip() end
     tipClose()
-    M.RefreshHome()
+    if M.ItemMenu then M.ItemMenu(key) end
   elseif M.Go then
     M.Go("chart", key)
   end
@@ -914,7 +914,7 @@ local HELP = {
   map = { "Watchlist map", {
     "Every watched item as a tile, cheapest first: green = under Fair, red = over Fair, the stronger the further. A gold dot marks what you hold and could sell now (the SELL ideas of Next moves).",
     "Plain tiles sit within 15% of Fair; dimmed tiles have no listing in the newest scan.",
-    "Hover for the item, click for its chart, right-click to unwatch (right-click again to undo)." } },
+    "Hover for the item, click for its chart, right-click for the item menu (it removes the item from the watchlist too)." } },
   moves = { "Next moves", {
     "Most urgent first: price alerts that fired in the last 24 hours, your listings that a newer scan undercuts, then SELL and BUY ideas by the gold they move, then alerts close to their limit.",
     "SELL: things you hold (bags, bank, mail - not listed yet) that trade at least 15% over Fair; list at or under the shown price. BUY: watched items, or liquid market picks marked new, at least 15% under Fair.",
@@ -983,8 +983,8 @@ do
       if M.ModPostDown(mouse) then M.PostItemStats(b.key); return end
       if M.ModSearchDown(mouse) then M.ItemShiftAction(b.key); return end
       if mouse == "RightButton" then
-        M.ToggleWatch(b.key)
-        if M.RefreshHome then M.RefreshHome() end
+        HideTip()
+        if M.ItemMenu then M.ItemMenu(b.key) end
       else
         GoChart(b.key)
       end
@@ -2149,13 +2149,8 @@ local function tileClick(self, mouse)
     M.RefreshHome()
     return
   end
-  if it and mouse == "RightButton" and not (M.ModPostDown and M.ModPostDown(mouse)) and not (M.ModSearchDown and M.ModSearchDown(mouse)) then
-    M.ToggleWatch(it.key)
-    M.home.unwatched[it.key] = true
-    if M.HideTip then M.HideTip() end
-    M.RefreshHome()
-    return
-  end
+  -- a right-click opens the item menu like on every item (itemClick); Remove
+  -- from watchlist there takes the tile off the map
   itemClick(self, mouse)
 end
 
@@ -2378,7 +2373,7 @@ local function moveTip(self)
     elseif e.past then tipLine("Fired earlier and still past the limit.", C.sub)
     elseif e.dist then tipLine(string.format("%.0f%% away from the limit.", e.dist * 100), C.sub) end
   end
-  tipLine("Click: chart    Right-click: watch / unwatch", C.muted)
+  tipLine("Click: chart    Right-click: item menu", C.muted)
   GameTooltip:Show()
 end
 
@@ -3092,6 +3087,6 @@ if M.RegisterTab then
       if arranging then
         return "drag a tile to its place   \194\183   S / M / L: its width   \194\183   " .. XMARK .. ": off the page   \194\183   Done locks the page"
       end
-      return "click an item for its chart   \194\183   right-click: watch / unwatch   \194\183   hover a card title for how it is computed"
+      return "click an item for its chart   \194\183   right-click: item menu   \194\183   hover a card title for how it is computed"
     end })
 end

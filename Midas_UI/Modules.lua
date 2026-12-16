@@ -1270,8 +1270,11 @@ end)
 --            each: the topic list stays short with many modules)
 --   itemMenu extra rows of the item menu (Nav.lua M.ItemMenu) under a line
 --            with the module's name
+--   itemPages chips on the link bars of an item (Nav.lua M.LinkBar) after
+--            Midas' own, and rows of the item menu before the module's others
 -- Every callback runs through M.ModuleCall.
 local ITEM_MENU_MAX = 24                -- module rows in one item menu, all modules together
+local ITEM_PAGE_MAX = 6                 -- module chips on one link bar, all modules together
 local modReady = false
 local modBuilt = {}                     -- [id] = true
 local menuMods = {}                     -- { handle, name, rows } in registration order
@@ -1477,8 +1480,8 @@ local function buildModule(q)
   if d.tile then buildTile(h, d) end
   if d.settings then buildSettings(h, d) end
   if d.help then buildHelp(h, d) end
-  if d.itemMenu and d.itemMenu[1] then
-    menuMods[#menuMods + 1] = { h = h, name = cutText(d.name, 40), rows = d.itemMenu }
+  if (d.itemMenu and d.itemMenu[1]) or (d.itemPages and d.itemPages[1]) then
+    menuMods[#menuMods + 1] = { h = h, name = cutText(d.name, 40), rows = d.itemMenu or {}, pages = d.itemPages or {} }
   end
 end
 
@@ -1493,8 +1496,50 @@ M.On("DB_READY", function() modReady = true; buildQueue() end)
 M.On("MODULE_REGISTERED", buildQueue)
 M.On("MODULE_ENABLED", buildQueue)
 
+-- the pages (itemPages) one module has for this item, at most `room` of them:
+-- { label, short, color, extra, tip, name, fn }. shown and extra only read.
+local function pagesOf(g, item, room)
+  local out, h = {}, g.h
+  for _, p in ipairs(g.pages) do
+    if #out >= room then break end
+    local show = true
+    if p.shown then
+      local ok, v = mcall(h, p.shown, item)
+      show = ok and v and true or false
+    end
+    if show then
+      local extra
+      if p.extra then
+        local ok, v = mcall(h, p.extra, item)
+        extra = ok and modText(v, 16) or nil
+        if extra == "" then extra = nil end
+      end
+      local run = p.run
+      out[#out + 1] = { label = p.label, short = p.short or p.label, color = p.color or "purple", extra = extra,
+                        tip = p.tip, name = g.name, fn = function() mact(h, run, item) end }
+    end
+  end
+  return out
+end
+
+-- Nav.lua M.LinkBar: the chips modules add to an item's link bar, in
+-- registration order; nil when there are none
+function M.ItemLinkExtras(key)
+  if not menuMods[1] then return nil end
+  local item = M.PublicItemKey and M.PublicItemKey(key)
+  if not item then return nil end
+  local out = {}
+  for _, g in ipairs(menuMods) do
+    if not g.h.disabled and g.pages[1] and #out < ITEM_PAGE_MAX then
+      for _, e in ipairs(pagesOf(g, item, ITEM_PAGE_MAX - #out)) do out[#out + 1] = e end
+    end
+  end
+  return out[1] and out or nil
+end
+
 -- Nav.lua M.ItemMenu: the rows modules add for this item, grouped per module;
--- nil when there are none. A row shows when its shown(item) says so.
+-- nil when there are none. A module's pages come first (with their extra
+-- text), then its menu rows. A row shows when its shown(item) says so.
 function M.ItemMenuExtras(key)
   if not menuMods[1] then return nil end
   local item = M.PublicItemKey and M.PublicItemKey(key)
@@ -1504,6 +1549,10 @@ function M.ItemMenuExtras(key)
     local h = g.h
     if not h.disabled and total < ITEM_MENU_MAX then
       local rows = {}
+      for _, e in ipairs(pagesOf(g, item, ITEM_MENU_MAX - total)) do
+        total = total + 1
+        rows[#rows + 1] = { label = e.label, extra = e.extra, fn = e.fn }
+      end
       for _, r in ipairs(g.rows) do
         local show = true
         if r.shown then
@@ -1535,7 +1584,7 @@ end
 -- through the handle of the module that made the widget: as the player's
 -- action when the player used the widget, as reading when the module's own
 -- reading code fires the widget's script.
---   API_VERSION = 1
+--   API_VERSION = 2 (1: everything but OpenItem, ItemPages, LinkBar)
 --   Text(parent, size?, color?, weight?) -> FontString
 --       size "h1" | "h2" | "body" | "small" | "tiny" or a number 6..40;
 --       color a key of Colors(); weight "regular" | "medium" | "semi"
@@ -1566,7 +1615,25 @@ end
 --                                                     tab by name ("Start" ... "Help"); true
 --                                                     when the window shows it afterwards
 --   RequestRefresh()                                  a refresh of the open tab soon
--- The three moving calls follow the rules of M.SelectTab (UI.lua): from an
+--   (v2) OpenItem(item, page) -> bool                 one page of the item: "chart", "tree"
+--                                                     (Crafting), "book" (offer book), "heat"
+--                                                     (heat map), "trades" (Trades, By Item),
+--                                                     "stock" (Net Worth, your stock); false
+--                                                     when the item has nothing on that page
+--                                                     (ItemPages tells) or the switch is refused
+--   (v2) ItemPages(item) -> array | nil               the pages Midas has for the item right
+--                                                     now, in Midas' order:
+--                                                     { page, label, extra (text | nil) }
+--   (v2) LinkBar(parent, opts?) -> bar                the chips Midas shows for an item on its
+--                                                     own pages (its pages, the watchlist switch,
+--                                                     the itemPages of every module); a click
+--                                                     opens the page, a right-click the item menu.
+--       opts { except = page (the page the bar sits on), short, watch, wrap (boolean),
+--              maxW 20..4000 (chips that do not fit are left out, or wrap into rows) }
+--       bar:SetItem(item | nil, maxW?) -> width       fills the bar (nil hides it); bar.h is
+--                                                     its height; anchor the bar yourself
+-- The moving calls (ItemMenu, OpenChart, OpenTab, OpenItem) follow the rules
+-- of M.SelectTab (UI.lua): from an
 -- action of the player they may open the window and switch; from a reading
 -- callback never; without a callback (a timer, a frame script of the module)
 -- only through the ui handed to Build and only while the open window shows
@@ -1719,7 +1786,28 @@ local function showing(i)
   return (M.frame and M.frame:IsShown() and M.curTab == i) and true or false
 end
 
-local UI = { API_VERSION = 1 }
+local UI = { API_VERSION = 2 }
+
+-- the pages of an item by their public names (Nav.lua M.LINK_DEST: "stock" is
+-- "holding" there)
+local PAGE_DEST = { chart = "chart", tree = "tree", book = "book", heat = "heat", trades = "trades", stock = "holding" }
+local PAGE_ORDER = { "chart", "tree", "book", "heat", "trades", "stock" }
+local PAGE_WANT = '"chart", "tree", "book", "heat", "trades" or "stock"'
+
+-- the open window shows this page (of this item, where the place tells)
+local function pageShown(dest, key)
+  if not (M.frame and M.frame:IsShown() and M.NavCapture and M.TAB) then return false end
+  local s, TAB = M.NavCapture(), M.TAB
+  if not s then return false end
+  if dest == "chart" then return s.tab == TAB.Charts and s.key == key and s.sub == nil end
+  if dest == "book" or dest == "heat" then return s.tab == TAB.Charts and s.key == key and s.sub == dest end
+  if dest == "holding" then
+    return s.tab == TAB["Net Worth"] and s.sub == "holding" and s.key ~= nil and tostring(s.key) == key
+  end
+  if dest == "trades" then return s.tab == TAB.Trades end
+  if dest == "tree" then return s.tab == TAB.Crafting end
+  return false
+end
 
 function UI.Text(parent, size, color, weight)
   if not isFrame(parent) then bad("Text", 1, "a frame") end
@@ -1928,11 +2016,72 @@ local function navFns(bound)
     navigate(bound, M.Go, "tab", i)
     return showing(i)
   end
+  function f.OpenItem(item, page)
+    local key = itemKey("OpenItem", item)
+    if type(page) ~= "string" or not PAGE_DEST[page] then bad("OpenItem", 2, PAGE_WANT) end
+    if not (key and M.Go and M.ItemLinkInfo) then return false end
+    local dest = PAGE_DEST[page]
+    -- nothing on that page for this item: no jump to an empty place
+    if not M.ItemLinkInfo(key)[dest] then return false end
+    -- shown already (where the place names the item): nothing to do
+    if dest ~= "trades" and dest ~= "tree" and pageShown(dest, key) then return true end
+    if not mayTry(bound) then return false end
+    navigate(bound, M.Go, dest, key)
+    return pageShown(dest, key)
+  end
   return f
 end
 do
   local f = navFns(nil)
-  UI.ItemMenu, UI.OpenChart, UI.OpenTab = f.ItemMenu, f.OpenChart, f.OpenTab
+  UI.ItemMenu, UI.OpenChart, UI.OpenTab, UI.OpenItem = f.ItemMenu, f.OpenChart, f.OpenTab, f.OpenItem
+end
+
+function UI.ItemPages(item)
+  local key = itemKey("ItemPages", item)
+  if not (key and M.ItemLinkInfo and M.LINK_DEST) then return nil end
+  local info, out = M.ItemLinkInfo(key), {}
+  for _, p in ipairs(PAGE_ORDER) do
+    local d = PAGE_DEST[p]
+    local e = info[d]
+    if e and M.LINK_DEST[d] then
+      out[#out + 1] = { page = p, label = M.LINK_DEST[d].label, extra = type(e.extra) == "string" and e.extra ~= "" and e.extra or nil }
+    end
+  end
+  return out[1] and out or nil
+end
+
+function UI.LinkBar(parent, opts)
+  if not isFrame(parent) then bad("LinkBar", 1, "a frame") end
+  if opts ~= nil and type(opts) ~= "table" then bad("LinkBar", 2, "a table or nil") end
+  local o = { sealed = true }
+  if opts then
+    local except = rawget(opts, "except")
+    if except ~= nil then
+      if type(except) ~= "string" or not PAGE_DEST[except] then bad("LinkBar", 2, "a table with except = " .. PAGE_WANT) end
+      o.except = PAGE_DEST[except]
+    end
+    for _, k in ipairs({ "short", "watch", "wrap" }) do
+      local v = rawget(opts, k)
+      if v ~= nil and type(v) ~= "boolean" then bad("LinkBar", 2, "a table with " .. k .. " = true or false") end
+      o[k] = v
+    end
+    local maxW = rawget(opts, "maxW")
+    if maxW ~= nil and not (type(maxW) == "number" and maxW >= 20 and maxW <= 4000) then
+      bad("LinkBar", 2, "a table with maxW = a number from 20 to 4000")
+    end
+    o.maxW = maxW
+  end
+  if not M.LinkBar then return nil end
+  local bar = M.LinkBar(parent, o)
+  local set = bar.SetItem
+  function bar:SetItem(item, maxW)
+    local key
+    if item ~= nil then key = itemKey("LinkBar:SetItem", item) end
+    optNum(maxW, "LinkBar:SetItem", 2, 20, 4000)
+    return set(self, key, maxW)
+  end
+  set(bar, nil)
+  return bar
 end
 
 function UI.RequestRefresh()

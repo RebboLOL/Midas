@@ -1256,6 +1256,68 @@ local function dockCloseTip(xb, setting)
     "Settings > Auction house > " .. setting .. " turns it off for good." }, "ANCHOR_TOP")
 end
 
+-- The docks never cover another window. A panel the game shows right of the
+-- AH window (professions, character, mail ...) ends the room they may use:
+-- M.AHDockEdge() = the left edge of the nearest such window in screen pixels,
+-- nil while nothing stands there. Asked several times a tick: one walk a frame.
+function M.AHDockEdge()
+  local now = GetTime and GetTime() or nil
+  if now and M._ahEdgeT == now then return M._ahEdge end
+  local AH = _G.AuctionFrame or _G.AuctionHouseFrame   -- classic / modern client
+  local edge
+  local function rect(fr)
+    local ok, l, r, t, b, s = pcall(function()
+      return fr:GetLeft(), fr:GetRight(), fr:GetTop(), fr:GetBottom(), fr:GetEffectiveScale()
+    end)
+    if not ok or type(l) ~= "number" or type(r) ~= "number" or type(t) ~= "number" or type(b) ~= "number" then
+      return nil
+    end
+    if type(s) ~= "number" or s <= 0 then s = 1 end
+    return l * s, r * s, t * s, b * s
+  end
+  local al, ar, at, ab
+  if type(AH) == "table" and AH.GetRight then al, ar, at, ab = rect(AH) end
+  if al then
+    local function look(fr)
+      if type(fr) ~= "table" or fr == AH then return end
+      local okv, vis = pcall(function() return fr:IsVisible() end)
+      if not okv or not vis then return end
+      local l, r, t, b = rect(fr)
+      if not l then return end
+      if r <= ar then return end                -- left of the AH or within it: not where the docks go
+      if b >= at or t <= ab then return end     -- above or below the AH window
+      if not edge or l < edge then edge = l end
+    end
+    local wins = _G.UIPanelWindows
+    if type(wins) == "table" then
+      for name in pairs(wins) do look(_G[name]) end
+    end
+    local getPanel = _G.GetUIPanel                -- panels registered without an entry in that table
+    if type(getPanel) == "function" then
+      for _, area in ipairs({ "left", "center", "right", "doublewide" }) do
+        local ok, fr = pcall(getPanel, area)
+        if ok then look(fr) end
+      end
+    end
+  end
+  M._ahEdgeT, M._ahEdge = now, edge
+  return edge
+end
+
+-- the width a dock (f) may take right of its anchor before it reaches that
+-- window, in the dock's own units; nil = no window there
+function M.AHDockRoom(anchor, f)
+  local edge = M.AHDockEdge()
+  if not edge or not (anchor and anchor.GetRight) then return nil end
+  local r = anchor:GetRight()
+  if type(r) ~= "number" then return nil end
+  local function sc(fr)
+    local s = fr and fr.GetEffectiveScale and fr:GetEffectiveScale()
+    return (type(s) == "number" and s > 0) and s or 1
+  end
+  return (edge - r * sc(anchor)) / sc(f)
+end
+
 local function ahBookPanel()
   if ahb then return ahb end
   local AH = _G.AuctionFrame or _G.AuctionHouseFrame   -- classic / modern client
@@ -1450,7 +1512,7 @@ local function ahBookFill(id)
 end
 
 function M.ShowAHBook(id)
-  if not id then if ahb then ahb:Hide() end return end
+  if not id then if ahb then ahb._want = nil; ahb:Hide() end return end
   if not M.db then return end
   if M.db.config and M.db.config.ahBook == false then if ahb then ahb:Hide() end return end
   if ahb and ahb._dismissed then return end   -- X-ed away for this AH visit
@@ -1460,6 +1522,10 @@ function M.ShowAHBook(id)
   local f = ahBookPanel()
   if not f then return end
   f._id = id
+  f._want = id   -- the item it shows as soon as there is room (the dock watch below)
+  -- a window right of the AH leaves no room: the book waits instead of covering it
+  local room = M.AHDockRoom(f:GetParent(), f)
+  if room and room < (f:GetWidth() or 320) - 2 then f:Hide(); return end
   ahBookFill(id)
   f:Show()
 end
@@ -1492,7 +1558,7 @@ M.SafeRegister(ahbEv, "ITEM_SEARCH_RESULTS_UPDATED")        -- modern: item buy 
 M.SafeRegister(ahbEv, "COMMODITY_SEARCH_RESULTS_UPDATED")   -- modern: commodity buy view
 ahbEv:SetScript("OnEvent", function(_, ev, a1)
   if ev == "AUCTION_HOUSE_CLOSED" then
-    if ahb then ahb:Hide(); ahb._dismissed = nil end
+    if ahb then ahb:Hide(); ahb._dismissed = nil; ahb._want = nil end
   elseif ev == "AUCTION_HOUSE_SHOW" then
     hookModernSell()
   elseif ev == "NEW_AUCTION_UPDATE" then
@@ -1581,22 +1647,30 @@ local function bookOn()
 end
 
 -- the dock's width: 420, narrower when the screen ends sooner right of its
--- anchor (in the dock's own scale), never under 260 (then it runs past)
+-- anchor (in the dock's own scale), never under 260 (then it runs past). A
+-- window right of the AH (M.AHDockEdge) narrows it the same way, but the dock
+-- never runs into it: nil when not even 260 fit, and the chart waits.
 local AHC_MIN_W = 260
 local function ahChartWidth(f, anchor)
+  local room = M.AHDockRoom(anchor, f)
+  if room and room ~= room then room = nil end   -- NaN
+  if room and room < AHC_MIN_W then return nil end
   local ur = UIParent and UIParent.GetRight and UIParent:GetRight()
   local ar = anchor and anchor.GetRight and anchor:GetRight()
-  if type(ur) ~= "number" or type(ar) ~= "number" then return AHC_W end
+  if type(ur) ~= "number" or type(ar) ~= "number" then return room and math.min(AHC_W, math.floor(room)) or AHC_W end
   local function sc(fr)
     local s = fr.GetEffectiveScale and fr:GetEffectiveScale()
     return (type(s) == "number" and s > 0) and s or 1
   end
   local avail = (ur * sc(UIParent) - ar * sc(anchor)) / sc(f)
   if avail ~= avail then return AHC_W end   -- NaN
-  return math.max(AHC_MIN_W, math.min(AHC_W, math.floor(avail - 4)))
+  local w = math.max(AHC_MIN_W, math.min(AHC_W, math.floor(avail - 4)))
+  if room and w > room then w = math.floor(room) end
+  return w
 end
 
--- right of the offer book while it is shown, else on the AH window itself
+-- right of the offer book while it is shown, else on the AH window itself;
+-- false (and hidden) while a window beside the AH leaves it no room
 local function ahChartPlace()
   local f = ahc
   if not f then return end
@@ -1614,6 +1688,11 @@ local function ahChartPlace()
   f._anchor = anchor
   -- a new width redraws the chart through the canvas' OnSizeChanged
   local w = ahChartWidth(f, anchor)
+  if not w then
+    f._wSet = nil
+    if f:IsShown() then f:Hide() end
+    return false
+  end
   f._wSet = w
   f:SetWidth(w)
   -- a narrow dock keeps its header clear of the Book button
@@ -1627,6 +1706,11 @@ local function ahChartRefit()
   local f = ahc
   if not (f and f._anchor) then return end
   local w = ahChartWidth(f, f._anchor)
+  if not w then          -- a window opened beside the AH: make way
+    f._wSet = nil
+    if f:IsShown() then f:Hide() end
+    return
+  end
   if w == f._wSet then return end
   f._wSet = w
   f:SetWidth(w)
@@ -1898,7 +1982,7 @@ ahChartFill = function(force)
 end
 
 function M.ShowAHChart(id)
-  if not id then if ahc then ahc:Hide() end return end
+  if not id then if ahc then ahc._want = nil; ahc:Hide() end return end
   if not M.db then return end
   if not chartOn() then if ahc then ahc:Hide() end return end
   if ahc and ahc._dismissed then return end   -- X-ed away for this AH visit
@@ -1909,7 +1993,8 @@ function M.ShowAHChart(id)
   if not f then return end
   hookBook()
   f._id = id
-  ahChartPlace()
+  f._want = id   -- the item it shows as soon as there is room (the dock watch below)
+  if ahChartPlace() == false then return end
   f:Show()
   ahChartFill()
 end
@@ -1940,8 +2025,10 @@ function M.AHPick(id)
   if id == nil then return end
   local cfg = M.db and M.db.config
   if type(cfg) ~= "table" then return end
-  local inBook = ahb and ahb:IsShown() and ahb._id == id and bookHasData(id)
-  local inChart = ahc and ahc:IsShown() and ahc._id == id and ahc._hasData
+  -- a dock that waits for room (._want) counts like a shown one
+  local inBook = ahb and (ahb:IsShown() or ahb._want == id) and ahb._id == id and bookHasData(id)
+  local inChart = ahc and ahc._id == id
+    and ((ahc:IsShown() and ahc._hasData) or (not ahc:IsShown() and ahc._want == id and chartHasData(id)))
   if inBook or inChart then cfg.ahLastPick = id end
 end
 
@@ -1952,6 +2039,8 @@ end
 local function ahRestore(try)
   if ahPickedVisit or not M.AHOpen then return end
   local cfg = M.db and M.db.config
+  -- Settings > Auction house > "Open with the last item" off: wait for a pick
+  if type(cfg) == "table" and cfg.ahRestore == false then return end
   local id = type(cfg) == "table" and tonumber(cfg.ahLastPick) or nil
   if not id or id <= 0 or id % 1 ~= 0 then return end
   if not (_G.AuctionFrame or _G.AuctionHouseFrame) then
@@ -2026,19 +2115,45 @@ function M.AHChartRedraw(force)
   if ahc:IsShown() and ahc._id then ahChartFill(force) end
 end
 
+-- the dock watch, four times a second while the AH is open: a dock makes way
+-- when a window opens beside the AH (M.AHDockEdge) and comes back with its item
+-- once the room is free again. Switched off, X-ed away or emptied docks stay away.
+local function ahDockWatch(self, el)
+  self._acc = (self._acc or 0) + (el or 0)
+  if self._acc < 0.25 then return end
+  self._acc = 0
+  if not M.AHOpen then return end
+  if ahb and ahb._want and bookOn() and not ahb._dismissed then
+    if ahb:IsShown() then
+      local room = M.AHDockRoom(ahb:GetParent(), ahb)
+      if room and room < (ahb:GetWidth() or 320) - 2 then ahb:Hide() end
+    else
+      local id = ahb._want   -- not a feeder (those go through M.AHPick): the same item again
+      M.ShowAHBook(id)
+      hookBook()
+    end
+  end
+  if ahc and ahc._want and chartOn() and not ahc._dismissed then
+    if ahc:IsShown() then ahChartRefit() else M.ShowAHChart(ahc._want) end
+  end
+end
+
 local ahcEv = CreateFrame("Frame")
 M.SafeRegister(ahcEv, "AUCTION_HOUSE_SHOW")
 M.SafeRegister(ahcEv, "AUCTION_HOUSE_CLOSED")
-ahcEv:SetScript("OnEvent", function(_, ev)
+ahcEv:SetScript("OnEvent", function(self, ev)
   if ev == "AUCTION_HOUSE_SHOW" then
+    self._acc = 0
+    self:SetScript("OnUpdate", ahDockWatch)
     ahPickedVisit = nil
     -- next frame: the scanners' own handlers set M.AHOpen first
     if C_Timer and C_Timer.After then C_Timer.After(0, function() ahRestore(0) end) end
     return
   end
+  self:SetScript("OnUpdate", nil)
   ahPickID = nil
   -- the next visit draws afresh (older rows from sync or imports, Crafted line)
-  if ahc then ahc:Hide(); ahc._dismissed = nil; ahc._sig = nil; ahc._fp = nil end
+  if ahc then ahc:Hide(); ahc._dismissed = nil; ahc._want = nil; ahc._sig = nil; ahc._fp = nil end
   paintToggles()
 end)
 end
@@ -3057,8 +3172,9 @@ local function CreateRankTab(panel, opts)
       if not btn.key then return end
       if M.ModPostDown(mouse) then M.PostItemStats(btn.key); return end
       if M.ModSearchDown(mouse) then M.ItemShiftAction(btn.key); return end
-      if mouse == "RightButton" then M.ToggleWatch(btn.key); st.Refresh()
-      elseif btn.addable then M.ToggleWatch(btn.key); st.Refresh()
+      if ItemMenuClick(mouse, btn.key) then return end      -- the item menu, as on every page
+      if mouse == "RightButton" then return end
+      if btn.addable then M.ToggleWatch(btn.key); st.Refresh()
       else GoChart(btn.key) end
     end)
     -- drag a watchlist row onto a group header, one of its rows, or a drop
@@ -3434,7 +3550,7 @@ end
 M.RegisterTab({ id = "Watchlist", index = TAB.Watchlist, module = "core",
   build = function(panel) M.BuildWatch(panel) end,
   refresh = function() if M.RefreshWatch then M.RefreshWatch() end end,
-  hint = "\"+ group\" creates a section   \194\183   drag a row onto a group   \194\183   right-click removes   \194\183   group: drag to reorder, right-click for its menu" })
+  hint = "\"+ group\" creates a section   \194\183   drag a row onto a group   \194\183   right-click: item menu   \194\183   group: drag to reorder, right-click for its menu" })
 
 -- ===== Trades tab: history + per-item sellability ===========================
 local LOG_COLS = {

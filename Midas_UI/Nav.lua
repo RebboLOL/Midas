@@ -406,6 +406,13 @@ local function linkTip(chip)
     GameTooltip:AddLine(on and "On your watchlist - click to remove it."
       or "Click to watch it: the Start page and the Watchlist tab show its buy and sell signal.",
       C.sub[1], C.sub[2], C.sub[3], true)
+  elseif d == "mod" then
+    -- a page of a module (Modules.lua M.ItemLinkExtras)
+    local m = chip.mod or {}
+    local col = C[m.color] or C.purple
+    GameTooltip:AddLine(m.label or "", col[1], col[2], col[3])
+    if m.tip then GameTooltip:AddLine(m.tip, C.sub[1], C.sub[2], C.sub[3], true) end
+    GameTooltip:AddLine("A page of the module " .. tostring(m.name or "?") .. ".", C.muted[1], C.muted[2], C.muted[3], true)
   else
     local def = DEST[d]
     local col = C[def.color] or C.accent
@@ -454,6 +461,10 @@ end
 -- opts.maxW    = width budget; chips that do not fit are dropped (the
 --                right-click menu still lists them) unless opts.wrap
 -- opts.wrap    = wrap into further rows inside maxW (bar.h grows)
+-- opts.sealed  = a bar handed to a module (MidasAPI.UI.LinkBar): its chip list
+--                and options stay off the frame
+-- After Midas' own chips and the watchlist toggle come the pages modules add
+-- (itemPages, Modules.lua M.ItemLinkExtras): first to go when the width ends.
 -- The caller anchors the bar; with a RIGHT anchor the chips grow leftwards.
 local CHIP_H, GAP = 20, 6
 
@@ -461,10 +472,12 @@ function M.LinkBar(parent, opts)
   opts = opts or {}
   local bar = CreateFrame("Frame", nil, parent)
   bar:SetSize(1, CHIP_H)
-  bar.chips, bar.opts, bar.h = {}, opts, CHIP_H
+  local chips = {}
+  bar.h = CHIP_H
+  if not opts.sealed then bar.chips, bar.opts = chips, opts end
 
   local function chip(i)
-    local c = bar.chips[i]
+    local c = chips[i]
     if c then return c end
     c = T.Chip(bar, CHIP_H, opts.short)
     c:HookScript("OnEnter", linkTip)
@@ -477,6 +490,10 @@ function M.LinkBar(parent, opts)
       if not self.key then return end
       if M.HideCraftPeek then M.HideCraftPeek() end
       if button == "RightButton" then M.ItemMenu(self.key); return end
+      if self.dest == "mod" then
+        if self.mod and self.mod.fn then self.mod.fn() end
+        return
+      end
       if self.dest == "watch" then
         local on = M.ToggleWatch(self.key)
         M.Print(M.ItemName(self.key) .. (on and " is on your watchlist now." or " left your watchlist."))
@@ -487,7 +504,7 @@ function M.LinkBar(parent, opts)
       end
       M.Go(self.dest, self.key)
     end)
-    bar.chips[i] = c
+    chips[i] = c
     return c
   end
 
@@ -496,7 +513,7 @@ function M.LinkBar(parent, opts)
   function bar:SetItem(key, maxW)
     self.key = key and tostring(key) or nil
     self.maxW = maxW or opts.maxW
-    for _, c in ipairs(self.chips) do c:Hide() end
+    for _, c in ipairs(chips) do c:Hide() end
     if not self.key then self:SetWidth(1); self.h = CHIP_H; self:SetHeight(CHIP_H); self:Hide(); return 0 end
     local info = M.ItemLinkInfo(self.key)
     local list = {}
@@ -504,13 +521,21 @@ function M.LinkBar(parent, opts)
       if d ~= opts.except and info[d] and not (opts.skip and opts.skip[d]) then list[#list + 1] = d end
     end
     if opts.watch then list[#list + 1] = "watch" end
+    -- the pages of modules for this item (tables, not page names)
+    local mods = M.ItemLinkExtras and M.ItemLinkExtras(self.key)
+    for _, e in ipairs(mods or {}) do list[#list + 1] = e end
     local x, y, rowW, n = 0, 0, 0, 0
     local limit = self.maxW
     for i, d in ipairs(list) do
       local c = chip(i)
-      c.dest, c.key, c.info = d, self.key, info[d]
+      local mod = type(d) == "table" and d or nil
+      if mod then d = "mod" end
+      c.dest, c.key, c.info, c.mod = d, self.key, info[d], mod
       local w
-      if d == "watch" then
+      if mod then
+        c.filled = nil
+        w = c:Set(opts.short and mod.short or mod.label, mod.extra, mod.color)
+      elseif d == "watch" then
         local on = M.IsWatched and M.IsWatched(self.key)
         c.filled = on
         w = c:Set(on and "Watched" or "+ Watch", nil, "accent", true)
@@ -731,7 +756,7 @@ function M.ItemMenu(key, ctx)
     r.inert = true
     r.base, r.col = C.muted, C.muted
     r.l:SetTextColor(T.Unpack(C.muted))
-    for _, e in ipairs(g.rows) do row(e.label, nil, nil, e.fn, true) end
+    for _, e in ipairs(g.rows) do row(e.label, e.extra, nil, e.fn, true) end
   end
   f:SetHeight(y + 6)
   -- open under the cursor, the cursor resting on the title row

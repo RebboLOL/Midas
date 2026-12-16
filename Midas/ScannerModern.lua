@@ -910,6 +910,8 @@ local function onPassiveBrowse(event)
     lastPrice = time()
     if scanPending then M._priceLast = { items = n } end
     M.CommitScan(acc, { noDepth = true, note = " Read from another addon's scan." })
+    -- its rows per gear variant follow through the import (Import.lua)
+    if M.ImportAfterScan then M.ImportAfterScan() end
   elseif M.CommitQuick then
     M.CommitQuick(acc)
   end
@@ -1026,7 +1028,8 @@ local function processSnapshot(foreign)
       end
       M.CommitScan(acc)
       -- an own full scan: let the other addons have its prices too
-      if not foreign then echoScan() end
+      if not foreign then echoScan()
+      elseif M.ImportAfterScan then M.ImportAfterScan() end
     end
   end)
 end

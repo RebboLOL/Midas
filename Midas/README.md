@@ -106,8 +106,8 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
   with `/midas keys search alt right`. Auctionator's result lists pass only Shift + left-click on.
 - **Right-click any item inside Midas** – a list row, a card in the crafting tree, the name on the
   chart – for the **item menu**: its chart, craft tree, offer book, your trades and your stock, plus
-  add to / remove from the watchlist, post its price to chat and (at the AH) search it. On the Start
-  page and in the Watchlist tab right-click keeps toggling the watchlist. See *Item pages and links*.
+  add to / remove from the watchlist, post its price to chat and (at the AH) search it. The menu is the same
+  on every page, the Start page and the Watchlist tab included. See *Item pages and links*.
 - `/midas` – open/close the window (ESC closes too)
 - `/midas help` – print this command list in-game (any unknown command shows it too)
 - `/midas help <word>` – open the Help tab and search it (`/midas help fair`)
@@ -161,12 +161,12 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    week, exactly as the Trades tab counts it, your sell-through and the latest trades, one line per
    item and day); below, the **WATCHLIST MAP** – every watched item as a tile, cheapest first, green
    when it trades under Fair, red when you own it and it trades clearly over Fair (ready to sell),
-   dimmed when it is not listed; right-click a tile to unwatch it (right-click again to undo) – next
+   dimmed when it is not listed; right-click a tile for the item menu (it removes the item from the watchlist too) – next
    to **NEXT MOVES**: price alerts that fired in the last 24 hours, your listings a newer scan
    undercuts, then **SELL** ideas from your bags, bank and mail (with the price to list at) and
    **BUY** ideas from your watchlist and the market, ranked by the gold they move, then alerts close
    to their limit. Hover a card title for how its numbers are made; items work like everywhere else –
-   hover for the tooltip, left-click for the chart, right-click to watch or unwatch. Prefer the old
+   hover for the tooltip, left-click for the chart, right-click for the item menu. Prefer the old
    layout? The **Dashboard | Classic** switch next to the tabs brings back the earlier start page
    (net worth, market today, buy low / sell high, movers with price alerts, your trades); Midas
    remembers the choice.
@@ -514,6 +514,7 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   shards **which disenchants yield them**. Disenchant odds are the known approximate values.
 - **Tooltips** – items carry a *Craft* line (cost now and Fair with the profit), gear a *Disenchant* line,
   recipe items a *Payoff* line and materials a *Used in* count; Settings > Tooltips > *Craft cost lines* turns them off.
+  *Disenchant results* (off by default) lists under the Disenchant line every possible result with its odds, its count and its price now.
   *Vendor price* (off by default) adds what a merchant pays for one unit, next to what the auction house leaves after its cut.
   *Show on key* (Always by default) shows the Midas lines and the tooltip chart only while you hold Shift, Ctrl or Alt over an item.
 - **Charts** – the market line shows **Crafted** (what it costs to make now, with its distance to Current)
@@ -642,7 +643,7 @@ a full **item link**, or a raw archive key (`gr:...` for suffixed gear).
   `scan.request`, `events.scan`, `events.alert`, `events.trade`, `events.ah`, `events.server`,
   `modules` and `modules.ui` (only while the Midas window is loaded), `tiles` (API version 4: a
   module's tile on the Start page), `search.background` (since Midas 1.4.2, on clients with item
-  searches); unknown names return `false`.
+  searches), `modules.pages` (API version 5: a module's pages of an item); unknown names return `false`.
 - `MidasAPI.BackgroundSearch(itemID)` – call it right before your own
   `C_AuctionHouse.SendSearchQuery` for that item: the answer still becomes the item's live price, but
   the offer book and the price chart at the auction house keep the item the player picked. It covers
@@ -675,7 +676,10 @@ changed), never from a callback that only reads or draws; from a timer or frame 
 through the `ui` handed to its `Build`, and only while the player is on that module's tab of the open window. Since API version 4 a module may also bring a **tile** for the Start page
 (`tile = { title, sizes, size, tall, Build(frame, ui), Refresh(frame, width, height) }`, `Has("tiles")`):
 it starts off the page, the player puts it on in the tray or in Settings, its title row names the module
-and opens its tab, and an error shows a card inside the tile. Every callback of a module runs trapped: ten errors stop the module
+and opens its tab, and an error shows a card inside the tile. Since API version 5 (`Has("modules.pages")`) a module reaches every page of an item and adds its own:
+`ui.OpenItem(item, page)` opens `"chart"`, `"tree"`, `"book"`, `"heat"`, `"trades"` or `"stock"`, `ui.ItemPages(item)` lists the pages Midas has for the item,
+`ui.LinkBar(parent, opts)` is the row of chips the Charts and Crafting tabs show for an item, and `itemPages = { { label, short, color, tip, shown(item), extra(item), run(item) } }`
+puts a chip of the module on every such row and into the item menu. Every callback of a module runs trapped: ten errors stop the module
 for the session (`/midas modules` lists the modules, `/midas modules reset <id>` starts one
 again), Midas itself keeps running. The call returns `true` or `false` plus a fixed word and the
 field it refers to, and never prints to chat. Every field with its limits is listed at the top of

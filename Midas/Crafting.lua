@@ -1022,6 +1022,19 @@ function M.CraftTipRows(id, mode, header)
     local tag = de.complete and "" or "  |cff9a968c(partial)|r"
     rows[#rows + 1] = { "double", "Disenchant  " .. G .. "~" .. money(de.now) .. "|r" .. tag,
       P .. "fair ~" .. money(de.fair) .. "|r", 0.78, 0.76, 0.70, 0.78, 0.76, 0.70 }
+    -- Settings > "Disenchant results" (opt-in, config.tooltipDE): one row per
+    -- possible result with its odds and count, and what one unit costs now
+    if M.db.config.tooltipDE == true then
+      for _, r in ipairs(de.results) do
+        local c100 = r.chance * 100
+        local odds = (c100 < 1) and string.format("%.1f%%", c100) or string.format("%.0f%%", c100)
+        local qty = (r.lo == r.hi) and tostring(r.lo) or (r.lo .. "-" .. r.hi)
+        local name = (M.ItemName and M.ItemName(tostring(r.id))) or ("Item #" .. r.id)
+        rows[#rows + 1] = { "double", string.format("  %s  ~%s  %sx", name, odds, qty),
+          r.now and (G .. money(r.now) .. "|r") or "|cff9a968cno price|r",
+          0.55, 0.58, 0.64, 0.78, 0.76, 0.70 }
+      end
+    end
   end
   if pay then
     -- a recipe item: how many crafts until their profit pays for it

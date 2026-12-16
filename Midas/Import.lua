@@ -251,7 +251,7 @@ local function runImport(src, handle, fp, force)
     if wasEmpty then msg = msg .. "  Open /midas to explore." end
     M.Print(msg)
     if M.FireAPIEvent then M.FireAPIEvent("IMPORT_COMPLETE", { source = src.name, items = items, rows = rows }) end
-  elseif force then
+  elseif force == true then
     M.Print("import: nothing new from " .. src.name .. ".")
   end
 end
@@ -465,8 +465,34 @@ function M.ImportExternal(force)
   end
   if #q == 0 then
     M._importChain = nil
-    if force then M.Print("import: no other price-database addon found (Auctionator, aux).") end
+    if force == true then M.Print("import: no other price-database addon found (Auctionator, aux).") end
     return
   end
   runNext(q, 1, force, 0)
+end
+
+-- After a scan another addon ran (ScannerModern.lua reads its list per item
+-- ID): that addon files gear with a random suffix per variant, and those rows
+-- reach the archive only through the import. So the import follows the scan
+-- instead of waiting for the next login. Auctionator writes its prices over
+-- many frames (Database.ticker): the import starts once it is through.
+-- force = "scan": past the fingerprint, without the "nothing new" chat lines.
+function M.ImportAfterScan()
+  if not M.db or M._importAfter then return end
+  M._importAfter = true
+  local tries = 0
+  local function go()
+    tries = tries + 1
+    local adb = type(Auctionator) == "table" and Auctionator.Database
+    local tk = type(adb) == "table" and adb.ticker
+    local busy = false
+    if type(tk) == "table" and type(tk.IsCancelled) == "function" then
+      local ok, done = pcall(tk.IsCancelled, tk)
+      busy = ok and not done
+    end
+    if busy and tries < 30 then C_Timer.After(2, go); return end
+    M._importAfter = nil
+    M.ImportExternal("scan")
+  end
+  C_Timer.After(5, go)
 end
