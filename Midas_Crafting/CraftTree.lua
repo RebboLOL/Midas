@@ -114,6 +114,7 @@ local function setItem(id, noHist)
     ct.hist[#ct.hist + 1] = ct.id
     ct.fwd = {}
   end
+  if ct.id ~= id then ct.craftProgress = nil end
   ct.id = id
   ct.home = true              -- a new item opens with the item in view
   ct.tblOff = 0               -- and its table from the top
@@ -1222,6 +1223,7 @@ local function setQty(v, typing)
   if v < 1 then v = 1 elseif v > QTY_MAX then v = QTY_MAX end
   local changed = (v ~= qtyN())
   ct.qty = v
+  if changed then ct.craftProgress = nil end
   if not typing and ct.qtyEdit then ct.qtyEdit:SetText(tostring(v)) end
   if changed and ct.view == "table" and ct.redrawTable then ct.redrawTable() end   -- the rows count for it too
   if changed and ct.footCC and fillFoot then fillFoot(ct.footRoot, ct.footCC) end
@@ -2055,7 +2057,11 @@ end
 -- the right your own choice for the material: Make or Buy. "Tree | Table" in
 -- the field's top right corner switches the view (config.craftView).
 local TBL_ROWH, TBL_HEAD, TBL_GAP = 30, 22, 8
+local TBL_CHOICE_W, TBL_CRAFT_W = 108, 94
 local TBL_COLS = {
+  { key = "bags", head = "BAGS", w = 44, stock = true, tip = { "Bags", "Quantity carried by this character." } },
+  { key = "bank", head = "BANK", w = 44, stock = true, tip = { "Bank",
+    "This character's last bank scan. Open the bank to update it. A dash means no scan yet." } },
   { key = "make", head = "MAKE", w = 88, tip = { "Make",
     "What making the step costs for the items set in the footer box: its materials, each bought or made the way the calculation takes it. Bright = the way it is counted." } },
   { key = "buy", head = "BUY", w = 88, tip = { "Buy",
@@ -2064,9 +2070,11 @@ local TBL_COLS = {
     "Buy minus make for the step. Red = buying is the cheaper way." } },
   { key = "profit", head = "PROFIT", w = 96, tip = { "Profit",
     "What making the step to sell on the AH would earn after the 5% cut. On the item's own row: the profit of the craft." } },
-  { key = "choice", head = "YOUR CHOICE", w = 108, tip = { "Your choice",
+  { key = "choice", head = "YOUR CHOICE", w = TBL_CHOICE_W, tip = { "Your choice",
     "Make or Buy for this material. Your choice wins over Make or buy and Buy unknown and counts for this item's tree, table and footer; Top crafts and the tooltips keep the cheapest way.",
     "Click the way the calculation takes anyway to drop your choice." } },
+  { key = "craft", head = "CRAFT", w = TBL_CRAFT_W, tip = { "Craft this step",
+    "Start just this recipe. The button shows the number of crafts needed for the quantity below, rounded up to whole batches." } },
 }
 
 -- the scroll range: every step plus the TOTAL row under the last one
@@ -2093,6 +2101,239 @@ local function setChoice(mid, want)
   M.RefreshCrafting()
 end
 
+-- Hide only the profession session used by a Midas Craft click. Calling
+-- ProfessionsFrame:Hide() can close the trade skill and interrupt the batch.
+do
+  local saved, hooked, moving, pending, restoreLater
+  local events = CreateFrame("Frame")
+
+  function M.RestoreCraftDialog()
+    pending = nil
+    if not saved then return end
+    if InCombatLockdown() then
+      restoreLater = true
+      events:RegisterEvent("PLAYER_REGEN_ENABLED")
+      return
+    end
+    local original = saved
+    saved, restoreLater = nil, nil
+    local frame = original.frame
+    frame:ClearAllPoints()
+    for _, point in ipairs(original.points) do
+      frame:SetPoint(unpack(point, 1, 5))
+    end
+    frame:SetClampedToScreen(original.clamped)
+  end
+
+  local function moveAside(frame)
+    if moving or not saved or saved.frame ~= frame or restoreLater or InCombatLockdown() then return end
+    moving = true
+    frame:ClearAllPoints()
+    frame:SetPoint("TOPLEFT", UIParent, "TOPRIGHT", 10000, 0)
+    moving = nil
+  end
+
+  local function tryMove()
+    local frame = ProfessionsFrame
+    if not pending or not frame or not frame:IsShown() or InCombatLockdown() then return end
+    local base = C_TradeSkillUI.GetBaseProfessionInfo and C_TradeSkillUI.GetBaseProfessionInfo()
+    if base and base.professionID and base.professionID ~= pending.prof then return end
+    if saved then pending = nil; return end
+    -- Leave frames already moved away by another profession add-on alone.
+    local left = frame:GetLeft()
+    if not left or frame:GetNumPoints() == 0 then return end
+    if frame:GetScale() < 0.01 or left > UIParent:GetWidth() * 3 then pending = nil; return end
+    local points = {}
+    for i = 1, frame:GetNumPoints() do points[i] = { frame:GetPoint(i) } end
+    saved = { frame = frame, points = points, clamped = frame:IsClampedToScreen(), prof = pending.prof }
+    pending = nil
+    if hooked ~= frame then
+      hooked = frame
+      -- Blizzard can re-anchor the panel after the profession data arrives.
+      hooksecurefunc(frame, "SetPoint", moveAside)
+      frame:HookScript("OnHide", M.RestoreCraftDialog)
+    end
+    frame:SetClampedToScreen(false)
+    moveAside(frame)
+  end
+
+  function ct.hideCraftDialog(prof)
+    if not M.MODERN_AH or not M.db.config.hideCraftDialog or InCombatLockdown() then return end
+    if saved and saved.prof ~= prof then M.RestoreCraftDialog() end
+    local request = { prof = prof }
+    pending = request
+    tryMove()
+    -- The first click can load Blizzard's UI asynchronously. Don't carry
+    -- the request forward to a later, manually opened profession.
+    local attempts = 0
+    local function retry()
+      if pending ~= request then return end
+      tryMove()
+      attempts = attempts + 1
+      if pending ~= request then return end
+      if attempts >= 20 then pending = nil else C_Timer.After(0.1, retry) end
+    end
+    if pending then C_Timer.After(0, retry) end
+  end
+
+  if M.MODERN_AH then
+    events:RegisterEvent("TRADE_SKILL_SHOW")
+    events:RegisterEvent("TRADE_SKILL_CLOSE")
+    events:RegisterEvent("PLAYER_LOGOUT")
+    events:SetScript("OnEvent", function(self, event)
+      if event == "TRADE_SKILL_SHOW" then
+        if saved then
+          local base = C_TradeSkillUI.GetBaseProfessionInfo and C_TradeSkillUI.GetBaseProfessionInfo()
+          if base and base.professionID and base.professionID ~= saved.prof then M.RestoreCraftDialog() end
+        end
+      else
+        if event == "PLAYER_REGEN_ENABLED" then self:UnregisterEvent(event) end
+        M.RestoreCraftDialog()
+      end
+    end)
+  end
+end
+
+-- Count confirmed casts only. A repeat can stop after the first successful
+-- cast even when CraftRecipe received the full quantity.
+do
+  local api = C_TradeSkillUI
+  local events = CreateFrame("Frame")
+  local function refresh()
+    for _, row in ipairs(ct.tblRowsF or {}) do
+      if row:IsVisible() and row.node and row.node.runs then ct.updateRunLabel(row) end
+    end
+  end
+  function ct.remaining(node)
+    local p = ct.craftProgress
+    if p and node.runs == p.total and node.path == p.path and node.rec and node.rec.spell == p.spell then
+      return p.total - p.done
+    end
+    return node.runs
+  end
+  function ct.updateRunLabel(row)
+    row.runs = ct.remaining(row.node)
+    row.craft.text:SetText("Craft " .. row.runs)
+    row.craftTip[1] = nameOf(row.node.id) .. "  ·  " .. row.runs .. (row.runs == 1 and " craft" or " crafts")
+  end
+  function ct.trackBatch(node, runs)
+    local p = { path = node.path, spell = node.rec.spell, total = node.runs,
+      done = node.runs - runs, requested = runs, casts = 0 }
+    ct.craftProgress = p
+    refresh()
+    -- If no cast ever starts, don't count an unrelated later craft.
+    C_Timer.After(5, function()
+      if ct.craftProgress == p and not p.started and p.casts == 0 then p.paused = true end
+    end)
+  end
+  if M.MODERN_AH and api then
+    for _, method in ipairs({ "StopRecipeRepeat", "CloseTradeSkill" }) do
+      local key = method
+      if api[key] then
+        hooksecurefunc(api, key, function()
+          local p = ct.craftProgress
+          if not p or p.paused or p.stop then return end
+          local stack = debugstack and debugstack(2, 6, 0) or ""
+          p.stop = key .. " " .. (stack:match("([%w_%-]+%.lua[^%d]*%d+)") or "")
+        end)
+      end
+    end
+    events:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")
+    events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
+    events:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player")
+    events:RegisterEvent("TRADE_SKILL_CLOSE")
+    events:SetScript("OnEvent", function(_, event, unit, guid, spell)
+      local p = ct.craftProgress
+      if not p or p.paused then return end
+      if event == "TRADE_SKILL_CLOSE" then
+        p.stop = p.stop or "profession closed"
+        return
+      end
+      if (issecretvalue and issecretvalue(spell)) or spell ~= p.spell then return end
+      if event == "UNIT_SPELLCAST_START" then p.started = true; return end
+      p.started = false
+      if event == "UNIT_SPELLCAST_INTERRUPTED" then p.paused = true; return end
+      p.done, p.casts = p.done + 1, p.casts + 1
+      if p.done >= p.total then ct.craftProgress = nil end
+      refresh()
+      if p.casts == 1 and p.requested > 1 then
+        C_Timer.After(1, function()
+          if ct.craftProgress ~= p or p.started or p.casts ~= 1 or p.paused then return end
+          p.paused = true
+          M.Print("Craft batch: requested " .. p.requested .. ", completed 1. "
+            .. (p.stop or "No repeat stop detected") .. ". Click Craft to resume.")
+        end)
+      end
+    end)
+  end
+end
+
+-- Prepare on press, submit on release. Never craft from a deferred callback.
+local function prepareProfession(rec)
+  local api = C_TradeSkillUI
+  if not (api and api.GetRecipeInfo and api.CraftRecipe and api.OpenTradeSkill) then return true end
+  local base = api.GetBaseProfessionInfo and api.GetBaseProfessionInfo()
+  local browsing = (api.IsTradeSkillLinked and api.IsTradeSkillLinked()) or
+                   (api.IsTradeSkillGuild and api.IsTradeSkillGuild())
+  if not browsing and base and base.professionID == rec.prof then return true end
+
+  local wasShown = ProfessionsFrame and ProfessionsFrame:IsShown()
+  if not api.OpenTradeSkill(rec.prof) then
+    M.Print("Couldn't activate " .. M.ProfName(rec.prof) .. " on this character.")
+    return false
+  end
+  if not wasShown then
+    ct.hideCraftDialog(rec.prof)
+    local function raiseMidas()
+      if M.frame and M.frame:IsShown() then M.frame:Raise() end
+    end
+    raiseMidas()
+    C_Timer.After(0, raiseMidas)
+  end
+  return true
+end
+
+local function craftBatch(node, runs)
+  local rec = node.rec
+  local api = C_TradeSkillUI
+  local hint = "Open " .. M.ProfName(rec.prof) .. " on a character who knows this recipe, then click Craft again."
+  if api and api.GetRecipeInfo and api.CraftRecipe then
+    if (api.IsTradeSkillLinked and api.IsTradeSkillLinked()) or
+       (api.IsTradeSkillGuild and api.IsTradeSkillGuild()) then return M.Print(hint) end
+    local base = api.GetBaseProfessionInfo and api.GetBaseProfessionInfo()
+    -- Never queue the craft on a timer: it must run on a hardware click.
+    local info = api.GetRecipeInfo(rec.spell)
+    if not info or (api.GetBaseProfessionInfo and (not base or base.professionID ~= rec.prof))
+        or (api.IsDataSourceChanging and api.IsDataSourceChanging())
+        or (api.IsTradeSkillReady and not api.IsTradeSkillReady()) then
+      return M.Print(M.ProfName(rec.prof) .. " recipe not ready. Click Craft again once it loads.")
+    end
+    if not info.learned then return M.Print("This character hasn't learned " .. nameOf(rec.item) .. ".") end
+    if info.numAvailable and info.numAvailable < runs then
+      return M.Print("Materials available for " .. info.numAvailable .. " of " .. runs .. " crafts. Check your bags or lower the quantity.")
+    end
+    if M.MODERN_AH then ct.trackBatch(node, runs) end
+    api.CraftRecipe(rec.spell, runs)
+    return
+  end
+  -- Classic uses an index that changes when the profession list is filtered.
+  if DoTradeSkill and GetNumTradeSkills and GetTradeSkillRecipeLink and
+     not (IsTradeSkillLinked and IsTradeSkillLinked()) then
+    for i = 1, GetNumTradeSkills() do
+      local _, kind, available = GetTradeSkillInfo(i)
+      local link = kind ~= "header" and GetTradeSkillRecipeLink(i)
+      if link and tonumber(link:match("enchant:(%d+)")) == rec.spell then
+        if available and available < runs then
+          return M.Print("Materials available for " .. available .. " of " .. runs .. " crafts. Check your bags or lower the quantity.")
+        end
+        DoTradeSkill(i, runs)
+        return
+      end
+    end
+  end
+  M.Print(hint)
+end
+
 local function tblRow(i)
   local r = ct.tblRowsF[i]
   if r then r:Show(); return r end
@@ -2104,9 +2345,35 @@ local function tblRow(i)
   r.ic = r:CreateTexture(nil, "ARTWORK"); r.ic:SetSize(18, 18); r.ic:SetTexCoord(0.07, 0.93, 0.07, 0.93)
   r.name = T.Text(r, T.SIZE.small, "text", T.FONT_MED); r.name:SetJustifyH("LEFT")
   r.qty = T.Text(r, T.SIZE.tiny, "muted", T.FONT_MED); r.qty:SetJustifyH("LEFT")
+  r.craft = T.Button(r, "", TBL_CRAFT_W, 21)
+  r.craft:RegisterForClicks("LeftButtonDown", "LeftButtonUp")
+  r.craft:SetScript("OnClick", function(self, _, down)
+    if down then
+      self.request = nil
+      if ct.qtyEdit then ct.qtyEdit:ClearFocus() end
+      local rec, runs = r.node and r.node.rec, r.runs
+      if rec and runs and prepareProfession(rec) then
+        self.request = { spell = rec.spell, runs = runs }
+      end
+      return
+    end
+    -- Profession events can redraw the table and recycle this row mid-click.
+    local request, rec = self.request, r.node and r.node.rec
+    self.request = nil
+    if request and rec and rec.spell == request.spell and r.runs == request.runs then
+      craftBatch(r.node, request.runs)
+    end
+  end)
+  r.craftTip = { "", "Crafts this row only. Items already in your bags or bank are not deducted." }
+  if T.HelpTip then T.HelpTip(r.craft, "Craft this step", r.craftTip, "ANCHOR_TOP") end
   r.cells = {}
   for _, c in ipairs(TBL_COLS) do
-    if c.key ~= "choice" then
+    if c.stock then
+      local label = T.Text(r, T.SIZE.small, "sub", T.FONT_MED)
+      label:SetWidth(c.w); label:SetJustifyH("RIGHT")
+      r[c.key] = label
+    end
+    if not c.stock and c.key ~= "choice" and c.key ~= "craft" then
       local a = T.Text(r, T.SIZE.small, nil, T.FONT_MED)
       local b = T.Text(r, T.SIZE.tiny, nil, T.FONT_MED)
       a:SetWidth(c.w); a:SetJustifyH("RIGHT"); b:SetWidth(c.w); b:SetJustifyH("RIGHT")
@@ -2163,9 +2430,28 @@ local function signedPair(cell, n, f, units)
   end
 end
 
+local function fillStock(r)
+  local id = r.node.id
+  local count = C_Item and C_Item.GetItemCount or GetItemCount
+  local chars = M.db and M.db.chars
+  local char = chars and M.CharKey and chars[M.CharKey()]
+  local bank = char and char.bankTs and char.bank
+  r.bags:SetText(count and count(id) or "-")
+  r.bank:SetText(bank and (bank[id] or 0) or "-")
+end
+
 -- one row: a step of the chain for `q` items of the root
 local function fillTblRow(r, nd, q, x, itemW)
   r.node = nd
+  fillStock(r)
+  r.bags:ClearAllPoints(); r.bags:SetPoint("LEFT", r, "LEFT", x.bags, 0)
+  r.bank:ClearAllPoints(); r.bank:SetPoint("LEFT", r, "LEFT", x.bank, 0)
+  r.runs = nil
+  r.craft:SetShown(nd.runs ~= nil)
+  if nd.runs then
+    r.craft:ClearAllPoints(); r.craft:SetPoint("LEFT", r, "LEFT", x.craft, 0)
+    ct.updateRunLabel(r)
+  end
   local units = (nd.need or 1) * q
   if not nd.root then units = units / rootYield() end   -- `need` is per craft, q counts items
   local indent = 4 + min(nd.depth or 0, 6) * 10
@@ -2218,7 +2504,7 @@ local function fillTblRow(r, nd, q, x, itemW)
   r.canBuy = by ~= nil
   r.how = how
   r.seg.frame:ClearAllPoints(); r.seg.frame:SetPoint("LEFT", r, "LEFT", x.choice + 2, 0)
-  r.none:ClearAllPoints(); r.none:SetPoint("LEFT", r, "LEFT", x.choice, 0); r.none:SetWidth(TBL_COLS[5].w)
+  r.none:ClearAllPoints(); r.none:SetPoint("LEFT", r, "LEFT", x.choice, 0); r.none:SetWidth(TBL_CHOICE_W)
   if nd.root or not (r.canMake and r.canBuy) then
     r.seg.frame:Hide()
     r.none:SetText(nd.root and "" or (r.canMake and "make only" or "buy only"))
@@ -2291,7 +2577,7 @@ local function fillTblSum(x, itemW)
     end
   end
   local nF = choicesOnRoute(cc)
-  s.choice:ClearAllPoints(); s.choice:SetPoint("LEFT", s, "LEFT", x.choice, 0); s.choice:SetWidth(TBL_COLS[5].w)
+  s.choice:ClearAllPoints(); s.choice:SetPoint("LEFT", s, "LEFT", x.choice, 0); s.choice:SetWidth(TBL_CHOICE_W)
   s.choice:SetText((nF > 0) and (ACCH .. nF .. " set by you|r") or "cheapest way")
 end
 
@@ -2312,11 +2598,18 @@ local function drawTable()
   ct.cc = cc
   ct.kset = knownSet()
   local rows = {}
-  local function walk(nd)
+  -- Round at every level: a partial batch still needs a whole set of reagents.
+  -- Keep the price columns on their original per-unit basis.
+  local function walk(nd, needed)
     rows[#rows + 1] = nd
-    for _, c in ipairs(nd.children or {}) do walk(c) end
+    if needed and nd.rec and (nd.root or nd.made) then
+      nd.runs = ceil(needed / nd.rec.yield)
+    end
+    for i, child in ipairs(nd.children or {}) do
+      walk(child, nd.runs and nd.runs * nd.rec.mats[i].n)
+    end
   end
-  walk(root)
+  walk(root, qtyN())
   ct.tblRows = rows
   -- columns from the right edge, the item takes what is left
   local inner = W - BAR - 6
@@ -2381,6 +2674,17 @@ local function buildTable(field)
   t:SetScript("OnMouseWheel", function(_, d) tblScroll((ct.tblOff or 0) - d * 3) end)
   t:Hide()
   ct.tbl, ct.tblRowsF = t, {}
+  local function refreshStock()
+    if not t:IsVisible() then return end
+    for _, row in ipairs(ct.tblRowsF) do
+      if row:IsShown() and row.node then fillStock(row) end
+    end
+  end
+  t:RegisterEvent("BAG_UPDATE_DELAYED")
+  t:SetScript("OnEvent", refreshStock)
+  M.On("DATA_CHANGED", function(scope)
+    if scope == "inventory" then refreshStock() end
+  end)
   local hd = {}
   hd.item = T.Text(t, T.SIZE.tiny, "muted", T.FONT_SEMI)
   hd.item:SetPoint("TOPLEFT", 8, -8); hd.item:SetJustifyH("LEFT"); hd.item:SetText("STEP  \194\183  NEEDED")
@@ -2389,7 +2693,7 @@ local function buildTable(field)
     h:SetSize(c.w, 16)
     h.fs = T.Text(h, T.SIZE.tiny, "muted", T.FONT_SEMI)
     h.fs:SetPoint("TOPLEFT", 0, -4); h.fs:SetWidth(c.w)
-    h.fs:SetJustifyH((c.key == "choice") and "CENTER" or "RIGHT"); h.fs:SetText(c.head)
+    h.fs:SetJustifyH((c.key == "choice" or c.key == "craft") and "CENTER" or "RIGHT"); h.fs:SetText(c.head)
     if T.FitLabel then T.FitLabel(h.fs, c.w) end
     if T.HelpTip then
       local lines = { c.tip[2] }
@@ -2413,7 +2717,7 @@ local function buildTable(field)
   s.sub = T.Text(s, T.SIZE.tiny, "muted", T.FONT_MED); s.sub:SetPoint("TOPLEFT", 8, -17); s.sub:SetJustifyH("LEFT")
   s.cells = {}
   for _, c in ipairs(TBL_COLS) do
-    if c.key ~= "choice" then
+    if not c.stock and c.key ~= "choice" and c.key ~= "craft" then
       local a = T.Text(s, T.SIZE.small, nil, T.FONT_SEMI)
       local b = T.Text(s, T.SIZE.tiny, nil, T.FONT_MED)
       a:SetWidth(c.w); a:SetJustifyH("RIGHT"); b:SetWidth(c.w); b:SetJustifyH("RIGHT")
@@ -2461,6 +2765,11 @@ end
 local function applyView()
   if not ct.tbl then return end
   local tbl = (ct.view == "table")
+  -- Give the table the sidebar space when the item names would be clipped.
+  local side = not tbl or ct.tree:GetWidth() >= 1160
+  ct.side:SetShown(side)
+  ct.sideDivider:SetShown(side)
+  ct.field:SetPoint("BOTTOMRIGHT", side and -(SIDE_W + 16) or 0, FOOT_H)
   ct.canvas:SetShown(not tbl)
   ct.vbar:SetShown(not tbl)
   ct.hbar:SetShown(not tbl)
@@ -2722,6 +3031,7 @@ function M.BuildCrafting(panel)
 
   -- tree view
   ct.tree = CreateFrame("Frame", nil, panel)
+  ct.tree:HookScript("OnHide", M.RestoreCraftDialog)
   ct.tree:SetPoint("TOPLEFT", 0, -TOP_H); ct.tree:SetPoint("BOTTOMRIGHT", 0, 0)
   -- the field: a darker framed area, the tree scrolls inside it
   ct.field = CreateFrame("Frame", nil, ct.tree, "BackdropTemplate")
@@ -2858,6 +3168,7 @@ function M.BuildCrafting(panel)
   end
   buildTable(ct.field)
   local sep = ct.tree:CreateTexture(nil, "ARTWORK")
+  ct.sideDivider = sep
   sep:SetColorTexture(C.border[1], C.border[2], C.border[3], 0.6)
   sep:SetWidth(1); sep:SetPoint("TOPRIGHT", -(SIDE_W + 8), 0); sep:SetPoint("BOTTOMRIGHT", -(SIDE_W + 8), FOOT_H)
   ct.side = CreateFrame("Frame", nil, ct.tree)
@@ -2951,7 +3262,7 @@ function M.RefreshCrafting()
     return
   end
   ct.waited = nil
-  fillSide(ct.id)
+  if ct.side:IsShown() then fillSide(ct.id) end
   fillFoot(root, cc)
 end
 
