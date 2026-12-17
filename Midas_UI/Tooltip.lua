@@ -87,14 +87,99 @@ local function tipHeld()
   return (down and down()) and true or false
 end
 
+-- Settings > "Tooltip lines" (config.tooltipMode): "full" and "reduced" are
+-- fixed sets of the market lines, "custom" reads the set the player switched
+-- together (config.tipLines, one boolean per line), "off" writes nothing.
+-- The craft lines, the disenchant results, the vendor price and the stack
+-- price have switches of their own and show in every mode but "off".
+local TIP_LINES = { "price", "sells", "supply", "odds", "paid" }
+local TIP_PRESET = {
+  full    = { price = true, sells = true, supply = true, odds = true, paid = true },
+  reduced = { price = true },
+  off     = {},
+}
+M.TIP_LINES = TIP_LINES
+
+local function tipMode()
+  local cfg = M.db and M.db.config
+  local mode = (cfg and cfg.tooltipMode) or "full"
+  if mode ~= "custom" and not TIP_PRESET[mode] then mode = "full" end
+  return mode
+end
+
+-- is this market line part of the tooltip right now
+function M.TipLineOn(key)
+  local mode = tipMode()
+  if mode == "custom" then
+    local t = M.db.config.tipLines
+    return type(t) == "table" and t[key] == true
+  end
+  return TIP_PRESET[mode][key] == true
+end
+
+-- the custom set starts as a copy of the set on screen
+function M.TipSeed(force)
+  local cfg = M.db and M.db.config
+  if not cfg then return end
+  if type(cfg.tipLines) == "table" and not force then return end
+  local from = TIP_PRESET[tipMode()] or TIP_PRESET.full
+  local t = {}
+  for _, k in ipairs(TIP_LINES) do t[k] = from[k] == true end
+  cfg.tipLines = t
+end
+
+-- one line on or off: leaves the fixed sets for "custom", starting from the
+-- set that was showing
+function M.SetTipLine(key, on)
+  local cfg = M.db and M.db.config
+  if not cfg or TIP_PRESET.full[key] == nil then return end
+  if tipMode() ~= "custom" then
+    M.TipSeed(true)
+    cfg.tooltipMode = "custom"
+  elseif type(cfg.tipLines) ~= "table" then
+    cfg.tipLines = {}
+  end
+  cfg.tipLines[key] = on and true or false
+  -- a set that equals Full or Reduced is that choice again
+  for _, name in ipairs({ "full", "reduced" }) do
+    local same = true
+    for _, k in ipairs(TIP_LINES) do
+      if (cfg.tipLines[k] == true) ~= (TIP_PRESET[name][k] == true) then same = false end
+    end
+    if same then cfg.tooltipMode = (name ~= "full") and name or nil end
+  end
+end
+
+local function lineSig()
+  local s = tipMode()
+  if s ~= "custom" then return s end
+  for _, k in ipairs(TIP_LINES) do s = s .. (M.TipLineOn(k) and "1" or "0") end
+  return s
+end
+
+-- Settings > "Stack price" (opt-in, config.tooltipStack): the price of the
+-- stack under the pointer, or of a full stack where the tooltip names no
+-- count. Returns the count, or nil for an item that does not stack.
+local function stackCount(tooltip, itemID)
+  local cfg = M.db and M.db.config
+  if not (cfg and cfg.tooltipStack == true) then return nil end
+  local owner = tooltip and tooltip.GetOwner and tooltip:GetOwner()
+  local held = type(owner) == "table" and rawget(owner, "count")
+  if type(held) == "number" and held > 1 then return held end
+  local max = select(8, M.GetItemInfo(itemID))
+  if type(max) == "number" and max > 1 then return max end
+  return nil
+end
+
 -- all Midas lines of one item, in order (empty = nothing to show)
-local function buildLines(itemID, mode)
+local function buildLines(itemID, mode, stackN)
   local tooltip = setmetatable({}, Rec)
+  local craftMode = (mode == "reduced") and "reduced" or "full"
   local series = M.GetSeries(tostring(itemID))
   local m = series and M.Metrics(series, tostring(itemID))
   if not m or not m.fair or m.fair <= 0 then
     -- no market data: a craftable or disenchantable item still gets its lines
-    local had = M.CraftTipLines and M.CraftTipLines(tooltip, itemID, mode, true)
+    local had = M.CraftTipLines and M.CraftTipLines(tooltip, itemID, craftMode, true)
     local vl = vendorTexts(itemID)
     if vl and had then
       tooltip:AddLine(vl, 0.78, 0.76, 0.70)
@@ -146,20 +231,40 @@ local function buildLines(itemID, mode)
   local fairTxt = "Fair  " .. M.MoneyTipGold(m.fair)
   if m.oddsAtFair then fairTxt = string.format("Fair (~%.0f%%)  %s", m.oddsAtFair * 100, M.MoneyTipGold(m.fair)) end
 
-  tooltip:AddLine(" ")
-  tooltip:AddDoubleLine("|cffE8B44AMidas|r", sig, 0.91, 0.70, 0.29, r, g, b)
-  tooltip:AddDoubleLine(curTxt, fairTxt, r, g, b, 0.78, 0.76, 0.70)
+  -- the lines go into a list of their own: the title is written only when
+  -- one of them is there, and without the price line it stands alone
+  local head = tooltip
+  tooltip = setmetatable({}, Rec)
+  local function done()
+    if #tooltip == 0 then return head end
+    head:AddLine(" ")
+    if M.TipLineOn("price") then head:AddDoubleLine("|cffE8B44AMidas|r", sig, 0.91, 0.70, 0.29, r, g, b)
+    else head:AddLine("|cffE8B44AMidas|r", 0.91, 0.70, 0.29) end
+    for i = 1, #tooltip do head[#head + 1] = tooltip[i] end
+    return head
+  end
+  if M.TipLineOn("price") then
+    tooltip:AddDoubleLine(curTxt, fairTxt, r, g, b, 0.78, 0.76, 0.70)
+  end
+  if stackN then
+    local sl = string.format("Stack x%d  %s%s", stackN, notListed and "last " or "", M.MoneyTip(cur * stackN))
+    tooltip:AddDoubleLine(sl, "Fair  " .. M.MoneyTipGold(m.fair * stackN), 0.78, 0.76, 0.70, 0.78, 0.76, 0.70)
+  end
   do
     local vl, vr, vr1, vr2, vr3 = vendorTexts(itemID, (not notListed) and cur or nil)
     if vl and vr then tooltip:AddDoubleLine(vl, vr, 0.78, 0.76, 0.70, vr1, vr2, vr3)
     elseif vl then tooltip:AddLine(vl, 0.78, 0.76, 0.70) end
   end
-  if M.CraftTipLines then M.CraftTipLines(tooltip, itemID, mode) end
-  if mode == "reduced" then return tooltip end
-  tooltip:AddDoubleLine("Sells  " .. liqTxt, "Quick-sell  " .. M.MoneyTip(m.quick), 0.78, 0.76, 0.70, 0.78, 0.76, 0.70)
-  tooltip:AddDoubleLine("In AH now:  " .. curQty, "Avg in AH:  " .. avgQty, 0.78, 0.76, 0.70, 0.78, 0.76, 0.70)
+  if M.CraftTipLines then M.CraftTipLines(tooltip, itemID, craftMode) end
+  if mode == "reduced" then return done() end
+  if M.TipLineOn("sells") then
+    tooltip:AddDoubleLine("Sells  " .. liqTxt, "Quick-sell  " .. M.MoneyTip(m.quick), 0.78, 0.76, 0.70, 0.78, 0.76, 0.70)
+  end
+  if M.TipLineOn("supply") then
+    tooltip:AddDoubleLine("In AH now:  " .. curQty, "Avg in AH:  " .. avgQty, 0.78, 0.76, 0.70, 0.78, 0.76, 0.70)
+  end
   -- supply ladder of the newest scan: how much sits within 10% of the floor
-  local dp = M.GetDepth and M.GetDepth(itemID)
+  local dp = M.TipLineOn("supply") and M.GetDepth and M.GetDepth(itemID)
   -- (left out once a live price moved the floor away from that scan's ladder)
   if dp and dp.levels[1] and (time() - (dp.ts or 0)) < 86400
      and not (m.liveTs and dp.levels[1].price ~= cur) then
@@ -170,7 +275,7 @@ local function buildLines(itemID, mode)
     tooltip:AddDoubleLine("Up to +10%:  " .. near, "Listed:  " .. (dp.listed or dp.units), 0.78, 0.76, 0.70, 0.78, 0.76, 0.70)
   end
   -- sell chance of a 48h listing at the CURRENT price (the transparency line)
-  if m.odds and not notListed then
+  if m.odds and not notListed and M.TipLineOn("odds") then
     local o = m.odds
     local or_, og, ob
     if o >= 0.60 then or_, og, ob = 0.36, 0.82, 0.47
@@ -184,13 +289,13 @@ local function buildLines(itemID, mode)
     tooltip:AddLine(string.format("Sell odds at current price  ~%.0f%%%s", o * 100, capTxt), or_, og, ob)
   end
   -- what YOU historically paid per unit for this item (from your buy mails)
-  if M.RealizedBuy then
+  if M.RealizedBuy and M.TipLineOn("paid") then
     local paid, units = M.RealizedBuy(tostring(itemID))
     if paid and units > 0 then
       tooltip:AddLine(string.format("You paid  %s avg  (%d bought)", M.MoneyTip(paid), units), 0.78, 0.76, 0.70)
     end
   end
-  return tooltip
+  return done()
 end
 
 -- the lines of the item last shown: valid while the data generation and the
@@ -203,7 +308,7 @@ local function annotate(tooltip, itemID)
   if not itemID or not M.db then return end
   -- Settings > Item tooltip: "full" (default) / "reduced" / "off"
   local cfg = M.db.config
-  local mode = (cfg and cfg.tooltipMode) or "full"
+  local mode = tipMode()
   if mode == "off" then return end
   -- Settings > Show on key: the hover tooltip stays plain until the key is down
   if tooltip == GameTooltip and not tipHeld() then return end
@@ -221,14 +326,16 @@ local function annotate(tooltip, itemID)
   local deRes = cfg and cfg.tooltipDE
   local memo = M._mCache and M._mCache.items
   local hit = memo and memo[tostring(itemID)]
-  if not (last.lines and last.id == itemID and last.mode == mode and last.gen == gen
+  local stackN = stackCount(tooltip, itemID)
+  local sig = lineSig() .. ":" .. tostring(stackN)
+  if not (last.lines and last.id == itemID and last.mode == sig and last.gen == gen
           and last.craft == craft and last.coins == coins and last.vendor == vendor and last.deRes == deRes and last.hit == hit
           and now - last.t < LINES_TTL) then
-    last.lines = buildLines(itemID, mode)
+    last.lines = buildLines(itemID, mode, stackN)
     if P then P.build = P.build + 1 end
     -- read after the build: that is the metrics entry these lines came from
     memo = M._mCache and M._mCache.items
-    last.id, last.mode, last.gen, last.craft, last.coins, last.t = itemID, mode, gen, craft, coins, now
+    last.id, last.mode, last.gen, last.craft, last.coins, last.t = itemID, sig, gen, craft, coins, now
     last.vendor = vendor
     last.deRes = deRes
     last.hit = memo and memo[tostring(itemID)]
@@ -556,6 +663,43 @@ end
 -- (ItemRefTooltip). The clicked one gets the lines only: the chart panel is
 -- docked to the hover tooltip (showChart) and both can be open at once.
 local itemRef = rawget(_G, "ItemRefTooltip")
+
+-- Settings > "Mob value" (opt-in, config.tooltipMob): the value of a kill on
+-- the tooltip of a creature you can attack, from the loot of your own kills
+-- (Mobs.lua M.MobTipRows). Follows "Show on key" like the item lines.
+local function onUnit(tooltip, data)
+  if tooltip ~= GameTooltip or not M.db or not (M.MobsOn and M.MobsOn()) then return end
+  if not tipHeld() or hasMidas(tooltip) then return end
+  local unit
+  if tooltip.GetUnit then unit = select(2, tooltip:GetUnit()) end
+  local guid = unit and UnitGUID and UnitGUID(unit) or (data and data.guid)
+  if issecretvalue and issecretvalue(guid) then return end   -- modern client: restricted in combat
+  local npc = M.MobID(guid)
+  if not npc then return end
+  if unit and UnitCanAttack and not UnitCanAttack("player", unit) then return end
+  local rows = M.MobTipRows(npc)
+  if not rows then return end
+  for i = 1, #rows do
+    local row = rows[i]
+    if row[1] == "double" then tooltip:AddDoubleLine(unpack(row, 2))
+    else tooltip:AddLine(unpack(row, 2)) end
+  end
+  tooltip:Show()
+end
+
+do
+  local hooked = false
+  if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType
+     and Enum.TooltipDataType.Unit then
+    TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Unit, function(tooltip, data)
+      pcall(onUnit, tooltip, data)
+    end)
+    hooked = true
+  end
+  if not hooked and GameTooltip.HookScript then
+    GameTooltip:HookScript("OnTooltipSetUnit", function(self) pcall(onUnit, self) end)
+  end
+end
 
 local ok = false
 if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and Enum.TooltipDataType then

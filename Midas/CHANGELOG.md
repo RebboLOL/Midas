@@ -1,5 +1,22 @@
 # Midas – Changelog
 
+## 1.4.5 – 2026-12-17
+- **Live Snipe: complete overhaul.** The module now watches several items at once and puts all its speed on a price that triggers.
+  - **Several items at once.** Up to twelve snipes run side by side; one button serves them all, an armed BUY goes before every other look, and a search of your own no longer ends a snipe.
+  - **Terminals.** The Live Snipe tab is a board with one tile per item - its limits, its cheapest offers and its state - and a full screen with your gold, your bags, the finder and a live log.
+  - **Focus after a trigger.** For a few seconds after a BUY arms, and after each purchase, only that item is asked for, so the offers that follow at that price show at once.
+  - **Refresh on a press.** While the button has nothing to buy or post, a press on it asks the auction house right away.
+  - **Opportunity Finder keeps watching.** It runs until you stop it and casts its net wider with every round; snipes go first.
+  - **Rolling budget.** What you spend stays off the budget: on your next visit, what was left is your budget.
+  - **Log per faction.** Purchases, posts and their sums are kept per realm and faction.
+- **Tooltips: new lines, and a switch for each.**
+  - **Pick the lines yourself.** Settings > Tooltips has a switch for every market line - signal and price, sell speed, AH supply, sell odds, what you paid - next to Full, Reduced and Off.
+  - **Stack price.** A new option adds Current and Fair for the stack under the pointer, or for a full stack; it is off by default.
+  - **Mob value.** Switched on, Midas counts the loot of your own kills and shows on a creature's tooltip what a kill brings at today's prices - counted per account, faction or character; it is off by default.
+  - **Disenchant results with icon and rarity colour.** The rows under the Disenchant line show each result's icon and its name in the colour of its rarity.
+- **Auction house: a refresh button next to Midas Scan.** One click brings fresh prices for what is open - the item of offer book and price chart, the sell helper's items and the open Midas tab - and fills the docks again (WoW Forever).
+- **Tabs: a full bar scrolls, and module tabs start in it.** With more tabs in the bar than fit, the row turns into a carousel that runs all the way round - the mouse wheel moves it, a small mark shows where it starts again, and the tab you open slides into view. Module tabs such as Live Snipe now start in the bar instead of the More menu; a layout you arranged stays as it is.
+
 ## 1.4.4 – 2026-12-16
 - **Right-click: the item menu everywhere.** On the Start page, in the Watchlist and on price alerts a right-click now opens the item menu like on every other page; adding to and removing from the watchlist is a row in it.
 - **Auction house: the docks make way for other windows.** The offer book and the price chart no longer cover a game window that is open right of the auction house, such as your professions; they come back when it closes. A new option in Settings > Auction house keeps them from opening with the last item.

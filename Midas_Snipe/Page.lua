@@ -1,11 +1,20 @@
 -- Midas Live Snipe - Page
 -- Author: Rebo
 --
--- The module's tab in the Midas window: what the presses on the dock came to
--- (bought and posted today, in the last seven days and in all), the items
--- behind the numbers and the finds of the Snipe Opportunity Finder. The tab
--- only shows and picks; buying and posting stay on the dock at the auction
--- house, one press of the player each.
+-- The module's tab in the Midas window, in two views.
+--
+-- Terminals: one tile per watched item - its limits, the cheapest offers of
+-- the auction house and what its snipe is about to do. The tiles only show:
+-- there is one action button for all items, below the tiles, so the mouse
+-- never has to move between a purchase and the next. The board works without
+-- the dock at the auction house and can take the whole screen.
+--
+-- Results: what the presses came to (bought and posted today, in the last
+-- seven days and in all), the items behind the numbers and the finds of the
+-- Snipe Opportunity Finder.
+--
+-- Two ways to draw: Paint() does the buttons alone and runs with every answer
+-- of the auction house; Books() fills the offer books a moment later.
 local ADDON, S = ...
 local L = S.Logic
 local P = {}
@@ -14,6 +23,16 @@ S.Page = P
 local floor, max, min = math.floor, math.max, math.min
 
 local PAD, GAP, CARD_H = 8, 10, 92
+local TOP = 30                -- the bar with the view switch
+local TILE_W, TILE_H, TILE_TALL = 222, 150, 208   -- a tile's least width and height, and its most
+local TILE_WIDE = 620                          -- a tile's most width on the full screen
+local TILE_FULL = 400                          -- its most height on the full screen
+local BOOK_MIN, BOOK_MAX = 3, 48               -- offers listed per tile
+local DECK_H = 52                              -- the strip with the one action button
+local BOOK_Y, BOOK_STEP = 89, 12               -- the first offer row, and the rows' pitch
+local BOOK_PRICE, BOOK_SUM = 80, 40            -- the price column and the running total
+local FULL_TOP = 34                            -- the head of the full screen
+local LIMIT_ROW = { label = 54, boxes = { 58, 38, 38 } }
 local ITEM_ROWS, FIND_ROWS = 14, 10
 local ROW_H = 20
 local DOT = "  \194\183  "
@@ -22,6 +41,10 @@ local ui, root
 local shown = false
 local cards, dock, items, finds = {}, nil, nil, nil
 local off                     -- the card shown while the module is switched off
+local view = "term"           -- "term" (terminals) or "results"
+local bar, tiles = nil, {}
+local host, deck, full = nil, nil, nil   -- what the terminals live in, the action strip, the full screen
+local isFull = false
 
 local function midnight()
   local t = time()
@@ -57,6 +80,1125 @@ local ITEM_COLS = {           -- key, head, distance from the right edge, width
   { "bought", "BOUGHT",       328, 52 },
 }
 local ITEM_NAME_RIGHT = 388   -- the name ends here, measured from the right edge
+
+-- ===== the terminals =========================================================
+local function firstLine(s)
+  if type(s) ~= "string" then return "" end
+  return (s:match("^[^\n]*")) or ""
+end
+
+local STRIP = { off = "border", wait = "borderlt", busy = "accent", buy = "green", sell = "red" }
+local STATE = { off = "muted", wait = "sub", busy = "accent", buy = "green", sell = "red" }
+
+-- a tile has one line for its state: the long sentences of the dock in short
+local SHORT = {
+  { "^cheapest other offer now ", "low now " },
+  { "^cheapest other offer ", "low " },
+  { "^no other offers now", "no other offers" },
+  { "^waiting for the auction house.*", "asking ..." },
+  { "^asking the auction house again.*", "asking ..." },
+  { "^waiting %- your own search goes first", "your search goes first" },
+  { "^selling this kind of item is not supported yet", "cannot sell this kind" },
+  { "^an offer is within the limit, but money or budget is short", "money or budget short" },
+  { "^holding (%d+) %- others are below your sell limit", "hold %1, others below limit" },
+}
+local MISSED = "^missed %- "
+local function short(s)
+  for _, p in ipairs(SHORT) do
+    local out, n = s:gsub(p[1], p[2])
+    if n > 0 then return out end
+  end
+  return s
+end
+
+-- the state of one terminal: runs with every answer
+local function paintTile(t)
+  local core = S.core
+  local id = t.id
+  if not id then return end
+  local r = core.runOf(id)
+  local mode, big, small = core.face(id)
+  if not r then
+    local buy, sell = core.limits(id)
+    small = small or ((buy > 0 or sell > 0) and "Ready - press Start." or "Set a limit, then Start.")
+    if not core.ahOpen() then small = "Open the auction house first." end
+  end
+  -- one line on a tile: the sum of a purchase alone
+  if mode == "buy" and r and r.plan and r.plan.commodity then small = L.Money(r.plan.quote or r.plan.total) .. " in all" end
+  local note, key = firstLine(small), STATE[mode] or "muted"
+  if mode == "wait" and note:find(MISSED) then
+    big, key = "MISSED", "red"
+    note = note:gsub(MISSED, "")
+  end
+  t.action.big:SetTextColor(core.color(key))
+  t.action.big:SetText(big)
+  local bw = t.action.big:GetStringWidth()
+  t.action.small:SetWidth(max(40, (t.tw or TILE_W) - 16 - 8 - (type(bw) == "number" and bw or 70)))
+  t.action.small:SetText(short(note))
+  t.strip:SetColorTexture(core.color(STRIP[mode] or "border", mode == "off" and 0 or 1))
+  local on = r ~= nil
+  if t.on ~= on then
+    t.on = on
+    t.toggle.text:SetText(on and "Stop" or "Start")
+  end
+end
+
+-- The cheapest offers of one terminal, drawn like Midas' offer book: the grey
+-- bar is everything cheaper, the colored one the units at this price. Green is
+-- what a BUY would take (at or below the buy limit), red what stands at or
+-- above the sell limit, mint your own. The two limits are rows of their own,
+-- sorted in by price. Follows the button a moment later.
+local MARK = { buy = { key = "green", name = "BUY TO" }, sell = { key = "red", name = "SELL FROM" },
+               fair = { key = "purple", name = "FAIR" } }
+local MARKS = { "buy", "fair", "sell" }
+
+local function fillBook(t)
+  local core = S.core
+  local body = t.body
+  local r = t.id and core.runOf(t.id)
+  local rows = r and r.rows
+  local n = t.nBook or BOOK_MIN
+  local buyAt = r and (r.buyMax or 0) > 0 and r.buyMax or nil
+  local sellAt = r and (r.sellMin or 0) > 0 and r.sellMin or nil
+  -- Fair is Midas' value of this visit, not one worked out from the looks here
+  local fairAt = r and core.fairFixed(r.id) or nil
+  -- the rows of the limits, by price; a limit at the same price as another
+  -- keeps the order buy, fair, sell
+  local due = {}
+  if rows and #rows > 0 then
+    if buyAt then due[#due + 1] = { k = "buy", at = buyAt } end
+    if fairAt and fairAt > 0 then due[#due + 1] = { k = "fair", at = fairAt } end
+    if sellAt then due[#due + 1] = { k = "sell", at = sellAt, from = true } end
+    table.sort(due, function(a, b)
+      if a.at ~= b.at then return a.at < b.at end
+      return a.k < b.k
+    end)
+  end
+  local room = n - #due
+  -- a low tile keeps its offers: the limits then show as colors only
+  if room < 2 then due, room = {}, n end
+  local shown = rows and min(room, #rows) or 0
+  local function priceOf(row) return (r.commodity and row.price or row.amount) or 0 end
+  local all = 0
+  for i = 1, shown do all = all + (rows[i].qty or 1) end
+  if all < 1 then all = 1 end
+  local x0 = 8 + BOOK_PRICE + 8
+  local span = max(16, (t.tw or TILE_W) - x0 - 40 - BOOK_SUM - 8)
+  local y = -BOOK_Y
+  local zone = { buy = {}, sell = {} }
+  local cum = 0
+
+  local function mark(k, at)
+    local m = t.marks[k]
+    m.tint:ClearAllPoints()
+    m.tint:SetPoint("TOPLEFT", body, "TOPLEFT", 2, y + 1)
+    m.tint:SetPoint("TOPRIGHT", body, "TOPRIGHT", -2, y + 1)
+    m.tint:SetHeight(BOOK_STEP)
+    m.tint:Show()
+    m.price:ClearAllPoints()
+    m.price:SetPoint("TOPLEFT", 8, y - 1)
+    m.price:SetText(L.Money(at))
+    -- the line ends where the limit's name begins, also at the far end of the book
+    local w = min(max(2, floor(span * cum / all + 0.5)), max(2, span - 34))
+    m.line:ClearAllPoints()
+    m.line:SetPoint("TOPLEFT", body, "TOPLEFT", x0, y - floor(BOOK_STEP / 2) + 1)
+    m.line:SetSize(w, 1)
+    m.line:Show()
+    m.name:ClearAllPoints()
+    m.name:SetPoint("TOPLEFT", x0 + min(w, max(0, span - 30)) + 4, y - 1)
+    m.name:Show()
+    m.sum:ClearAllPoints()
+    m.sum:SetPoint("TOPRIGHT", -8, y - 1)
+    m.sum:SetText(cum > 0 and tostring(cum) or "")
+    m.shown = true
+    y = y - BOOK_STEP
+  end
+  for _, k in ipairs(MARKS) do
+    local m = t.marks[k]
+    m.tint:Hide(); m.line:Hide(); m.name:Hide()
+    m.price:SetText(""); m.sum:SetText("")
+    m.shown = false
+  end
+  -- the limits that are due before an offer of this price, the lower one first
+  local nextDue = 1
+  local function marksBefore(price)
+    while due[nextDue] do
+      local d = due[nextDue]
+      if price and not (price > d.at or (d.from and price >= d.at)) then break end
+      mark(d.k, d.at)
+      nextDue = nextDue + 1
+    end
+  end
+
+  local note
+  for i, line in ipairs(t.book) do
+    local row = i <= shown and rows[i] or nil
+    line.ghost:Hide(); line.bar:Hide(); line.own:Hide()
+    if row then
+      local price = priceOf(row)
+      marksBefore(price)
+      local q = row.qty or 1
+      local own
+      if r.commodity then own = min(row.own or 0, q) else own = row.own == true and q or 0 end
+      local key = "teal"
+      local k
+      if buyAt and price <= buyAt then key, k = "green", "buy"
+      elseif sellAt and price >= sellAt then key, k = "red", "sell" end
+      if k then
+        zone[k].top = zone[k].top or y
+        zone[k].bottom = y - BOOK_STEP
+      end
+      line.price:ClearAllPoints()
+      line.price:SetPoint("TOPLEFT", 8, y)
+      line.price:SetTextColor(core.color(own >= q and "mint" or (k and key or "text")))
+      line.price:SetText(L.Money(price))
+      local gw = floor(span * cum / all + 0.5)
+      if cum > 0 then
+        line.ghost:ClearAllPoints()
+        line.ghost:SetPoint("TOPLEFT", body, "TOPLEFT", x0, y - 2)
+        line.ghost:SetSize(max(1, gw), BOOK_STEP - 4)
+        line.ghost:Show()
+      end
+      local bw = max(3, floor(span * q / all + 0.5))
+      local ownW = own > 0 and min(bw, max(2, floor(bw * own / q + 0.5))) or 0
+      local otherW = bw - ownW
+      if otherW > 0 then
+        line.bar:ClearAllPoints()
+        line.bar:SetPoint("TOPLEFT", body, "TOPLEFT", x0 + gw, y - 2)
+        line.bar:SetSize(otherW, BOOK_STEP - 4)
+        line.bar:SetColorTexture(core.color(key, k and 0.80 or 0.70))
+        line.bar:Show()
+      end
+      if ownW > 0 then
+        line.own:ClearAllPoints()
+        line.own:SetPoint("TOPLEFT", body, "TOPLEFT", x0 + gw + otherW, y - 2)
+        line.own:SetSize(ownW, BOOK_STEP - 4)
+        line.own:Show()
+      end
+      cum = cum + q
+      line.qty:ClearAllPoints()
+      line.qty:SetPoint("TOPLEFT", x0 + min(gw + bw, span) + 4, y - 1)
+      line.qty:SetTextColor(core.color(own > 0 and "mint" or "text"))
+      line.qty:SetText(own >= q and "yours" or (own > 0 and (q .. ", " .. own .. " yours") or tostring(q)))
+      line.sum:ClearAllPoints()
+      line.sum:SetPoint("TOPRIGHT", -8, y - 1)
+      line.sum:SetText(tostring(cum))
+      y = y - BOOK_STEP
+    else
+      if i == 1 then
+        note = "starts with Start"
+        if r then note = rows and "no offers" or "asking the auction house ..." end
+      end
+      line.price:SetText("")
+      line.qty:SetText("")
+      line.sum:SetText("")
+    end
+  end
+  if shown > 0 then marksBefore(nil) end
+  for _, k in ipairs({ "buy", "sell" }) do
+    local z, at = t.zone[k], zone[k]
+    if at.top then
+      z.wash:ClearAllPoints()
+      z.wash:SetPoint("TOPLEFT", body, "TOPLEFT", 2, at.top + 1)
+      z.wash:SetPoint("TOPRIGHT", body, "TOPRIGHT", -2, at.top + 1)
+      z.wash:SetHeight(at.top - at.bottom)
+      z.wash:Show()
+      z.edge:ClearAllPoints()
+      z.edge:SetPoint("TOPLEFT", body, "TOPLEFT", 2, at.top + 1)
+      z.edge:SetSize(2, at.top - at.bottom)
+      z.edge:Show()
+    else
+      z.wash:Hide(); z.edge:Hide()
+    end
+  end
+  t.bookNote:SetText(note or "")
+end
+
+local function statusLine(cap)
+  local core = S.core
+  local total, n = #core.slots(), #core.runs()
+  local line
+  if not core.ahOpen() then
+    line = "Auction house closed - the terminals run while it is open."
+  elseif total == 0 then
+    line = "No terminals yet."
+  elseif n == 0 then
+    line = total .. (total == 1 and " terminal, not running" or " terminals, none running")
+  else
+    line = n .. " of " .. total .. " running"
+    local lap = core.lap()
+    if lap then line = line .. DOT .. "a round takes about " .. max(1, floor(lap + 0.5)) .. " s" end
+    if core.waiting() then line = line .. DOT .. "waiting: your search goes first" end
+  end
+  local f = core.finder()
+  if f.phase == "verify" then
+    line = line .. DOT .. "finder: " .. #f.found .. " found in " .. (f.net or 0) .. " items (Results)"
+  end
+  if cap and total > cap then line = line .. DOT .. (total - cap) .. " more hidden - enlarge the window" end
+  return line
+end
+
+local function buildBar(panel)
+  local core = S.core
+  bar = CreateFrame("Frame", nil, panel)
+  bar:SetHeight(22)
+  if ui.Segment then
+    bar.seg = ui.Segment(bar, { { key = "term", label = "Terminals" }, { key = "results", label = "Results" } },
+      function(key) P.SetView(key) end)
+    bar.seg.frame:SetPoint("LEFT", 0, 0)
+  end
+  bar.full = ui.Button(bar, "Full screen", 84, 22)
+  bar.full:SetPoint("RIGHT", 0, 0)
+  bar.full:SetScript("OnClick", function() P.SetFull(not isFull) end)
+  if ui.HelpTip then
+    ui.HelpTip(bar.full, "Full screen", { "The terminals take the whole screen; the same button brings them back into the window.",
+      "The auction house stays open behind it. The action button below the tiles does every purchase and post." })
+  end
+  bar.stopAll = ui.Button(bar, "Stop all", 70, 22)
+  bar.stopAll:SetPoint("RIGHT", bar.full, "LEFT", -6, 0)
+  bar.stopAll:SetScript("OnClick", function() core.stop("Stopped.") end)
+  bar.startAll = ui.Button(bar, "Start all", 70, 22)
+  bar.startAll:SetPoint("RIGHT", bar.stopAll, "LEFT", -6, 0)
+  bar.startAll:SetScript("OnClick", function() core.startAll() end)
+  bar.add = ui.Button(bar, "Add open item", 104, 22)
+  bar.add:SetPoint("RIGHT", bar.startAll, "LEFT", -6, 0)
+  bar.add:SetScript("OnClick", function()
+    local c = core.cand()
+    if c then core.add(c.id) end
+  end)
+  bar.status = ui.Text(bar, "small", "sub")
+  bar.status:SetJustifyH("LEFT")
+end
+
+local function buildTile(panel)
+  local core = S.core
+  local t = ui.Surface(panel, "bg0", "border")
+  t.strip = t:CreateTexture(nil, "ARTWORK")
+  t.strip:SetPoint("TOPLEFT", 1, -1)
+  t.strip:SetPoint("TOPRIGHT", -1, -1)
+  t.strip:SetHeight(2)
+  -- the head of a terminal: a band behind the item's name
+  t.band = t:CreateTexture(nil, "BACKGROUND")
+  t.band:SetPoint("TOPLEFT", 1, -3)
+  t.band:SetPoint("TOPRIGHT", -1, -3)
+  t.band:SetHeight(23)
+  t.band:SetColorTexture(core.color("accent", 0.10))
+
+  -- a free terminal says how an item gets here
+  t.free = label(t, "tiny", "muted", "medium", 10, -10, "FREE TERMINAL")
+  t.freeHint = label(t, "small", "muted", nil, 10, -30)
+  t.freeHint:SetWordWrap(true)
+  t.freeHint:SetSpacing(2)
+
+  local body = CreateFrame("Frame", nil, t)
+  body:SetAllPoints()
+  t.body = body
+
+  -- the item, as on every Midas page: tooltip, click, menu, click shortcuts
+  local ib = CreateFrame("Button", nil, body)
+  t.item = ib
+  ib:SetPoint("TOPLEFT", 6, -5)
+  ib:SetPoint("TOPRIGHT", -74, -5)
+  ib:SetHeight(20)
+  ib:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+  t.icon = ib:CreateTexture(nil, "ARTWORK")
+  t.icon:SetSize(18, 18)
+  t.icon:SetPoint("LEFT", 2, 0)
+  t.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+  t.name = ui.Text(ib, "small", "accent", "semi")
+  t.name:SetPoint("LEFT", 24, 0)
+  t.name:SetPoint("RIGHT", 0, 0)
+  t.name:SetJustifyH("LEFT")
+  ib:SetScript("OnEnter", function(self) if t.id then ui.ShowItemTip(self, tostring(t.id)) end end)
+  ib:SetScript("OnLeave", function() ui.HideTip() end)
+  ib:SetScript("OnClick", function(_, mouse) if t.id then core.itemClick(t.id, mouse) end end)
+
+  t.toggle = ui.Button(body, "Start", 44, 18)
+  t.toggle:SetPoint("TOPRIGHT", -26, -6)
+  t.toggle:SetScript("OnClick", function()
+    if not t.id then return end
+    t.buy:Unfocus(); t.sell:Unfocus()
+    if core.runOf(t.id) then core.stopItem(t.id) else core.start(t.id) end
+  end)
+
+  local x = CreateFrame("Button", nil, body)
+  t.close = x
+  x:SetSize(18, 18)
+  x:SetPoint("TOPRIGHT", -5, -6)
+  x.text = ui.Text(x, 15, "sub", "medium")
+  x.text:SetPoint("CENTER", 0, 0)
+  x.text:SetText("\195\151")
+  x:SetScript("OnClick", function() if t.id then core.remove(t.id) end end)
+  if ui.HelpTip then
+    ui.HelpTip(x, "Remove", { "Takes the item off the board. Its snipe stops; its limits stay saved." })
+  end
+
+  t.buy = core.moneyRow(body, 8, -29, "Buy to", function(c) if t.id then core.setLimit(t.id, "buy", c) end end, LIMIT_ROW)
+  t.sell = core.moneyRow(body, 8, -51, "Sell from", function(c) if t.id then core.setLimit(t.id, "sell", c) end end, LIMIT_ROW)
+
+  -- the cheapest offers, drawn like Midas' offer book: price, size as a bar
+  -- with its number, and the running total
+  local function head(str, justify)
+    local fs = ui.Text(body, "tiny", "muted", "medium")
+    fs:SetJustifyH(justify)
+    fs:SetText(str)
+    return fs
+  end
+  t.bookHead = head("PRICE", "RIGHT")
+  t.bookHead:SetPoint("TOPLEFT", 8, -77)
+  t.bookHead:SetWidth(BOOK_PRICE)
+  t.sizeHead = head("SUPPLY", "LEFT")
+  t.sizeHead:SetPoint("TOPLEFT", 8 + BOOK_PRICE + 8, -77)
+  t.sumHead = head("TOTAL", "RIGHT")
+  t.sumHead:SetPoint("TOPRIGHT", -8, -77)
+  t.rule = body:CreateTexture(nil, "ARTWORK")
+  t.rule:SetPoint("TOPLEFT", 8, -87)
+  t.rule:SetPoint("TOPRIGHT", -8, -87)
+  t.rule:SetHeight(1)
+  t.rule:SetColorTexture(core.color("border", 1))
+  t.bookNote = label(body, "small", "muted", nil, 8, -BOOK_Y)
+  -- the zones of the two limits: a wash behind the offers a BUY would take
+  -- and behind those at or above the sell limit, each with an edge at the left
+  t.zone = {}
+  for _, k in ipairs({ "buy", "sell" }) do
+    local z = {}
+    z.wash = body:CreateTexture(nil, "BACKGROUND")
+    z.wash:SetColorTexture(core.color(MARK[k].key, 0.06))
+    z.edge = body:CreateTexture(nil, "BORDER")
+    z.edge:SetColorTexture(core.color(MARK[k].key, 0.8))
+    z.wash:Hide(); z.edge:Hide()
+    t.zone[k] = z
+  end
+  t.book = {}
+  for i = 1, BOOK_MAX do
+    local line = {}
+    line.price = ui.Text(body, "small", "text", "medium")
+    line.price:SetWidth(BOOK_PRICE)
+    line.price:SetJustifyH("RIGHT")
+    line.ghost = body:CreateTexture(nil, "BORDER")      -- everything cheaper
+    line.ghost:SetColorTexture(core.color("sub", 0.14))
+    line.bar = body:CreateTexture(nil, "ARTWORK")       -- the units at this price
+    line.own = body:CreateTexture(nil, "ARTWORK")       -- your share of them
+    line.own:SetColorTexture(core.color("mint", 0.85))
+    line.ghost:Hide(); line.bar:Hide(); line.own:Hide()
+    line.qty = ui.Text(body, "tiny", "text", "medium")
+    line.qty:SetJustifyH("LEFT")
+    line.sum = ui.Text(body, "tiny", "sub")
+    line.sum:SetWidth(BOOK_SUM)
+    line.sum:SetJustifyH("RIGHT")
+    t.book[i] = line
+  end
+  -- the limits as rows of the book, sorted in by price: a tint, the price and
+  -- a hairline to the supply that lies below it
+  t.marks = {}
+  for _, k in ipairs(MARKS) do
+    local m = { key = MARK[k].key }
+    m.tint = body:CreateTexture(nil, "BACKGROUND", nil, 1)
+    m.tint:SetColorTexture(core.color(m.key, 0.10))
+    m.price = ui.Text(body, "tiny", m.key, "semi")
+    m.price:SetWidth(BOOK_PRICE)
+    m.price:SetJustifyH("RIGHT")
+    m.line = body:CreateTexture(nil, "ARTWORK")
+    m.line:SetColorTexture(core.color(m.key, 0.9))
+    m.name = ui.Text(body, "tiny", m.key, "semi")
+    m.name:SetJustifyH("LEFT")
+    m.name:SetText(MARK[k].name)
+    m.sum = ui.Text(body, "tiny", m.key, "medium")
+    m.sum:SetWidth(BOOK_SUM)
+    m.sum:SetJustifyH("RIGHT")
+    m.tint:Hide(); m.line:Hide()
+    t.marks[k] = m
+  end
+
+  -- the state of this item's snipe: two lines of text, nothing to press - the
+  -- one action button for all items is below the tiles
+  t.action = {}
+  t.foot = body:CreateTexture(nil, "ARTWORK")
+  t.foot:SetPoint("BOTTOMLEFT", 8, 22)
+  t.foot:SetPoint("BOTTOMRIGHT", -8, 22)
+  t.foot:SetHeight(1)
+  t.foot:SetColorTexture(core.color("border", 1))
+  t.action.big = ui.Text(body, "small", "muted", "semi")
+  t.action.big:SetPoint("BOTTOMLEFT", 8, 6)
+  t.action.big:SetJustifyH("LEFT")
+  t.action.small = ui.Text(body, "tiny", "sub")
+  t.action.small:SetPoint("BOTTOMRIGHT", -8, 7)
+  t.action.small:SetJustifyH("RIGHT")
+  t.action.small:SetWordWrap(false)
+  return t
+end
+
+-- The strip below the tiles: the one action button for all items. It stays at
+-- its place and turns to the item whose snipe armed first.
+local layoutFeed, paintFeed
+
+local function buildDeck(panel)
+  local core = S.core
+  deck = ui.Surface(panel, "bg0", "borderlt")
+  deck:SetHeight(DECK_H)
+  deck.btn = core.actionButton(deck, 440, DECK_H - 10, "MidasSnipeTermAction")
+  deck.btn:SetPoint("CENTER", 0, 0)
+  deck.btn:SetScript("OnClick", function() core.press() end)
+  deck.head = label(deck, "tiny", "accent", "medium", 12, -7, "ONE BUTTON FOR ALL ITEMS")
+  deck.icon = deck:CreateTexture(nil, "ARTWORK")
+  deck.icon:SetSize(20, 20)
+  deck.icon:SetPoint("TOPLEFT", 12, -24)
+  deck.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+  deck.name = ui.Text(deck, "body", "text", "semi")
+  deck.name:SetPoint("LEFT", deck.icon, "RIGHT", 8, 0)
+  deck.name:SetJustifyH("LEFT")
+  deck.name:SetWordWrap(false)
+  deck.hint = ui.Text(deck, "small", "muted")
+  deck.hint:SetPoint("LEFT", deck.btn, "RIGHT", 14, 0)
+  deck.hint:SetPoint("RIGHT", -12, 0)
+  deck.hint:SetJustifyH("LEFT")
+  deck.hint:SetWordWrap(true)
+  deck.hint:SetSpacing(2)
+end
+
+-- the strip and its button grow with the room: big on the full screen
+local function shapeDeck(dh, bw)
+  if deck.dh == dh and deck.bw == bw then return end
+  deck.dh, deck.bw = dh, bw
+  local b = deck.btn
+  deck:SetHeight(dh)
+  b:SetSize(bw, dh - 10)
+  local size = dh >= 110 and 30 or (dh >= 80 and 24 or 17)
+  local file, _, flags = b.big:GetFont()
+  if file then b.big:SetFont(file, size, flags or "") end
+  local f2, _, fl2 = b.small:GetFont()
+  if f2 then b.small:SetFont(f2, dh >= 80 and 13 or 11, fl2 or "") end
+  b.big:ClearAllPoints()
+  b.big:SetPoint("CENTER", 0, dh >= 80 and 10 or 8)
+  b.small:ClearAllPoints()
+  b.small:SetPoint("TOP", b, "CENTER", 0, dh >= 80 and -(size / 2) + 2 or -3)
+  b.small:SetWidth(bw - 16)
+end
+
+local function paintDeck()
+  local core = S.core
+  local id, mode, big, small = core.leadFace()
+  if not id then small = (#core.runs() > 0) and small or "Start a terminal - the button arms by itself." end
+  core.paintButton(deck.btn, mode, big, firstLine(small))
+  if id then
+    deck.icon:SetTexture(core.itemIcon(id))
+    deck.icon:Show()
+    deck.name:SetText(core.itemName(id))
+  else
+    deck.icon:Hide()
+    deck.name:SetText("")
+  end
+  local hint = "Keep the mouse on the button: it turns to the item that arms first, then to the next."
+  if core.wheel() then hint = "Mouse wheel: one notch is one press on this button." end
+  deck.hint:SetText(hint)
+end
+
+-- the size the terminals have: the tab, or the whole screen
+local function area()
+  local w, h
+  if isFull and full then
+    w, h = full:GetWidth(), full:GetHeight()
+    if type(w) ~= "number" or w < 600 then w = (GetScreenWidth and GetScreenWidth()) or 1600 end
+    if type(h) ~= "number" or h < 300 then h = (GetScreenHeight and GetScreenHeight()) or 900 end
+    return w - 16, h - FULL_TOP - 8
+  end
+  w, h = root:GetWidth(), root:GetHeight()
+  if type(w) ~= "number" or w < 600 then w = 952 end
+  if type(h) ~= "number" or h < 300 then h = 440 end
+  return w, h
+end
+
+-- Full screen: the terminals move onto a frame of their own that covers the
+-- screen, and back. Leaving the tab leaves the full screen.
+function P.SetFull(on)
+  on = on and true or false
+  if not (host and root) or on == isFull then return end
+  if on and not (shown and view == "term" and S.core.enabled()) then return end
+  if on and not full then
+    full = ui.Surface(UIParent, "bg0", "border")
+    full:SetAllPoints(UIParent)
+    -- above the chat and its handles; Midas' menus and the tooltips stay on top
+    full:SetFrameStrata("FULLSCREEN")
+    full:SetFrameLevel(10)
+    full:SetToplevel(true)
+    full:EnableMouse(true)
+    full:EnableMouseWheel(true)
+    full.cover = full:CreateTexture(nil, "BACKGROUND", nil, -8)
+    full.cover:SetAllPoints()
+    full.cover:SetColorTexture(S.core.color("bg0", 1))
+    full:SetBackdropColor(S.core.color("bg0", 1))
+    full.band = full:CreateTexture(nil, "ARTWORK")
+    full.band:SetPoint("TOPLEFT", 1, -1)
+    full.band:SetPoint("TOPRIGHT", -1, -1)
+    full.band:SetHeight(FULL_TOP - 8)
+    full.band:SetColorTexture(S.core.color("accent", 0.14))
+    full.title = label(full, "body", "accent", "semi", 16, -7, "MIDAS LIVE SNIPE")
+    full.sub = ui.Text(full, "small", "sub")
+    full.sub:SetPoint("LEFT", full.title, "RIGHT", 14, 0)
+    full.sub:SetText("TERMINALS" .. DOT .. "the auction house stays open behind this screen" .. DOT .. "Esc leaves this screen only")
+    full:Hide()
+    -- Esc closes this screen and nothing else: the key is taken here, every
+    -- other key goes on to the game. In combat the game does not let a frame
+    -- hold a key back; Esc then does what it does without this screen.
+    _G.MidasSnipeFull = full
+    full:SetScript("OnHide", function() if isFull then P.SetFull(false) end end)
+    full:SetScript("OnKeyDown", function(self, key)
+      if InCombatLockdown and InCombatLockdown() then return end
+      if key == "ESCAPE" then
+        self:SetPropagateKeyboardInput(false)
+        P.SetFull(false)
+      else
+        self:SetPropagateKeyboardInput(true)
+      end
+    end)
+    if not (InCombatLockdown and InCombatLockdown()) then
+      full:EnableKeyboard(true)
+      full:SetPropagateKeyboardInput(true)
+    end
+  end
+  isFull = on
+  host:ClearAllPoints()
+  if on then
+    host:SetParent(full)
+    host:SetPoint("TOPLEFT", full, "TOPLEFT", 8, -FULL_TOP)
+    host:SetPoint("BOTTOMRIGHT", full, "BOTTOMRIGHT", -8, 8)
+    full:Show()
+  else
+    host:SetParent(root)
+    host:SetAllPoints(root)
+    full:Hide()
+  end
+  bar.full.text:SetText(on and "Exit full screen" or "Full screen")
+  bar.full:SetWidth(on and 116 or 84)
+  S.core.syncWheel()
+  P.Refresh()
+end
+
+function P.Full() return isFull end
+
+-- the action button of the terminals is on screen
+function P.ButtonShown()
+  return shown and deck ~= nil and view == "term" and S.core.enabled()
+end
+
+local function layoutBar(on, w)
+  if not bar then return end
+  bar:SetShown(on)
+  if not on then return end
+  local core = S.core
+  bar:ClearAllPoints()
+  bar:SetPoint("TOPLEFT", PAD, -PAD)
+  bar:SetWidth(w - 2 * PAD)
+  local term = view == "term"
+  local open = core.ahOpen()
+  local c = core.cand()
+  local canAdd = term and open and c ~= nil and #core.slots() < core.maxSlots
+  if canAdd then
+    for _, id in ipairs(core.slots()) do
+      if id == c.id then canAdd = false; break end
+    end
+  end
+  bar.add:SetShown(canAdd)
+  bar.startAll:SetShown(term and open and #core.slots() > #core.runs())
+  bar.stopAll:SetShown(term and #core.runs() > 0)
+  bar.full:SetShown(term)
+  if bar.seg then bar.seg.frame:SetShown(not isFull) end
+  bar.status:ClearAllPoints()
+  if bar.seg then
+    bar.status:SetPoint("LEFT", bar.seg.frame, "RIGHT", 12, 0)
+  else
+    bar.status:SetPoint("LEFT", 0, 0)
+  end
+  bar.status:SetPoint("RIGHT", bar.add, "LEFT", -10, 0)
+  bar.status:SetShown(term)
+  bar.status:SetText(statusLine(bar.cap))
+end
+
+local function layoutTiles(on, w, h)
+  local core = S.core
+  if not on then
+    layoutFeed(0, 0)
+    for _, t in ipairs(tiles) do t:Hide() end
+    if deck then deck:Hide() end
+    return
+  end
+  local slots = core.slots()
+  local dh = DECK_H
+  local bw = min(440, max(240, floor((w - 2 * PAD) * 0.45)))
+  if isFull then
+    dh = max(76, min(130, floor(h * 0.11)))
+    bw = max(440, min(900, floor(w * 0.46)))
+  end
+  shapeDeck(dh, bw)
+  local room = h - PAD - TOP - PAD - dh - GAP
+  local cols, rows, cap, tw, th, x0
+  -- the full screen keeps a column at the right for what the snipes did
+  local fw = 0
+  if isFull and w >= 2 * TILE_W + 280 then fw = max(260, min(380, floor(w * 0.19))) end
+  layoutFeed(fw, room)
+  local wFull = w
+  if fw > 0 then w = w - fw - GAP end
+  if isFull then
+    -- The full screen belongs to the items on the board (an empty board
+    -- shows one free terminal that says how an item gets here): the grid
+    -- that gives their books the most room wins, on any screen size.
+    local want = min(core.maxSlots, #tiles, max(1, #slots))
+    local tallest = TILE_H + (BOOK_MAX - BOOK_MIN) * BOOK_STEP
+    local best
+    for c = 1, want do
+      local rws = math.ceil(want / c)
+      local cw = floor((w - 2 * PAD - (c - 1) * GAP) / c)
+      local ch = floor((room - (rws - 1) * GAP) / rws)
+      if cw >= TILE_W and ch >= TILE_H then
+        local score = min(cw, TILE_WIDE) * min(ch, tallest)
+        if not best or score > best.score then
+          best = { score = score, cols = c, rows = rws, cw = cw, ch = ch }
+        end
+      end
+    end
+    if best then
+      cols, rows, cap = best.cols, best.rows, want
+      tw, th = min(best.cw, TILE_WIDE), min(best.ch, tallest)
+    end
+  end
+  if not cols then
+    cols = max(1, floor((w - 2 * PAD + GAP) / (TILE_W + GAP)))
+    rows = max(1, floor((room + GAP) / (TILE_H + GAP)))
+    rows = min(rows, math.ceil(core.maxSlots / cols))
+    cap = min(core.maxSlots, cols * rows, #tiles)
+    tw = floor((w - 2 * PAD - (cols - 1) * GAP) / cols)
+    -- room left over makes the tiles taller: more offers per book
+    th = max(TILE_H, min(isFull and TILE_FULL or TILE_TALL, floor((room - (rows - 1) * GAP) / rows)))
+  end
+  -- a grid narrower than the screen sits in its middle
+  x0 = PAD + max(0, floor((w - 2 * PAD - cols * tw - (cols - 1) * GAP) / 2))
+  local nBook = min(BOOK_MAX, BOOK_MIN + floor((th - TILE_H) / BOOK_STEP))
+  bar.cap = cap
+  local firstFree = true
+  local c = core.cand()
+  for i, t in ipairs(tiles) do
+    if i > cap then
+      t:Hide()
+    else
+      local col, row = (i - 1) % cols, floor((i - 1) / cols)
+      t:ClearAllPoints()
+      t:SetPoint("TOPLEFT", x0 + col * (tw + GAP), -(PAD + TOP + row * (th + GAP)))
+      t:SetSize(tw, th)
+      t.nBook, t.tw = nBook, tw
+      t:Show()
+      local id = slots[i]
+      t.id = id
+      t.body:SetShown(id ~= nil)
+      t.free:SetShown(id == nil)
+      t.freeHint:SetShown(id == nil and firstFree)
+      if id then
+        t.icon:SetTexture(core.itemIcon(id))
+        t.name:SetText(core.itemName(id))
+        -- the fields follow the saved limits, never the typing
+        local buy, sell = core.limits(id)
+        local typing = (t.buy.focus or 0) > 0 or (t.sell.focus or 0) > 0
+        if t.shownId ~= id or (not typing and (t.vBuy ~= buy or t.vSell ~= sell)) then
+          t.shownId, t.vBuy, t.vSell = id, buy, sell
+          t.buy:Set(buy)
+          t.sell:Set(sell)
+        end
+      else
+        t.shownId, t.on = nil, nil
+        t.strip:SetColorTexture(1, 1, 1, 0)
+        if firstFree then
+          firstFree = false
+          t.freeHint:SetWidth(tw - 20)
+          if not core.ahOpen() then
+            t.freeHint:SetText("Open the auction house, open an item there and press Add open item.")
+          elseif c then
+            t.freeHint:SetText("Add open item puts " .. core.itemName(c.id) .. " here. Or pick Live Snipe this item in any item's menu.")
+          else
+            t.freeHint:SetText("Open an item in the auction house and press Add open item, or pick Live Snipe this item in any item's menu.")
+          end
+        end
+      end
+    end
+  end
+  bar.status:SetText(statusLine(cap))
+  -- the action strip, right below the tiles
+  deck:ClearAllPoints()
+  if isFull then
+    deck:SetPoint("BOTTOMLEFT", PAD, PAD)     -- always at the same place of the screen
+  else
+    deck:SetPoint("TOPLEFT", PAD, -(PAD + TOP + rows * (th + GAP)))
+  end
+  deck:SetWidth(wFull - 2 * PAD)
+  deck.name:SetWidth(max(40, floor((wFull - 2 * PAD - bw) / 2) - 52))
+  deck:Show()
+end
+
+-- the buttons of all terminals: cheap, runs with every answer of the auction house
+-- The log of the full screen: what was bought and posted, newest first, with
+-- today's sums on top. It only reads what the module wrote down.
+local feed, stock
+local FEED_STEP = 14
+local STOCK_MAX = 12
+
+-- The gold of the character and the budget, running down with every purchase.
+local purse
+local PURSE_H = 118
+
+local function paintPurse()
+  if not (purse and purse:IsShown()) then return end
+  local core = S.core
+  local gold, budget, spent, left, used = core.purse()
+  purse.gold:SetText(L.Money(gold))
+  purse.spent:SetText(spent > 0 and L.Money(spent) or "nothing yet")
+  -- the field follows the saved budget, never the typing
+  if (purse.budget.focus or 0) == 0 and purse.vBudget ~= budget then
+    purse.vBudget = budget
+    purse.budget:Set(budget)
+  end
+  if budget > 0 then
+    purse.leftHead:SetText("BUDGET LEFT")
+    local rest = max(0, budget - (used or 0))
+    purse.left:SetText(L.Money(rest) .. (left < rest and ("  (gold: " .. L.Money(left) .. ")") or ""))
+    local share = max(0, min(1, rest / budget))
+    purse.left:SetTextColor(core.color(share > 0.25 and "green" or (rest > 0 and "accent" or "red")))
+    purse.fill:SetColorTexture(core.color(share > 0.25 and "green" or (rest > 0 and "accent" or "red"), 0.85))
+    purse.fill:SetWidth(max(1, floor((purse.barW or 100) * share + 0.5)))
+    purse.fill:SetShown(rest > 0)
+    purse.track:Show()
+  else
+    purse.leftHead:SetText("CAN SPEND")
+    purse.left:SetText(L.Money(left))
+    purse.left:SetTextColor(core.color("green"))
+    purse.fill:Hide()
+    purse.track:Hide()
+  end
+end
+
+local function layoutPurse(fw)
+  local core = S.core
+  if not purse then
+    purse = ui.Surface(host, "bg0", "border")
+    purse.band = purse:CreateTexture(nil, "BACKGROUND")
+    purse.band:SetPoint("TOPLEFT", 1, -1)
+    purse.band:SetPoint("TOPRIGHT", -1, -1)
+    purse.band:SetHeight(23)
+    purse.band:SetColorTexture(core.color("accent", 0.10))
+    purse.title = label(purse, "small", "accent", "semi", 10, -7, "GOLD" .. DOT .. "BUDGET")
+    local function row(y, head, color, weight)
+      local h = label(purse, "tiny", "muted", "medium", 10, y - 1, head)
+      local v = ui.Text(purse, "small", color, weight)
+      v:SetPoint("TOPRIGHT", -10, y)
+      v:SetJustifyH("RIGHT")
+      return v, h
+    end
+    purse.gold = row(-31, "GOLD ON YOU", "accent", "semi")
+    -- the budget is set here too: it counts with Enter or when the field is left
+    purse.budget = core.moneyRow(purse, 10, -45, "Budget (0 = off)", function(c)
+      purse.vBudget = c
+      core.setBudget(c)
+    end, { label = 100, boxes = { 58, 38, 38 } })
+    purse.spent = row(-73, "SPENT THIS VISIT", "sub", "medium")
+    purse.left, purse.leftHead = row(-88, "BUDGET LEFT", "green", "semi")
+    purse.track = purse:CreateTexture(nil, "BORDER")
+    purse.track:SetPoint("TOPLEFT", 10, -106)
+    purse.track:SetPoint("TOPRIGHT", -10, -106)
+    purse.track:SetHeight(4)
+    purse.track:SetColorTexture(core.color("sub", 0.14))
+    purse.fill = purse:CreateTexture(nil, "ARTWORK")
+    purse.fill:SetPoint("TOPLEFT", 10, -106)
+    purse.fill:SetHeight(4)
+  end
+  purse.barW = fw - 20
+  purse:ClearAllPoints()
+  purse:SetPoint("TOPRIGHT", host, "TOPRIGHT", -PAD, -(PAD + TOP))
+  purse:SetSize(fw, PURSE_H)
+  purse:Show()
+  return PURSE_H
+end
+
+-- The opportunity finder on the full screen: its switch, what it is doing and
+-- its best finds. A click on a find puts the item on a terminal - it buys nothing.
+local scout
+local SCOUT_ROWS, SCOUT_H = 5, 146
+
+local function paintScout()
+  if not (scout and scout:IsShown()) then return end
+  local core = S.core
+  local f = core.finder()
+  local on = f.phase == "verify"
+  scout.btn.text:SetText(on and "Stop finder" or "Start finder")
+  scout.dot:SetColorTexture(core.color(on and "green" or "muted", 1))
+  local line = core.finderLine()
+  if line == "" then line = "Off. Start it and it watches the market for bait, round after round." end
+  scout.status:SetText(line)
+  for i, b in ipairs(scout.rows) do
+    local d = f.found[i]
+    b.data = d
+    if d then
+      b.icon:SetTexture(core.itemIcon(d.id))
+      b.name:SetText(core.itemName(d.id))
+      b.deal:SetText((d.qty or "?") .. " x " .. L.Money(d.top or d.low or 0) .. " / " .. L.Money(d.wall or 0))
+      b:Show()
+    else
+      b:Hide()
+    end
+  end
+end
+
+local function layoutScout(fw, top)
+  local core = S.core
+  if not scout then
+    scout = ui.Surface(host, "bg0", "border")
+    scout.band = scout:CreateTexture(nil, "BACKGROUND")
+    scout.band:SetPoint("TOPLEFT", 1, -1)
+    scout.band:SetPoint("TOPRIGHT", -1, -1)
+    scout.band:SetHeight(23)
+    scout.band:SetColorTexture(core.color("accent", 0.10))
+    scout.dot = scout:CreateTexture(nil, "ARTWORK")
+    scout.dot:SetSize(7, 7)
+    scout.dot:SetPoint("TOPLEFT", 10, -9)
+    scout.title = label(scout, "small", "accent", "semi", 23, -7, "OPPORTUNITY FINDER")
+    scout.btn = ui.Button(scout, "Start finder", 84, 18)
+    scout.btn:SetPoint("TOPRIGHT", -5, -4)
+    scout.btn:SetScript("OnClick", function()
+      if core.finder().phase == "verify" then core.findStop() else core.findStart() end
+      paintScout()
+    end)
+    scout.status = label(scout, "tiny", "sub", nil, 10, -30)
+    scout.status:SetWordWrap(true)
+    scout.status:SetJustifyH("LEFT")
+    scout.status:SetHeight(34)
+    scout.status:SetJustifyV("TOP")
+    scout.rows = {}
+    for i = 1, SCOUT_ROWS do
+      local b = CreateFrame("Button", nil, scout)
+      b:SetHeight(FEED_STEP)
+      b:SetPoint("TOPLEFT", 6, -68 - (i - 1) * FEED_STEP)
+      b:SetPoint("TOPRIGHT", -6, -68 - (i - 1) * FEED_STEP)
+      b.hl = b:CreateTexture(nil, "BACKGROUND")
+      b.hl:SetAllPoints()
+      b.hl:SetColorTexture(1, 1, 1, 0.06)
+      b.hl:Hide()
+      b.icon = b:CreateTexture(nil, "ARTWORK")
+      b.icon:SetSize(11, 11)
+      b.icon:SetPoint("LEFT", 4, 0)
+      b.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+      b.name = ui.Text(b, "tiny", "text")
+      b.name:SetPoint("LEFT", 21, 0)
+      b.name:SetJustifyH("LEFT")
+      b.name:SetWordWrap(false)
+      b.deal = ui.Text(b, "tiny", "green", "medium")
+      b.deal:SetPoint("RIGHT", -4, 0)
+      b.deal:SetJustifyH("RIGHT")
+      b:SetScript("OnEnter", function(self) self.hl:Show(); if self.data then ui.ShowItemTip(self, tostring(self.data.id)) end end)
+      b:SetScript("OnLeave", function(self) self.hl:Hide(); ui.HideTip() end)
+      b:SetScript("OnClick", function(self) if self.data and core.ahOpen() then core.pick(self.data) end end)
+      b:Hide()
+      scout.rows[i] = b
+    end
+  end
+  scout:ClearAllPoints()
+  scout:SetPoint("TOPRIGHT", host, "TOPRIGHT", -PAD, -(PAD + TOP + top))
+  scout:SetSize(fw, SCOUT_H)
+  scout.status:SetWidth(fw - 20)
+  for _, b in ipairs(scout.rows) do b.name:SetWidth(max(40, fw - 21 - 130)) end
+  scout:Show()
+  return SCOUT_H
+end
+
+-- what of the items on the board lies in the bags (what could be posted now)
+local function paintStock()
+  if not (stock and stock:IsShown()) then return end
+  local core = S.core
+  local slots = core.slots()
+  stock.empty:SetShown(#slots == 0)
+  for i, line in ipairs(stock.lines) do
+    local id = slots[i]
+    if id then
+      local n = core.bagStock(id) or 0
+      line.icon:SetTexture(core.itemIcon(id))
+      line.icon:Show()
+      line.name:SetText(core.itemName(id))
+      line.name:SetTextColor(core.color(n > 0 and "text" or "muted"))
+      line.qty:SetText(tostring(n))
+      line.qty:SetTextColor(core.color(n > 0 and "accent" or "muted"))
+    else
+      line.icon:Hide()
+      line.name:SetText(""); line.qty:SetText("")
+    end
+  end
+end
+
+-- returns the height it takes
+local function layoutStock(fw, top)
+  local core = S.core
+  if not stock then
+    stock = ui.Surface(host, "bg0", "border")
+    stock.band = stock:CreateTexture(nil, "BACKGROUND")
+    stock.band:SetPoint("TOPLEFT", 1, -1)
+    stock.band:SetPoint("TOPRIGHT", -1, -1)
+    stock.band:SetHeight(23)
+    stock.band:SetColorTexture(core.color("accent", 0.10))
+    stock.title = label(stock, "small", "accent", "semi", 10, -7, "IN YOUR BAGS")
+    stock.empty = label(stock, "small", "muted", nil, 10, -31, "No items on the board.")
+    stock.lines = {}
+    for i = 1, STOCK_MAX do
+      local y = -30 - (i - 1) * FEED_STEP
+      local line = {}
+      line.icon = stock:CreateTexture(nil, "ARTWORK")
+      line.icon:SetSize(11, 11)
+      line.icon:SetPoint("TOPLEFT", 10, y)
+      line.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
+      line.name = ui.Text(stock, "tiny", "text")
+      line.name:SetPoint("TOPLEFT", 27, y)
+      line.name:SetJustifyH("LEFT")
+      line.name:SetWordWrap(false)
+      line.qty = ui.Text(stock, "tiny", "accent", "semi")
+      line.qty:SetPoint("TOPRIGHT", -10, y)
+      line.qty:SetJustifyH("RIGHT")
+      line.qty:SetWidth(50)
+      stock.lines[i] = line
+    end
+  end
+  local n = max(1, min(STOCK_MAX, #core.slots()))
+  local sh = 30 + n * FEED_STEP + 6
+  stock:ClearAllPoints()
+  stock:SetPoint("TOPRIGHT", host, "TOPRIGHT", -PAD, -(PAD + TOP + top))
+  stock:SetSize(fw, sh)
+  for _, line in ipairs(stock.lines) do line.name:SetWidth(max(40, fw - 27 - 64)) end
+  stock:Show()
+  return sh
+end
+
+paintFeed = function()
+  if not (feed and feed:IsShown()) then return end
+  local core = S.core
+  local d = core.book()
+  local t = L.Totals(d.log, midnight())
+  feed.buy:SetText(t.bq > 0 and (t.bq .. " for " .. L.Money(t.bt)) or "nothing yet")
+  feed.post:SetText(t.pq > 0 and (t.pq .. " asking " .. L.Money(t.pt)) or "nothing yet")
+  local f = core.finder()
+  if f.phase == "verify" then
+    feed.find:SetText("finder: " .. #f.found .. " found in " .. (f.net or 0) .. " items")
+  else
+    feed.find:SetText(#f.found > 0 and ("finder: " .. #f.found .. " found, stopped") or "finder: off")
+  end
+  local log = d.log or {}
+  feed.empty:SetShown(#log == 0)
+  for i, line in ipairs(feed.lines) do
+    local e = i <= (feed.fit or 0) and log[#log - i + 1] or nil
+    if type(e) == "table" then
+      local buy = e.k == "b"
+      line.time:SetText(date("%H:%M", e.t or 0))
+      line.kind:SetText(buy and "BUY" or "POST")
+      line.kind:SetTextColor(core.color(buy and "green" or "red"))
+      line.what:SetText((e.q or 0) .. " x " .. core.itemName(e.id))
+      line.sum:SetText(L.Money(e.c or 0))
+    else
+      line.time:SetText(""); line.kind:SetText(""); line.what:SetText(""); line.sum:SetText("")
+    end
+  end
+end
+
+layoutFeed = function(fw, room)
+  if fw <= 0 then
+    if feed then feed:Hide() end
+    if stock then stock:Hide() end
+    if purse then purse:Hide() end
+    if scout then scout:Hide() end
+    return
+  end
+  local core = S.core
+  local ph = layoutPurse(fw) + GAP
+  local sh = ph + layoutStock(fw, ph) + GAP
+  -- the finder gets its tile where the screen is high enough for the log too
+  if room - sh >= SCOUT_H + GAP + 150 then
+    sh = sh + layoutScout(fw, sh) + GAP
+  elseif scout then
+    scout:Hide()
+  end
+  room = room - sh
+  if not feed then
+    feed = ui.Surface(host, "bg0", "border")
+    feed.band = feed:CreateTexture(nil, "BACKGROUND")
+    feed.band:SetPoint("TOPLEFT", 1, -1)
+    feed.band:SetPoint("TOPRIGHT", -1, -1)
+    feed.band:SetHeight(23)
+    feed.band:SetColorTexture(core.color("accent", 0.10))
+    feed.title = label(feed, "small", "accent", "semi", 10, -7, "RESULTS" .. DOT .. "LIVE LOG")
+    label(feed, "tiny", "muted", "medium", 10, -32, "BOUGHT TODAY")
+    feed.buy = label(feed, "small", "green", "medium", 104, -31)
+    label(feed, "tiny", "muted", "medium", 10, -47, "POSTED TODAY")
+    feed.post = label(feed, "small", "red", "medium", 104, -46)
+    feed.find = label(feed, "tiny", "sub", nil, 10, -62)
+    feed.rule = feed:CreateTexture(nil, "ARTWORK")
+    feed.rule:SetPoint("TOPLEFT", 8, -78)
+    feed.rule:SetPoint("TOPRIGHT", -8, -78)
+    feed.rule:SetHeight(1)
+    feed.rule:SetColorTexture(core.color("border", 1))
+    feed.empty = label(feed, "small", "muted", nil, 10, -86, "Purchases and posts of your presses appear here.")
+    feed.empty:SetWordWrap(true)
+    feed.lines = {}
+  end
+  feed:ClearAllPoints()
+  feed:SetPoint("TOPRIGHT", host, "TOPRIGHT", -PAD, -(PAD + TOP + sh))
+  feed:SetSize(fw, room)
+  feed.empty:SetWidth(fw - 20)
+  feed.fit = max(0, min(80, floor((room - 86 - 8) / FEED_STEP)))
+  for i = #feed.lines + 1, feed.fit do
+    local y = -84 - (i - 1) * FEED_STEP
+    local line = {}
+    line.time = label(feed, "tiny", "muted", nil, 10, y)
+    line.kind = label(feed, "tiny", "green", "semi", 46, y)
+    line.what = ui.Text(feed, "tiny", "text")
+    line.what:SetPoint("TOPLEFT", 80, y)
+    line.what:SetJustifyH("LEFT")
+    line.what:SetWordWrap(false)
+    line.sum = ui.Text(feed, "tiny", "sub")
+    line.sum:SetPoint("TOPRIGHT", -10, y)
+    line.sum:SetJustifyH("RIGHT")
+    line.sum:SetWidth(74)
+    feed.lines[i] = line
+  end
+  for _, line in ipairs(feed.lines) do line.what:SetWidth(max(40, fw - 80 - 74 - 14)) end
+  feed:Show()
+end
+
+-- only: an item whose answer came while it alone is asked for (Snipe.lua, the
+-- focus) - the action button and this item's tile are drawn, nothing else
+-- changed. Without it everything is drawn.
+function P.Paint(only)
+  if not (shown and ui and bar and view == "term" and S.core.enabled()) then return end
+  paintDeck()
+  if not only then
+    paintFeed()
+    paintStock()
+    paintPurse()
+    paintScout()
+  end
+  for _, t in ipairs(tiles) do
+    if t.id and t:IsShown() and (not only or t.id == only) then paintTile(t) end
+  end
+end
+
+-- the offer books: a moment after the buttons (only: this item's book alone)
+function P.Books(only)
+  if not (shown and ui and bar and view == "term" and S.core.enabled()) then return end
+  for _, t in ipairs(tiles) do
+    if t.id and t:IsShown() and (not only or t.id == only) then fillBook(t) end
+  end
+  bar.status:SetText(statusLine(bar.cap))
+end
+
+function P.SetView(v)
+  v = (v == "results") and "results" or "term"
+  if v == view and S.core.db().view == v then return end
+  if v ~= "term" then P.SetFull(false) end
+  view = v
+  S.core.db().view = v
+  if bar and bar.seg then bar.seg:Select(v) end
+  if ui then pcall(ui.RequestRefresh) end
+  P.Refresh()
+end
 
 function P.Build(panel, kit)
   if (kit.API_VERSION or 0) < 1 then return end
@@ -168,9 +1310,11 @@ function P.Build(panel, kit)
   -- the finder's list
   finds = ui.Surface(panel, "bg1", "border")
   finds.title = label(finds, "tiny", "muted", "medium", 12, -10, "SNIPE OPPORTUNITIES")
-  finds.btn = ui.Button(finds, "Search now", 92, 20)
+  finds.btn = ui.Button(finds, "Start finder", 92, 20)
   finds.btn:SetPoint("TOPRIGHT", -10, -6)
-  finds.btn:SetScript("OnClick", function() core.findStart() end)
+  finds.btn:SetScript("OnClick", function()
+    if core.finder().phase == "verify" then core.findStop() else core.findStart() end
+  end)
   finds.status = label(finds, "small", "sub", nil, 12, -32)
   finds.status:SetWordWrap(true)
   finds.status:SetMaxLines(2)
@@ -211,11 +1355,21 @@ function P.Build(panel, kit)
       elseif core.ahOpen() then
         core.pick(self.data)
         core.show()
+        P.Changed()
       end
     end)
     b:Hide()
     finds.rows[i] = b
   end
+
+  -- the terminals and the bar above both views
+  host = CreateFrame("Frame", nil, panel)
+  host:SetAllPoints(panel)
+  buildBar(host)
+  for i = 1, core.maxSlots do tiles[i] = buildTile(host) end
+  buildDeck(host)
+  view = (core.db().view == "results") and "results" or "term"
+  if bar.seg then bar.seg:Select(view) end
 end
 
 local function fillCard(c, t)
@@ -241,16 +1395,22 @@ end
 function P.Refresh()
   if not root then return end
   local core = S.core
-  local w, h = root:GetWidth(), root:GetHeight()
-  if type(w) ~= "number" or w < 600 then w = 952 end
-  if type(h) ~= "number" or h < 300 then h = 440 end
-
   local on = core.enabled()
+  if isFull and not (on and shown and view == "term") then P.SetFull(false); return end
+  local w, h = area()
+  local res = on and view ~= "term"
   off:SetShown(not on)
-  for _, c in ipairs(cards) do c:SetShown(on) end
-  dock:SetShown(on)
-  items:SetShown(on)
-  finds:SetShown(on)
+  for _, c in ipairs(cards) do c:SetShown(res) end
+  dock:SetShown(res)
+  items:SetShown(res)
+  finds:SetShown(res)
+  layoutBar(on, w)
+  layoutTiles(on and view == "term", w, h)
+  if on and view == "term" then
+    P.Paint()
+    P.Books()
+    return
+  end
   if not on then
     off:ClearAllPoints()
     off:SetPoint("TOPLEFT", PAD, -PAD)
@@ -269,12 +1429,12 @@ function P.Refresh()
   local top = { cards[1], cards[2], cards[3], dock }
   for i, c in ipairs(top) do
     c:ClearAllPoints()
-    c:SetPoint("TOPLEFT", PAD + (i - 1) * (cw + GAP), -PAD)
+    c:SetPoint("TOPLEFT", PAD + (i - 1) * (cw + GAP), -(PAD + TOP))
     c:SetWidth(cw)
     c.l1:SetWidth(cw - 24)
     if c.l2 then c.l2:SetWidth(cw - 24) end
   end
-  local y = PAD + CARD_H + GAP
+  local y = PAD + TOP + CARD_H + GAP
   local lw = floor((w - 2 * PAD - GAP) * 0.62)
   local rw = w - 2 * PAD - GAP - lw
   local bh = max(120, h - y - PAD)
@@ -286,7 +1446,7 @@ function P.Refresh()
   finds:SetSize(rw, bh)
   finds.status:SetWidth(rw - 24)
 
-  local d = core.db()
+  local d = core.book()
   local now = time()
   fillCard(cards[1], L.Totals(d.log, midnight()))
   fillCard(cards[2], L.Totals(d.log, now - 7 * 86400))
@@ -295,7 +1455,13 @@ function P.Refresh()
   -- the dock
   local run, cand = core.running(), core.cand()
   local open = core.ahOpen()
-  if run then
+  local many = #core.runs()
+  if run and many > 1 then
+    dock.state:SetText("Watching " .. many .. " items")
+    dock.l1:SetText("Each one is a terminal on the other view.")
+    dock.btn.text:SetText("Stop all")
+    dock.btn:Show()
+  elseif run then
     dock.state:SetText("Watching " .. core.itemName(run.id))
     local parts = {}
     if run.buyMax > 0 then parts[#parts + 1] = "buy to " .. L.Money(run.buyMax) end
@@ -350,13 +1516,14 @@ function P.Refresh()
   local f = core.finder()
   local line = core.finderLine()
   if line == "" then
-    line = open and "Search now looks through your newest Midas scan for bait and checks the best finds at the auction house."
-      or "Open the auction house, then Search now: the finder checks its finds there."
-  elseif #f.found > 0 and f.phase ~= "verify" then
-    line = line .. (open and " Click a find to put it on the dock." or " Open the auction house to use a find.")
+    line = open and "Start finder watches the common items of your newest Midas scan for bait, round after round, with a net that widens."
+      or "Open the auction house, then Start finder: it watches the market there."
+  elseif #f.found > 0 then
+    line = line .. (open and " Click a find to put it on a terminal." or " Open the auction house to use a find.")
   end
   finds.status:SetText(line)
-  finds.btn:SetShown(open and f.phase ~= "verify")
+  finds.btn:SetShown(open)
+  finds.btn.text:SetText(f.phase == "verify" and "Stop finder" or "Start finder")
   local fitF = min(FIND_ROWS, max(0, floor((bh - 64 - 6) / ROW_H)))
   for i, b in ipairs(finds.rows) do
     local it = (i <= fitF) and f.found[i] or nil
@@ -375,11 +1542,16 @@ end
 
 -- for offline tests
 function P._parts()
-  return { cards = cards, dock = dock, items = items, finds = finds, off = off }
+  return { cards = cards, dock = dock, items = items, finds = finds, off = off, bar = bar, tiles = tiles,
+           deck = deck, host = host, full = full, feed = feed, stock = stock, purse = purse, scout = scout }
 end
+
+function P.View() return view end
 
 function P.Shown(on)
   shown = on and true or false
+  if not shown and isFull then P.SetFull(false) end
+  if S.core and S.core.syncWheel then S.core.syncWheel() end
 end
 
 -- something the tab shows has changed

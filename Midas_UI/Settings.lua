@@ -159,11 +159,15 @@ local OPTS = {
 
   -- Tooltips ------------------------------------------------------------------
   { id = "tooltipMode", g = "tip", sec = "Item tooltip", title = "Tooltip lines", kind = "seg", def = "full",
-    opts = { { key = "full", label = "Full" }, { key = "reduced", label = "Reduced" }, { key = "off", label = "Off" } },
+    opts = { { key = "full", label = "Full" }, { key = "reduced", label = "Reduced" }, { key = "custom", label = "Custom" }, { key = "off", label = "Off" } },
     get = function() return cfg().tooltipMode or "full" end,
-    set = function(k) cfg().tooltipMode = k end,
-    desc = "Full: signal, Current and Fair, sell speed, AH supply, sell odds and what you paid. Reduced: signal and Current vs Fair.",
-    tags = { "tooltip", "hover", "mouseover", "price on hover", "item info", "less info", "too much text", "hide prices", "compact tooltip", "disable tooltip" } },
+    set = function(k)
+      if k == "custom" and M.TipSeed then M.TipSeed() end
+      cfg().tooltipMode = k
+    end,
+    desc = "Full: every market line. Reduced: signal and Current vs Fair. Custom: the lines you pick under Market lines. Off: no Midas lines at all.",
+    tags = { "tooltip", "hover", "mouseover", "price on hover", "item info", "less info", "too much text", "hide prices", "compact tooltip", "disable tooltip",
+      "custom", "customise", "customize", "pick lines", "minimal" } },
   { id = "tooltipKey", g = "tip", sec = "Item tooltip", title = "Show on key", kind = "seg", def = "ALWAYS", badge = "NEW",
     opts = { { key = "ALWAYS", label = "Always" }, { key = "SHIFT", label = "Shift" }, { key = "CTRL", label = "Ctrl" }, { key = "ALT", label = "Alt" } },
     get = function() return cfg().tooltipKey or "ALWAYS" end,
@@ -177,7 +181,35 @@ local OPTS = {
     set = function(k) cfg().tooltipRange = k end,
     desc = "A mini price chart docked to the item tooltip, with its own timeframe.",
     tags = { "mini chart", "sparkline", "graph on hover", "price history", "tooltip graph" } },
-  { id = "craftLines", g = "tip", sec = "Item tooltip", title = "Craft cost lines", kind = "switch", def = true,
+  -- one switch per market line; touching one moves "Tooltip lines" to Custom
+  { id = "tipPrice", g = "tip", sec = "Market lines", title = "Signal and price", kind = "switch", def = true, noReset = true, badge = "NEW",
+    get = function() return M.TipLineOn and M.TipLineOn("price") or false end,
+    set = function(on) if M.SetTipLine then M.SetTipLine("price", on) end end,
+    desc = "How far the price is from Fair, and Current next to Fair with its sell odds.",
+    tags = { "signal", "current", "fair", "price line", "above fair", "below fair", "tooltip lines", "custom" } },
+  { id = "tipSells", g = "tip", sec = "Market lines", title = "Sell speed", kind = "switch", def = true, noReset = true, badge = "NEW",
+    get = function() return M.TipLineOn and M.TipLineOn("sells") or false end,
+    set = function(on) if M.SetTipLine then M.SetTipLine("sells", on) end end,
+    desc = "How many sell per day, and the quick-sell price.",
+    tags = { "sells", "sell speed", "per day", "liquidity", "quick-sell", "quick sell", "tooltip lines", "custom" } },
+  { id = "tipSupply", g = "tip", sec = "Market lines", title = "AH supply", kind = "switch", def = true, noReset = true, badge = "NEW",
+    get = function() return M.TipLineOn and M.TipLineOn("supply") or false end,
+    set = function(on) if M.SetTipLine then M.SetTipLine("supply", on) end end,
+    desc = "Units in the auction house now and on average, and how many sit within 10% of the lowest price.",
+    tags = { "supply", "in ah now", "avg in ah", "listed", "up to +10%", "quantity", "stock", "tooltip lines", "custom" } },
+  { id = "tipOdds", g = "tip", sec = "Market lines", title = "Sell odds", kind = "switch", def = true, noReset = true, badge = "NEW",
+    get = function() return M.TipLineOn and M.TipLineOn("odds") or false end,
+    set = function(on) if M.SetTipLine then M.SetTipLine("odds", on) end end,
+    desc = "The chance that a 48 h listing at the current price sells.",
+    tags = { "sell odds", "odds", "chance", "probability", "tooltip lines", "custom" } },
+  { id = "tipPaid", g = "tip", sec = "Market lines", title = "What you paid", kind = "switch", def = true, noReset = true, badge = "NEW",
+    get = function() return M.TipLineOn and M.TipLineOn("paid") or false end,
+    set = function(on) if M.SetTipLine then M.SetTipLine("paid", on) end end,
+    desc = "Your average buying price for the item, from your auction mails.",
+    tags = { "you paid", "paid", "bought", "cost basis", "purchase price", "tooltip lines", "custom" } },
+
+  -- lines with a switch of their own: they show in every mode but Off
+  { id = "craftLines", g = "tip", sec = "Extra lines", title = "Craft cost lines", kind = "switch", def = true,
     get = function() return cfg().tooltipCraft ~= false end,
     set = function(on)
       if on then cfg().tooltipCraft = nil else cfg().tooltipCraft = false end
@@ -186,21 +218,57 @@ local OPTS = {
     end,
     desc = "Cost to make from the materials, profit after the AH cut, disenchant value and recipe payoff. Also the Crafted line in the charts.",
     tags = { "craft", "crafting cost", "profit", "disenchant", "de", "materials", "mats", "recipe", "enchanting" } },
-  { id = "deResults", g = "tip", sec = "Item tooltip", title = "Disenchant results", kind = "switch", def = false,
+  { id = "deResults", g = "tip", sec = "Extra lines", title = "Disenchant results", kind = "switch", def = false,
     get = function() return cfg().tooltipDE == true end,
     set = function(on) cfg().tooltipDE = on and true or nil end,
     desc = "Under the Disenchant line of gear: every possible result with its odds and count, and what one costs at the auction house now. Needs the craft cost lines.",
     tags = { "disenchant", "de", "disenchant results", "dust", "essence", "shard", "enchanting", "materials", "odds" } },
-  { id = "vendorLine", g = "tip", sec = "Item tooltip", title = "Vendor price", kind = "switch", def = false,
+  { id = "stackLine", g = "tip", sec = "Extra lines", title = "Stack price", kind = "switch", def = false, badge = "NEW",
+    get = function() return cfg().tooltipStack == true end,
+    set = function(on) cfg().tooltipStack = on and true or nil end,
+    desc = "Current and Fair for the whole stack: the stack under the pointer, or a full stack where the tooltip names no count.",
+    tags = { "stack", "stack price", "per stack", "full stack", "price per stack", "x20", "bundle", "total" } },
+  { id = "vendorLine", g = "tip", sec = "Extra lines", title = "Vendor price", kind = "switch", def = false,
     get = function() return cfg().tooltipVendor == true end,
     set = function(on) cfg().tooltipVendor = on and true or nil end,
     desc = "What a merchant pays for one, next to what the auction house leaves after its cut - amber when vendoring pays as much or more.",
     tags = { "vendor", "vendor price", "sell price", "merchant", "npc", "vendoring", "sell to vendor", "junk", "grey items" } },
+
   { id = "coinIcons", g = "tip", sec = "Item tooltip", title = "Coin icons", kind = "switch", def = false,
     get = function() return cfg().coinIcons == true end,
     set = function(on) cfg().coinIcons = on and true or nil end,
     desc = "Prices with the gold, silver and copper coins instead of the letters g, s and c.",
     tags = { "gold icons", "coins", "money format", "g s c", "currency", "icons instead of letters" } },
+
+  -- the tooltip of a creature
+  { id = "mobValue", g = "tip", sec = "Mob tooltip", title = "Mob value", kind = "seg", def = "off", badge = "NEW",
+    opts = { { key = "off", label = "Off" }, { key = "value", label = "Value" }, { key = "drops", label = "With drops" } },
+    get = function() return cfg().tooltipMob or "off" end,
+    set = function(k)
+      cfg().tooltipMob = (k == "value" or k == "drops") and k or nil
+      if M.MobsApply then M.MobsApply() end
+    end,
+    desc = "What a kill is worth, on the tooltip of a creature: Midas counts the loot of your own kills from the moment you switch this on and values it at today's prices. With drops adds the three drops that bring the most.",
+    tags = { "mob", "mob value", "per kill", "profit per kill", "kill value", "farming", "farm", "loot", "drops", "drop rate", "creature", "npc", "grind" } },
+  { id = "mobScope", g = "tip", sec = "Mob tooltip", title = "Kills count for", kind = "seg", def = "account", badge = "NEW",
+    opts = { { key = "account", label = "Account" }, { key = "faction", label = "Faction" }, { key = "char", label = "Character" } },
+    get = function() return M.MobScope and M.MobScope() or "account" end,
+    set = function(k) cfg().mobScope = (k == "faction" or k == "char") and k or nil end,
+    desc = "Whose kills the value is built from: all your characters, the characters of this realm and faction, or this character alone. Each choice keeps its own count. The prices are always those of the auction house you are at.",
+    tags = { "mob", "kills", "per character", "per faction", "account wide", "alliance", "horde", "scope", "per kill" } },
+  { id = "mobReset", g = "tip", sec = "Mob tooltip", title = "Recorded kills", kind = "button", btn = "Forget", confirm = true,
+    act = function()
+      if M.MobsForget then M.MobsForget() end
+      M.Print("mob value: recorded kills forgotten")
+    end,
+    status = function()
+      local n, k = 0, 0
+      if M.MobStats then n, k = M.MobStats() end
+      if k == 0 then return "Nothing recorded yet." end
+      return string.format("%d kills of %d creatures on record.", k, n)
+    end,
+    desc = "Drops the loot Midas has counted for the choice above; its value starts from zero.",
+    tags = { "mob", "kills", "forget", "reset loot", "clear", "per kill" } },
   { id = "tipPreview", g = "tip", sec = "Item tooltip", kind = "preview", browseOnly = true },
 
   -- Auction house -------------------------------------------------------------
@@ -1071,13 +1139,15 @@ end
 
 -- ===== the tooltip preview (mirrors Tooltip.lua's example output) ===========
 local PREVIEW = {
-  { "|cffE8B44AMidas|r",                            "|cff5CD178+18% above fair|r" },
-  { "|cff5CD178Current  12g 34s|r",                 "Fair (~52%)  10g 50s" },
-  { "Craft  |cffFDCC619g 40s|r  |cff5CD178+24%|r",  "|cff9E8CFAfair 9g 10s|r  |cff5CD178+20%|r" },
-  { "Sells  ~6.0/day \194\183 Steady",               "Quick-sell  9g 80s" },
-  { "In AH now:  14",                               "Avg in AH:  11" },
-  { "|cff5CD178Sell odds at current price  ~44%|r", "" },
-  { "You paid  8g 20s avg  (12 bought)",            "" },
+  { "|cffE8B44AMidas|r",                            "|cff5CD178+18% above fair|r", key = "head" },
+  { "|cff5CD178Current  12g 34s|r",                 "Fair (~52%)  10g 50s", key = "price" },
+  { "Stack x20  246g 80s",                          "Fair  210g", key = "stack" },
+  { "Vendor  6s",                                   "AH after cut  11g 72s", key = "vendor" },
+  { "Craft  |cffFDCC619g 40s|r  |cff5CD178+24%|r",  "|cff9E8CFAfair 9g 10s|r  |cff5CD178+20%|r", key = "craft" },
+  { "Sells  ~6.0/day \194\183 Steady",               "Quick-sell  9g 80s", key = "sells" },
+  { "In AH now:  14",                               "Avg in AH:  11", key = "supply" },
+  { "|cff5CD178Sell odds at current price  ~44%|r", "", key = "odds" },
+  { "You paid  8g 20s avg  (12 bought)",            "", key = "paid" },
 }
 
 local function buildPreview(r)
@@ -1097,28 +1167,37 @@ local function buildPreview(r)
   function r:fill()
     local c = cfg()
     local mode = c.tooltipMode or "full"
-    local nShow = (mode == "off") and 0 or (mode == "reduced") and 3 or #PREVIEW
     local craft = c.tooltipCraft ~= false and (not M.CraftingOn or M.CraftingOn())
     local coins = M.CoinIconsOn and M.CoinIconsOn()
+    -- the same rule as Tooltip.lua: the market lines by mode, the extra lines by their own switch
+    local on = { stack = c.tooltipStack == true, vendor = c.tooltipVendor == true, craft = craft }
+    for _, k in ipairs(M.TIP_LINES or {}) do on[k] = M.TipLineOn and M.TipLineOn(k) or false end
+    if mode == "off" then on = {} end
+    local any = false
+    for _, v in pairs(on) do any = any or v end
+    on.head = any
     self.pvName:ClearAllPoints(); self.pvName:SetPoint("TOPLEFT", 12, -8)
     local y = -26
     for i = 1, #PREVIEW do
-      local show = i <= nShow and (i ~= 3 or craft)
+      local show = on[PREVIEW[i].key] and true or false
       self.pvL[i]:SetShown(show); self.pvR[i]:SetShown(show)
       if show then
+        -- without the price line the title stands alone
+        local right = (PREVIEW[i].key == "head" and not on.price) and "" or PREVIEW[i][2]
         self.pvL[i]:SetText(coins and M.CoinIcons and M.CoinIcons(PREVIEW[i][1]) or PREVIEW[i][1])
-        self.pvR[i]:SetText(coins and M.CoinIcons and M.CoinIcons(PREVIEW[i][2]) or PREVIEW[i][2])
+        self.pvR[i]:SetText(coins and M.CoinIcons and M.CoinIcons(right) or right)
         self.pvL[i]:ClearAllPoints(); self.pvL[i]:SetPoint("TOPLEFT", 12, y)
         self.pvR[i]:ClearAllPoints(); self.pvR[i]:SetPoint("TOPRIGHT", -12, y)
         y = y - 15
       end
     end
-    self.pvOff:SetShown(mode == "off")
+    self.pvOff:SetShown(not any)
     self.pvOff:ClearAllPoints(); self.pvOff:SetPoint("TOPLEFT", 12, -26)
-    self.pv:SetHeight(((mode == "off") and 15 or (-y - 26)) + 26 + 8)
+    self.pvH = ((not any) and 15 or (-y - 26)) + 26 + 8
+    self.pv:SetHeight(self.pvH)
     local rng = c.tooltipRange or "30"
     local rtxt = ({ ["7"] = "last week", ["30"] = "last month", ["90"] = "last 3 months", all = "all history" })[rng]
-    self.note:SetText("Follows the options above as you change them." .. "\n\n"
+    self.note:SetText("Follows the tooltip options as you change them." .. "\n\n"
       .. (rtxt and ("The tooltip chart docks beside the tooltip and shows the " .. rtxt .. ".") or "The tooltip chart is off.")
       .. "\n\n" .. "Item tooltips use the game's own font, so Text size leaves them alone.")
   end
@@ -1129,7 +1208,7 @@ local function buildPreview(r)
     local nx = PAD + 300 + 24
     self.note:ClearAllPoints(); self.note:SetPoint("TOPLEFT", nx, -RPAD - lineH(T.SIZE.tiny) - 6)
     self.note:SetWidth(math.max(120, w - nx - PAD))
-    local h = RPAD + lineH(T.SIZE.tiny) + 6 + 135 + RPAD
+    local h = RPAD + lineH(T.SIZE.tiny) + 6 + math.max(135, self.pvH or 135) + RPAD
     local nh = RPAD + lineH(T.SIZE.tiny) + 6 + math.ceil(self.note:GetStringHeight() or 0) + RPAD
     return math.max(h, nh)
   end

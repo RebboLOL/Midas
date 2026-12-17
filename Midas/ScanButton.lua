@@ -113,7 +113,9 @@ function M.EnsureScanUI()
   f:SetMovable(true)
   f:SetClampedToScreen(true)
   -- the coin sits left of the frame, the unlocked outline 3 px around both
-  if f.SetClampRectInsets then f:SetClampRectInsets(withCoin and -29 or -3, 3, 0, -3) end
+  -- the refresh button (window files only, SKIN.Refresh) sits right of it
+  local withRefresh = SKIN.Refresh ~= nil
+  if f.SetClampRectInsets then f:SetClampRectInsets(withCoin and -29 or -3, withRefresh and 29 or 3, 0, -3) end
   f:SetScript("OnHide", function() scanDragStop(false) end)
 
   local btn = (SKIN.Button or plainButton)(f, "Midas Scan", 140, 22)
@@ -149,6 +151,37 @@ function M.EnsureScanUI()
     end)
   end
 
+  -- refresh button right of Scan: fresh prices for what is open at the auction
+  -- house right now - the docks' item, the sell helper's bag items, the open
+  -- Midas tab (UI.lua M.AHRefresh, handed over as SKIN.Refresh)
+  local refresh
+  if withRefresh then
+    refresh = CreateFrame("Button", nil, f, "BackdropTemplate")
+    refresh:SetSize(22, 22)
+    refresh:SetPoint("BOTTOMLEFT", btn, "BOTTOMRIGHT", 4, 0)
+    refresh:SetBackdrop(SKIN.FLAT or PLAIN_FLAT)
+    refresh:SetBackdropColor(col("bg1")[1], col("bg1")[2], col("bg1")[3], 0.97)
+    refresh:SetBackdropBorderColor(rgba(col("border")))
+    local arrow = refresh:CreateTexture(nil, "ARTWORK")
+    arrow:SetTexture("Interface\\Buttons\\UI-RefreshButton")
+    arrow:SetPoint("TOPLEFT", 3, -3); arrow:SetPoint("BOTTOMRIGHT", -3, 3)
+    arrow:SetVertexColor(rgba(col("accent")))
+    refresh.arrow = arrow
+    refresh:SetScript("OnClick", function() if SKIN.Refresh then SKIN.Refresh() end end)
+    refresh:SetScript("OnEnter", function(self)
+      self:SetBackdropBorderColor(rgba(col("accent")))
+      GameTooltip:SetOwner(self, "ANCHOR_TOP")
+      GameTooltip:SetText("Refresh", 1, 1, 1)
+      GameTooltip:AddLine("Fresh prices for what is open: the item of offer book and price chart, the sell helper's items and the open Midas tab.", 0.82, 0.85, 0.92, true)
+      if scanCfg().ahScanMove == true then GameTooltip:AddLine("Drag to move.", 0.82, 0.85, 0.92) end
+      GameTooltip:Show()
+    end)
+    refresh:SetScript("OnLeave", function(self)
+      self:SetBackdropBorderColor(rgba(col("border")))
+      GameTooltip:Hide()
+    end)
+  end
+
   local bar = (SKIN.Surface or plainSurface)(f)
   bar:SetSize(140, 12); bar:SetPoint("BOTTOMRIGHT", btn, "TOPRIGHT", 0, 5)
   bar:SetFrameLevel(f:GetFrameLevel() + 1)
@@ -163,12 +196,15 @@ function M.EnsureScanUI()
   -- (M.ApplyScanUI registers the drag - a locked button takes every click)
   local grip = CreateFrame("Frame", nil, f, "BackdropTemplate")
   grip:SetPoint("TOPLEFT", open or btn, "TOPLEFT", -3, 3)
-  grip:SetPoint("BOTTOMRIGHT", btn, "BOTTOMRIGHT", 3, -3)
+  grip:SetPoint("BOTTOMRIGHT", refresh or btn, "BOTTOMRIGHT", 3, -3)
   grip:SetBackdrop(SKIN.FLAT or PLAIN_FLAT)
   grip:SetBackdropColor(0, 0, 0, 0)
   grip:SetBackdropBorderColor(col("accent")[1], col("accent")[2], col("accent")[3], 0.9)
   grip:Hide()
-  for _, b in ipairs({ btn, open }) do
+  local drags = { btn }
+  if open then drags[#drags + 1] = open end
+  if refresh then drags[#drags + 1] = refresh end
+  for _, b in ipairs(drags) do
     b:SetScript("OnDragStart", scanDragStart)
     b:SetScript("OnDragStop", function() scanDragStop(true) end)
   end
@@ -181,7 +217,7 @@ function M.EnsureScanUI()
   end)
   btn:HookScript("OnLeave", function(self) if GameTooltip:IsOwned(self) then GameTooltip:Hide() end end)
 
-  M.scanUI = { btn = btn, coin = open, bar = bar, fill = fill, txt = txt, frame = f, host = AH, grip = grip, barW = 138 }
+  M.scanUI = { btn = btn, coin = open, refresh = refresh, bar = bar, fill = fill, txt = txt, frame = f, host = AH, grip = grip, barW = 138 }
   M.PlaceScanUI()
   return M.scanUI
 end
@@ -199,8 +235,10 @@ function M.ApplyScanUI()
     -- only an unlocked button drags: a click with a shaky hand still clicks
     if free then
       w.btn:RegisterForDrag("LeftButton"); if w.coin then w.coin:RegisterForDrag("LeftButton") end
+      if w.refresh then w.refresh:RegisterForDrag("LeftButton") end
     else
       w.btn:RegisterForDrag(); if w.coin then w.coin:RegisterForDrag() end
+      if w.refresh then w.refresh:RegisterForDrag() end
     end
     -- unlocked it comes to the front, to be grabbed from under another addon's
     -- button; locked again it goes back to where the AH window is NOW (a click
@@ -241,6 +279,8 @@ end
 -- Toggle the scan widget between idle and scanning (shows/hides the bar).
 function M.ScanUIState(scanning)
   local w = M.scanUI; if not w then return end
+  -- no second scan beside a running one: the refresh button dims meanwhile
+  if w.refresh and w.refresh.arrow then w.refresh.arrow:SetAlpha(scanning and 0.35 or 1) end
   if scanning then
     w.btn.text:SetText("Scanning\226\128\166")
     w.bar:Show()

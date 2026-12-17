@@ -1,7 +1,7 @@
 -- Midas – Modules: the tab registry of the window. Every tab comes in through
 -- M.RegisterTab: the nine core tabs keep their index and name (M.TAB, M.TABS),
--- module tabs get an index from 10 on and sit behind the "More" button at the
--- end of the tab bar - until the player arranges the tabs (Tab layout below:
+-- module tabs get an index from 10 on and sit in the bar behind the core
+-- tabs, in front of Settings and Help, until the player arranges the tabs (Tab layout below:
 -- bar, "More" or off, in an order of the player's own). Calls into a module's tab run through M.ModuleCall
 -- (Core.lua, module handles): an error counts, shows an error card in the
 -- tab's panel and never stops the window; ten errors stop the module.
@@ -307,12 +307,12 @@ end
 -- Saved as MidasDB.config.tabLayout = { v = 1, order = { "<id>", ... },
 -- place = { ["<id>"] = "bar" | "more" | "off" } }, keyed by the tab's id,
 -- written with the player's first change and dropped again by a reset.
--- Without it the bar keeps its default: the core tabs in index order, the
--- module tabs behind "More" at the end. Settings and Help are fixed: always
+-- Without it the bar keeps its default: the core tabs in index order, then
+-- the module tabs (a bar too full scrolls). Settings and Help are fixed: always
 -- the last two tabs of the bar. An id the layout knows but nobody registered
 -- (a module not loaded now, or stopped) stays in it and its tab comes back to
 -- the same place; a tab the layout does not know takes its default place (a
--- core tab after the one before it, a module tab at the end of "More").
+-- core tab after the one before it, a module tab at the end of the free tabs).
 -- Broken values are dropped while reading, never an error. The layout only
 -- moves buttons: every tab keeps its index, its panel and its work.
 local LAYOUT_V = 1
@@ -325,7 +325,7 @@ local paintUnlock             -- below
 
 local function conf() return M.db and M.db.config end
 local function fixedTab(d) return d.index <= CORE_N and FIXED[d.id] == true end
-local function defPlace(d) return d.index <= CORE_N and "bar" or "more" end
+local function defPlace() return "bar" end
 
 -- the saved layout, cleaned; nil without one (or one of another version)
 local function readLayout()
@@ -385,7 +385,7 @@ local function arrange()
     end
   end
   for _, d in ipairs(moduleTabs()) do
-    if not inList[d.id] then add(d, L and L.place[d.id] or "more") end
+    if not inList[d.id] then add(d, L and L.place[d.id] or "bar") end
   end
   for i = 1, CORE_N do
     local d = live(tabs[i])
@@ -594,8 +594,8 @@ function M.SetTabStart(v)
   M.Fire("CONFIG_CHANGED", "tabStart")
 end
 -- ===== "More" ===============================================================
--- The menu of the "More" button lists the tabs placed there and the tabs a
--- full bar could not show; while a tab without a button of its own is shown
+-- The menu of the "More" button lists the tabs placed there (a bar with more
+-- tabs than room scrolls instead); while a tab without a button of its own is shown
 -- (a module tab of the default bar, a tab placed in "More" or off) the button
 -- carries its name, marked active. Without a saved layout it stands at the
 -- end of the bar, with one between the free tabs and Settings.
@@ -631,7 +631,9 @@ local function updateBar()
   local list, custom = arrange()
   local moved = false
   if bar.SetTabs then
-    if custom then
+    -- the default bar with module tabs is a list as well: they follow the
+    -- core tabs, in front of Settings and Help
+    if custom or #moduleTabs() > 0 then
       local shown, nFree, anyModule = {}, 0, false
       for _, e in ipairs(list) do
         if e.place == "bar" then
@@ -640,8 +642,8 @@ local function updateBar()
           if e.d.index >= FIRST_MODULE then anyModule = true end
         end
       end
-      -- only a bar with module tabs in it can be too wide: the nine core
-      -- tabs keep the rule for large text (the labels shrink, down to 100 %)
+      -- a bar too wide for its room scrolls (Theme.lua, carousel); no tab
+      -- leaves it for "More" on its own
       moved = bar:SetTabs(shown, nFree, anyModule)
     else
       moved = bar:SetTabs(nil)
@@ -981,6 +983,9 @@ local function makeParts()
     local s = UIParent:GetEffectiveScale() or 1
     self:ClearAllPoints()
     self:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", (x or 0) / s + 12, (y or 0) / s - 10)
+    -- a bar wider than its room: held near an edge, the row moves on
+    local bar = M.tabBar
+    if x and bar and bar.EdgeScroll and bar.frame:IsMouseOver() then bar:EdgeScroll(x / s, el) end
     showMark(dropTarget())
   end)
   parts.ghost = g
@@ -1261,7 +1266,7 @@ end)
 -- has loaded by then), and every later module at once (MODULE_REGISTERED).
 -- Whatever the order - before or after this file, before or after the window
 -- opened - the module ends up the same:
---   tab      id = the module id, behind "More", built when first selected;
+--   tab      id = the module id, in the bar behind the core tabs, built when first selected;
 --            Build(panel, ui): ui = MidasAPI.UI bound to the module (M.ModuleKit)
 --   settings a group of its own (id "<id>.module", a name space no group of
 --            Midas uses) with the options "<id>.<option>"

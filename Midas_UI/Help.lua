@@ -444,7 +444,7 @@ local E = {
     cmd = "/midas keys", go = { { "Click shortcuts", openSetting("shortcuts") } },
     tags = { "alt click", "shift click", "shortcut", "modifier", "price check not working", "keybind", "right click", "mouse button" } },
   { id = "fx_tip", t = "fix", sec = "Window and settings", title = "The tooltip shows too much",
-    body = "Settings > Tooltips: Full, Reduced (the signal and Current vs Fair) or Off, the docked tooltip chart, the craft lines, and the disenchant results and the vendor price (both off unless you switch them on). " .. LQ .. "Show on key" .. RQ .. " keeps the tooltip plain until you hold Shift, Ctrl or Alt over an item.",
+    body = "Settings > Tooltips: Full, Reduced (the signal and Current vs Fair), Custom or Off. Custom shows the market lines you pick: signal and price, sell speed, AH supply, sell odds, what you paid. The docked tooltip chart and the craft lines have switches of their own; the disenchant results, the stack price, the vendor price and the value of a kill on a creature's tooltip are off unless you switch them on. " .. LQ .. "Show on key" .. RQ .. " keeps the tooltip plain until you hold Shift, Ctrl or Alt over an item.",
     go = { { "Tooltip lines", openSetting("tooltipMode") }, { "Show on key", openSetting("tooltipKey") } }, tags = { "tooltip too big", "too much text", "hide tooltip", "compact", "clutter" } },
   { id = "fx_text", t = "fix", sec = "Window and settings", title = "The text is too small",
     body = "Settings > Interface > Text size scales the text of every Midas window from 90 to 130%; the windows keep their size and item tooltips the game font.",

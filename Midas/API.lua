@@ -380,6 +380,7 @@ local FEATURES = {
 local BG_HOLD = 10
 local BG_ANNOUNCE = 1        -- seconds an announcement waits for its search
 local bgNext, bgNextAt, bgUntil = nil, 0, {}
+local bgLastAt              -- when the newest announcement came (M.BackgroundBusy)
 local bgHooked = false
 local function bgClock() return (GetTime or time)() end
 
@@ -415,7 +416,14 @@ function API.BackgroundSearch(itemID)
   local id = tonumber(itemID)
   if not (bgHooked and id) then return false end
   bgNext, bgNextAt = id, bgClock()
+  bgLastAt = bgNextAt
   return true
+end
+
+-- a module announced a search within the last BG_HOLD seconds (a running watch
+-- asks every few seconds): a search of Midas' own would end it now
+function M.BackgroundBusy()
+  return bgLastAt ~= nil and bgClock() - bgLastAt <= BG_HOLD
 end
 
 -- the answer for this item belongs to a search a module announced

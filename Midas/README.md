@@ -275,8 +275,8 @@ hidden ones. Drag a tab to its new place in the bar, onto More or onto Hidden; a
 bar. A hidden tab keeps working – a link from another tab, a command or the **‹ Back** pill still
 opens it, and More carries its name while it is shown. **Settings > Interface > Tabs** lists every tab
 with **Bar | More | Off** and arrows to move it, resets the order, and sets the tab the window opens
-on (the first tab of the bar, or the one you had open last). Module tabs start in More and can move
-into the bar like any other; a bar too full for its tabs shows the last ones in More.
+on (the first tab of the bar, or the one you had open last). Module tabs start in the bar, in front of Settings and Help, and can move
+like any other; a bar with more tabs than room turns into a carousel without an end: scroll it with the mouse wheel in either direction - behind the last tab a small mark, then Start again - and the tab you open slides into view.
 
 **Arranging the Start page.** The four cards of the Start page are tiles, and three more wait off the
 page: **CHART** (the item whose chart you opened last, with its price now, Fair and a small chart),
@@ -295,7 +295,7 @@ Also: **item tooltips** show current price, the **Fair price** (with its sell od
 quick-sell price, your estimated **sell odds at the current price**, what **you paid on average** for the
 item (from your logged buys), plus current and average quantity in the AH and how much is listed within 10 % of the cheapest price – with a colored marker
 (green = below Fair, red = above, the same rule as every table). Pick the style in **Settings** (Full / a two-line Reduced /
-Off). Inside the Midas window the tooltip stays vanilla – the table row and detail card already
+Custom with a switch per line / Off). Inside the Midas window the tooltip stays vanilla – the table row and detail card already
 show those numbers.
 
 ## Item pages and links
@@ -516,6 +516,11 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   recipe items a *Payoff* line and materials a *Used in* count; Settings > Tooltips > *Craft cost lines* turns them off.
   *Disenchant results* (off by default) lists under the Disenchant line every possible result with its odds, its count and its price now.
   *Vendor price* (off by default) adds what a merchant pays for one unit, next to what the auction house leaves after its cut.
+  *Stack price* (off by default) adds Current and Fair for the stack under the pointer, or for a full stack where the tooltip names no count.
+  *Tooltip lines* > Custom shows only the market lines you switch on under *Market lines*: signal and price, sell speed, AH supply, sell odds, what you paid.
+  *Mob value* (off by default) puts the value of a kill on the tooltip of a creature you can attack: from the moment you switch it on, Midas counts the
+  loot of the corpses you loot and your own kills that left nothing, and values it at today's prices (auction house after the cut, or the merchant where he
+  pays more). *With drops* lists the three drops that bring the most; *Kills count for* keeps the count per account, per realm and faction or per character.
   *Show on key* (Always by default) shows the Midas lines and the tooltip chart only while you hold Shift, Ctrl or Alt over an item.
 - **Charts** – the market line shows **Crafted** (what it costs to make now, with its distance to Current)
   next to Current and Fair. The big chart draws it as a mint line over time: each earlier day priced with
@@ -538,16 +543,27 @@ like, a **sell limit**, and press Start: the module asks the auction house for t
 seconds. When other sellers offer it at or below your buy limit, the dock's button turns to **BUY**;
 while nobody else is below your sell limit and you hold the item in your bags, it turns to **SELL**.
 **Every purchase and every post is one press of yours** on that button – the module never buys or posts
-by itself. A commodity purchase takes two presses (ask for the price, then confirm it). The snipe stops
-when you close the auction house, open another item or start another search. With **Mouse wheel
-presses the button** (Settings > Live Snipe, off by default) one notch of the wheel is one such press
-while a snipe runs. The module's own searches leave the offer book and the price chart on the item
-you picked.
+by itself. A commodity purchase takes two presses (ask for the price, then confirm it). A snipe stops
+when you stop it or close the auction house; a search of your own only makes it wait a moment. With
+**Mouse wheel presses the button** (Settings > Live Snipe, off by default) one notch of the wheel is one
+such press while a snipe runs. The module's own searches leave the offer book and the price chart on the
+item you picked.
+
+Up to twelve items run at once. The Live Snipe tab shows them as a board of **terminals**: one tile per
+item with its limits, its cheapest offers and its state, **Add open item**, **Start all** and **Stop
+all**, and **Full screen** with your gold and budget, your bags, the finder and a live log beside the
+tiles (Esc leaves it). A **budget** runs down with every purchase and stays down: on your next visit what
+was left is the budget, and a budget used up buys nothing until you set a new one. One button serves all items - the one on the dock and the one under the tiles are
+the same press - and it takes the item that armed first. An armed BUY goes before every other look, and
+for a few seconds after a BUY arms and after each purchase only that item is asked for, so the offers
+that follow at that price show at once. While the button has nothing to buy or post, a press on it asks
+the auction house right away.
 
 The **Opportunity Finder** on the dock looks through your newest scan for bait – a few units of a
 common item offered far below its market level – checks the best candidates at the auction house and
-lists what is still there; a click puts the item on the dock and opens it in the auction house window (as does a click on the dock's item), it never buys. The Live Snipe tab adds up
-what your presses bought and posted. The x of the dock hides it until your next visit, `/midas snipe`
+lists what is still there. It runs until you stop it and looks at more items with every round, and
+snipes go first; a click puts the item on the dock and opens it in the auction house window (as does a click on the dock's item), it never buys. The Live Snipe tab adds up
+what your presses bought and posted, per realm and faction. The x of the dock hides it until your next visit, `/midas snipe`
 shows or hides it, `/midas snipe off` switches the module off again. On Classic Era and Anniversary
 (classic auction house) the module stays inactive.
 
@@ -666,7 +682,7 @@ a full **item link**, or a raw archive key (`gr:...` for suffixed gear).
 
 ### Modules
 Another addon can add a **module** to Midas with one call, `MidasAPI.RegisterModule(desc)`: a tab
-of its own (behind "More" until the player moves it), options in Settings, entries in Help, `/midas <id>` commands, rows in the
+of its own (in the tab bar, in front of Settings and Help, until the player moves it), options in Settings, entries in Help, `/midas <id>` commands, rows in the
 item menu and the events above. Commands and events work at once, also without the Midas window;
 the window builds the rest when it loads. `Has("modules")` is true whenever Midas runs. A module
 draws its tab with `MidasAPI.UI`, the same widgets the built-in tabs use; it exists only while the

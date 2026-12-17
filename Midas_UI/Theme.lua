@@ -360,19 +360,35 @@ end
 -- bar:SetTabs(list, moreAt, spill): the tabs the bar shows, in this order,
 --   list = { { index = i, label = text, free = true|nil }, ... }; a tab not in
 --   the list has no button in the bar. The extra buttons come after the first
---   moreAt entries (nil: after all of them). spill = true: where even the
---   tightest padding at 100 % text size is too wide, the last free tabs leave
---   the bar for the shown row only (bar.spilled[i] = true, then bar.onSpill()).
---   bar:SetTabs(nil) goes back to the index order.
+--   moreAt entries (nil: after all of them). bar:SetTabs(nil) goes back to
+--   the index order.
+-- A row too wide for bar:Fit(maxW) even at the tightest padding turns into a
+-- carousel: the buttons keep a roomy padding and run round under the bar as
+-- a ring without an end - behind the last tab a mark (bar.seam), then the
+-- first tab again (bar.carousel, bar.scroll 0 .. bar.period). The mouse wheel
+-- over the bar moves it, a faded edge says that more tabs wait there, and a
+-- selected tab slides into view. bar:ScrollTo(x, instant), bar:ScrollBy(d,
+-- instant), bar:Reveal(i, instant), bar:EdgeScroll(x, elapsed) (a drag near an
+-- edge). No tab leaves the bar for want of room (bar.spilled stays empty).
 -- bar.onRight(i, button): a right-click on tab i
 -- bar.onLaid(): after the bar was laid out again (widths may have changed)
 function T.TabBar(parent, labels, onSelect)
   local frame = CreateFrame("Frame", nil, parent)
   frame:SetHeight(28)
-  local bar = { frame = frame, buttons = {}, current = 1, spilled = {}, free = {} }
+  -- the strip carries the buttons and the seam of the carousel
+  local strip = CreateFrame("Frame", nil, frame)
+  strip:SetHeight(28)
+  strip:SetPoint("LEFT", frame, "LEFT", 0, 0)
+  local bar = { frame = frame, strip = strip, buttons = {}, current = 1, spilled = {}, free = {},
+    scroll = 0, row = {} }
   local nCore = #labels
+  local WHEEL, EDGE, CAR_PAD, CAR_GAP = 140, 26, 18, 6
+  local function onWheel(_, delta)
+    if bar.carousel then bar:ScrollBy(-(delta or 0) * WHEEL) end
+  end
   local function newTab(i, label)
-    local b = CreateFrame("Button", nil, frame)
+    local b = CreateFrame("Button", nil, strip)
+    b:EnableMouseWheel(true); b:SetScript("OnMouseWheel", onWheel)
     local fs = b:CreateFontString(nil, "OVERLAY")
     T.RegFont(fs, T.FONT_MED, 13); fs:SetPoint("CENTER", 0, 1); fs:SetText(label)
     local tw = math.floor(fs:GetStringWidth() + 0.5) + 22
@@ -398,9 +414,12 @@ function T.TabBar(parent, labels, onSelect)
   for i, label in ipairs(labels) do
     local b, tw = newTab(i, label)
     b:SetPoint("LEFT", x, 0)
+    b._x = x
+    bar.row[#bar.row + 1] = b
     x = x + tw + 8
   end
   frame:SetWidth(math.max(x - 8, 1))
+  strip:SetWidth(math.max(x - 8, 1))
   -- extra buttons after the tabs (AddButton: "More"); they are no tabs and
   -- keep no index of their own
   bar.extra = {}
@@ -416,7 +435,7 @@ function T.TabBar(parent, labels, onSelect)
       if at <= 0 then extras() end
       for k, i in ipairs(self.order) do
         local b = self.buttons[i]
-        if b and not b.hidden and not self.spilled[i] then out[#out + 1] = b end
+        if b and not b.hidden then out[#out + 1] = b end
         if k == at then extras() end
       end
     else
@@ -439,68 +458,208 @@ function T.TabBar(parent, labels, onSelect)
     for i, b in pairs(self.buttons) do
       local vis
       if inOrder then vis = inOrder[i] == true else vis = i <= nCore end
-      vis = vis and not b.hidden and not self.spilled[i]
-      if b._vis ~= vis then b._vis = vis; b:SetShown(vis) end
+      vis = vis and not b.hidden
+      if b._vis ~= vis then b._vis = vis; b._in = nil; b:SetShown(vis) end
     end
   end
-  -- the tabs that leave the shown row when even 10 px padding, 3 px apart,
-  -- at 100 % text size is too wide: the last free ones first. "More" (the
-  -- first extra button) counts as shown once anything leaves. True when the
-  -- set changed.
-  local function spill(self, maxW)
-    local was, now = self.spilled, {}
-    if self.order and self.spill and maxW then
-      local function w100(b)
-        b.fs:SetFont(T.FONT_MED, 13, "")
-        return math.floor(b.fs:GetStringWidth() + 0.5) + 10
+  -- ---- carousel ------------------------------------------------------------
+  -- the faded edges: window colour over the first and last pixels of the bar
+  -- while tabs wait on that side (no gradient API: no fade)
+  local hint = CreateFrame("Frame", nil, frame)
+  hint:SetAllPoints(frame)
+  hint:SetFrameLevel((frame:GetFrameLevel() or 1) + 6)
+  local function fade(left)
+    local t = hint:CreateTexture(nil, "OVERLAY")
+    t:SetWidth(EDGE)
+    if left then
+      t:SetPoint("TOPLEFT", hint, "TOPLEFT", 0, 0); t:SetPoint("BOTTOMLEFT", hint, "BOTTOMLEFT", 0, 0)
+    else
+      t:SetPoint("TOPRIGHT", hint, "TOPRIGHT", 0, 0); t:SetPoint("BOTTOMRIGHT", hint, "BOTTOMRIGHT", 0, 0)
+    end
+    t:SetColorTexture(1, 1, 1, 1)
+    local c = T.C.bg0
+    local ok = false
+    if t.SetGradient and CreateColor then
+      ok = pcall(t.SetGradient, t, "HORIZONTAL", CreateColor(c[1], c[2], c[3], left and 1 or 0),
+        CreateColor(c[1], c[2], c[3], left and 0 or 1))
+    end
+    t._ok = ok
+    t:Hide()
+    return t
+  end
+  local fadeL, fadeR = fade(true), fade(false)
+  -- the seam of the ring: a mark between the last tab and the first, so the
+  -- eye finds where the row starts again
+  local SEAM = 30
+  local seam = CreateFrame("Frame", nil, strip)
+  seam:SetSize(SEAM, 28)
+  seam:Hide()
+  do
+    local a = T.C.accent
+    local function half(top)
+      local t = seam:CreateTexture(nil, "ARTWORK")
+      t:SetSize(2, 10)
+      if top then t:SetPoint("BOTTOM", seam, "CENTER", 0, 0) else t:SetPoint("TOP", seam, "CENTER", 0, 0) end
+      t:SetColorTexture(1, 1, 1, 1)
+      local ok = false
+      if t.SetGradient and CreateColor then
+        ok = pcall(t.SetGradient, t, "VERTICAL", CreateColor(a[1], a[2], a[3], top and 0.9 or 0),
+          CreateColor(a[1], a[2], a[3], top and 0 or 0.9))
       end
-      local total, n, free = 0, 0, {}
-      for _, i in ipairs(self.order) do
-        local b = self.buttons[i]
-        if b and not b.hidden then
-          b._w100 = w100(b)
-          total, n = total + b._w100, n + 1
-          if self.free[i] then free[#free + 1] = i end
-        end
-      end
-      local more = self.extra[1]
-      for _, b in ipairs(self.extra) do
-        if not b.hidden then total, n = total + w100(b), n + 1 end
-      end
-      local moreIn = not (more and more.hidden)
-      local function wide() return total + 3 * (n - 1) > maxW end
-      while wide() and #free > 0 do
-        local i = table.remove(free)
-        now[i] = true
-        total, n = total - self.buttons[i]._w100, n - 1
-        if not moreIn and more then
-          moreIn = true
-          total, n = total + w100(more), n + 1
-        end
+      if not ok then t:SetColorTexture(a[1], a[2], a[3], 0.5) end
+    end
+    half(true); half(false)
+    local dot = seam:CreateTexture(nil, "OVERLAY")
+    dot:SetSize(4, 4); dot:SetPoint("CENTER", seam, "CENTER", 0, 0)
+    dot:SetColorTexture(a[1], a[2], a[3], 1)
+  end
+  bar.seam = seam
+  -- the left edge in the bar of something w wide at x on the ring (a piece
+  -- that crosses the left edge of the bar comes back negative)
+  local function ringLeft(self, x, w, s)
+    local P = self.period
+    local l = (x - (s or self.scroll)) % P
+    if l + w > P then l = l - P end
+    return l
+  end
+  -- the row at bar.scroll: a button outside the bar is hidden, one cut by
+  -- an edge takes clicks only on the part the bar shows. The row is a ring:
+  -- behind the last tab comes the seam, then the first tab again.
+  local function applyScroll(self)
+    local car = self.carousel
+    local vw = car and self.viewW or nil
+    for _, b in ipairs(self.row) do
+      local w = b:GetWidth() or 0
+      local l = b._x or 0
+      if car then l = ringLeft(self, l, w) end
+      local r = l + w
+      local inView = (not vw) or (r > 0 and l < vw)
+      if b._in ~= inView then b._in = inView; b:SetShown(inView) end
+      if car and inView then b:ClearAllPoints(); b:SetPoint("LEFT", l, 0) end
+      b._l = l
+      if b.SetHitRectInsets then
+        local il, ir = 0, 0
+        if vw and inView then il, ir = math.max(0, -l), math.max(0, r - vw) end
+        if b._il ~= il or b._ir ~= ir then b._il, b._ir = il, ir; b:SetHitRectInsets(il, ir, 0, 0) end
       end
     end
-    self.spilled = now
-    for i in pairs(was) do if not now[i] then return true end end
-    for i in pairs(now) do if not was[i] then return true end end
-    return false
+    local seamOn = false
+    if car then
+      local l = ringLeft(self, self.contentW, SEAM)
+      seamOn = l + SEAM > 0 and l < vw
+      if seamOn then seam:ClearAllPoints(); seam:SetPoint("LEFT", l, 0) end
+      seam._l = l
+    end
+    seam:SetShown(seamOn)
+    -- at rest the first tab stands flush left: no fade over it
+    local s = car and (self.scroll % self.period) or 0
+    fadeL:SetShown(fadeL._ok and car == true and s > 0.5 and s < self.period - 0.5)
+    fadeR:SetShown(fadeR._ok and car == true)
   end
-  -- squeeze the padding until the bar fits into maxW; only when even the
-  -- tightest padding is too wide (a large text size) do the labels shrink,
-  -- never below their 100 % size. Hidden tabs take no room.
+  local anim = CreateFrame("Frame", nil, frame)
+  anim:Hide()
+  anim:SetScript("OnUpdate", function(_, el)
+    local to = bar.scrollTo
+    if to and bar.carousel then
+      local d = to - bar.scroll
+      if math.abs(d) < 0.5 then bar.scroll, bar.scrollTo = to % bar.period, nil
+      else bar.scroll = bar.scroll + d * math.min(1, (el or 0) * 14) end
+      applyScroll(bar)
+    else
+      bar.scrollTo = nil
+    end
+    if not bar.scrollTo then anim:Hide() end
+  end)
+  -- x is a place on the ring: any number, also below 0 or beyond one round
+  function bar:ScrollTo(x, instant)
+    if not self.carousel then return end
+    x = x or 0
+    if instant or not (frame.IsVisible and frame:IsVisible()) then
+      self.scroll, self.scrollTo = x % self.period, nil
+      anim:Hide()
+      applyScroll(self)
+      return
+    end
+    if math.abs(x - self.scroll) < 0.5 then self.scrollTo = nil; anim:Hide(); return end
+    self.scrollTo = x
+    anim:Show()
+  end
+  function bar:ScrollBy(d, instant) self:ScrollTo((self.scrollTo or self.scroll) + (d or 0), instant) end
+  -- the button b (a tab or an extra of the shown row) fully into view, clear
+  -- of the faded edge, on the shorter way round the ring; the first tab
+  -- coming in from the left rests flush left
+  local function reveal(self, b, instant)
+    if not (self.carousel and b and b._x) then return end
+    local inRow = false
+    for _, r in ipairs(self.row) do if r == b then inRow = true break end end
+    if not inRow then return end
+    local w = b:GetWidth() or 0
+    local P, vw = self.period, self.viewW
+    local s = self.scrollTo or self.scroll
+    local l = ringLeft(self, b._x, w, s)
+    local m = (b._x == 0) and 0 or EDGE
+    local want
+    if l < m then
+      want = s + (l - m)
+    elseif l + w > vw - EDGE then
+      local on = l + w + EDGE - vw
+      local back = P - l + m
+      want = (on <= back) and (s + on) or (s - back)
+    end
+    if want then self:ScrollTo(want, instant) end
+  end
+  function bar:Reveal(i, instant) reveal(self, self.buttons[i], instant) end
+  -- a drag held near an edge of the bar moves the row (x: the pointer in
+  -- the bar's own units)
+  function bar:EdgeScroll(x, el)
+    if not (self.carousel and x) then return end
+    local l, r = frame:GetLeft(), frame:GetRight()
+    if not (l and r) then return end
+    local d = (x < l + 30) and -1 or ((x > r - 30) and 1 or 0)
+    if d ~= 0 then self:ScrollTo(self.scroll + d * 480 * (el or 0), true) end
+  end
+  frame:SetScript("OnMouseWheel", onWheel)
+  -- after a layout: the bar as wide as its row, or as wide as it may be with
+  -- the row running round under it
+  local function settle(self, rowW, maxW)
+    local car = (maxW ~= nil and rowW > maxW) and true or nil
+    self.carousel = car
+    self.contentW = rowW
+    self.viewW = car and maxW or rowW
+    self.period = car and (rowW + SEAM) or nil
+    strip:SetWidth(math.max(self.viewW, 1))
+    frame:SetWidth(math.max(self.viewW, 1))
+    if frame.SetClipsChildren then frame:SetClipsChildren(car and true or false) end
+    frame:EnableMouseWheel(car and true or false)
+    self.scrollTo = nil
+    anim:Hide()
+    self.scroll = car and ((self.scroll or 0) % self.period) or 0
+    applyScroll(self)
+  end
+  -- squeeze the padding until the bar fits into maxW; where even the tightest
+  -- padding is too wide at a large text size the labels shrink, never below
+  -- their 100 % size. A row still too wide becomes a carousel: full text
+  -- size, a roomy padding, the bar maxW wide. Hidden tabs take no room.
+  -- Returns the width the row asked for (above maxW: a carousel).
   local function fitRow(self, maxW)
     local list = laid(self)
+    self.row = list
     local n = #list
-    for _, b in ipairs(list) do
-      b.fs:SetFont(T.FONT_MED, scaled(13), "")
-      b.textW = math.floor(b.fs:GetStringWidth() + 0.5)
+    local function measure(size)
+      for _, b in ipairs(list) do
+        b.fs:SetFont(T.FONT_MED, size, "")
+        b.textW = math.floor(b.fs:GetStringWidth() + 0.5)
+      end
     end
+    measure(scaled(13))
     local function place(pad, gap)
       local bx = 0
       for _, b in ipairs(list) do
         b:SetWidth(b.textW + pad); b:ClearAllPoints(); b:SetPoint("LEFT", bx, 0)
+        b._x = bx
         bx = bx + b.textW + pad + gap
       end
-      self.frame:SetWidth(math.max(bx - gap, 1))
+      return math.max(bx - gap, 1)
     end
     for _, pg in ipairs({ { 22, 8 }, { 18, 6 }, { 14, 5 }, { 12, 4 }, { 10, 3 } }) do
       local w = 0
@@ -510,26 +669,26 @@ function T.TabBar(parent, labels, onSelect)
         if w > maxW and T.fontScale > 1 then
           local text = w - 10 * n - 3 * (n - 1)
           local size = math.max(13, scaled(13) * (maxW - (w - text)) / text)
-          for _, b in ipairs(list) do
-            b.fs:SetFont(T.FONT_MED, math.floor(size * 2) / 2, "")
-            b.textW = math.floor(b.fs:GetStringWidth() + 0.5)
-          end
+          measure(math.floor(size * 2) / 2)
           w = 0
           for _, b in ipairs(list) do w = w + b.textW + 10 end
           w = w + 3 * (n - 1)
         end
-        place(pg[1], pg[2])
+        if w > maxW then
+          measure(scaled(13))
+          settle(self, place(CAR_PAD, CAR_GAP), maxW)
+          return w
+        end
+        settle(self, place(pg[1], pg[2]), nil)
         return w
       end
     end
   end
   function bar:Fit(maxW)
     self._maxW = maxW
-    local moved = spill(self, maxW)
     sync(self)
     local w = fitRow(self, maxW)
     if self.onLaid then self.onLaid() end
-    if moved and self.onSpill then self.onSpill() end
     return w
   end
   T.OnFontScale(function() bar:Fit(bar._maxW or math.huge) end)
@@ -537,12 +696,15 @@ function T.TabBar(parent, labels, onSelect)
   local function refit(self)
     if self._maxW then self:Fit(self._maxW); return end
     sync(self)
+    local list = laid(self)
+    self.row = list
     local bx = 0
-    for _, b in ipairs(laid(self)) do
+    for _, b in ipairs(list) do
       b:ClearAllPoints(); b:SetPoint("LEFT", bx, 0)
+      b._x = bx
       bx = bx + b:GetWidth() + 8
     end
-    self.frame:SetWidth(math.max(bx - 8, 1))
+    settle(self, math.max(bx - 8, 1), nil)
   end
   -- a tab whose file is not loaded: no button, no gap
   function bar:SetTabShown(i, shown)
@@ -565,7 +727,7 @@ function T.TabBar(parent, labels, onSelect)
     if sig == self._tabsSig then return false end
     self._tabsSig = sig
     if not list then
-      self.order, self.moreAt, self.spill, self.free, self.spilled = nil, nil, nil, {}, {}
+      self.order, self.moreAt, self.free = nil, nil, {}
     else
       local order, free = {}, {}
       for _, e in ipairs(list) do
@@ -582,10 +744,11 @@ function T.TabBar(parent, labels, onSelect)
         order[#order + 1] = i
         free[i] = e.free and true or nil
       end
-      self.order, self.moreAt, self.spill, self.free = order, moreAt, spillOK and true or nil, free
+      self.order, self.moreAt, self.free = order, moreAt, free
     end
     self:Select(self.current)
     refit(self)
+    reveal(self, self.buttons[self.current], true)
     return true
   end
   function bar:Select(i)
@@ -597,11 +760,13 @@ function T.TabBar(parent, labels, onSelect)
       if b.active then b.fs:SetTextColor(u(T.C.text)); b.ul:Show()
       else b.fs:SetTextColor(u(T.C.sub)); b.ul:Hide() end
     end
+    reveal(self, sel)
   end
   -- a button after the tabs (e.g. "More"): looks like a tab, keeps no index;
   -- b:SetLabel(text), b:SetActive(on) (underline), b:SetShownInBar(on)
   function bar:AddButton(label, onClick)
-    local b = CreateFrame("Button", nil, frame)
+    local b = CreateFrame("Button", nil, strip)
+    b:EnableMouseWheel(true); b:SetScript("OnMouseWheel", onWheel)
     local fs = b:CreateFontString(nil, "OVERLAY")
     T.RegFont(fs, T.FONT_MED, 13); fs:SetPoint("CENTER", 0, 1); fs:SetText(label)
     local ul = b:CreateTexture(nil, "OVERLAY")
@@ -632,6 +797,7 @@ function T.TabBar(parent, labels, onSelect)
       local hidden = not on
       if (b.hidden or false) == hidden then return end
       b.hidden = hidden or nil
+      b._in = nil
       b:SetShown(on)
       refit(bar)
     end

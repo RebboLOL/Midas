@@ -2,7 +2,7 @@
 ## Title: Midas |cffE8B44AAH|r
 ## Notes: AH market analysis: today's Top Picks, opportunity ranking & price charts (built-in full AH scanner)
 ## Author: Rebo
-## Version: 1.4.4
+## Version: 1.4.5
 ## SavedVariables: MidasDB, MidasUplinkDB
 ## AddonCompartmentFunc: Midas_OnCompartmentClick
 ## X-Category: Auction/Economy
@@ -23,6 +23,7 @@ Trades.lua
 Inventory.lua
 Vendor.lua
 Wealth.lua
+Mobs.lua
 Ledger.lua
 Crafting.lua
 API.lua

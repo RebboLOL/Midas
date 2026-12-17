@@ -25,7 +25,8 @@ if M.SkinScanUI then
     Surface = function(p) return T.Surface(p, "bg0", "border") end,
     Text    = function(p) return T.Text(p, T.SIZE.tiny, "text", T.FONT_MED) end,
     FLAT = T.FLAT, C = C,
-    Open    = function() M.Toggle() end })
+    Open    = function() M.Toggle() end,
+    Refresh = function() if M.AHRefresh then M.AHRefresh() end end })
 end
 local TABS = { "Start", "Watchlist", "Net Worth", "Trades", "Ledger", "Charts", "Crafting", "Settings", "Help" }
 local TAB = {}
@@ -1574,11 +1575,14 @@ ahbEv:SetScript("OnEvent", function(_, ev, a1)
     M.AHPick(id)   -- slot emptied -> id nil -> hide
   -- the answer to a search a module announced (MidasAPI.BackgroundSearch: a
   -- running Live Snipe, its finder) is not the player's pick
+  -- nor are the answers to the refresh button's own searches (M.AHRefresh):
+  -- the docks keep their item while its scan walks through the others
   elseif ev == "ITEM_SEARCH_RESULTS_UPDATED" then
     local id = a1 and a1.itemID
-    if id and not (M.IsBackgroundSearch and M.IsBackgroundSearch(id)) then M.AHPick(id) end
+    if id and not M._ahRefreshRun and not (M.IsBackgroundSearch and M.IsBackgroundSearch(id)) then M.AHPick(id) end
   elseif ev == "COMMODITY_SEARCH_RESULTS_UPDATED" then
-    if type(a1) == "number" and not (M.IsBackgroundSearch and M.IsBackgroundSearch(a1)) then M.AHPick(a1) end
+    if type(a1) == "number" and not M._ahRefreshRun
+       and not (M.IsBackgroundSearch and M.IsBackgroundSearch(a1)) then M.AHPick(a1) end
   end
 end)
 -- classic: clicking a browse row selects it. The whole block only runs where
@@ -2156,6 +2160,21 @@ ahcEv:SetScript("OnEvent", function(self, ev)
   if ahc then ahc:Hide(); ahc._dismissed = nil; ahc._want = nil; ahc._sig = nil; ahc._fp = nil end
   paintToggles()
 end)
+
+-- the item the docks are about right now (shown or waiting for room), nil = none
+function M.AHDockItem()
+  return ahPickID or (ahb and (ahb:IsShown() and ahb._id or ahb._want))
+    or (ahc and (ahc:IsShown() and ahc._id or ahc._want)) or nil
+end
+
+-- fill the shown docks again from the data as it is now (the refresh button)
+function M.AHDocksRedraw()
+  if ahb and ahb:IsShown() and ahb._id then ahBookFill(ahb._id) end
+  if ahc then
+    ahc._sig = nil
+    if ahc:IsShown() and ahc._id then ahChartFill(true) end
+  end
+end
 end
 
 -- ===== Sell helper docked under the auction house ===========================
@@ -2441,6 +2460,95 @@ sdkEv:SetScript("OnEvent", function(_, ev)
     end)
   end
 end)
+
+-- ===== Refresh button next to Midas Scan =====================================
+-- One click brings fresh prices for what is open at the auction house: the
+-- item of offer book and price chart, the item in the Live Snipe dock, the
+-- sell helper's bag items and - with the Midas window open - the items of its
+-- tab (the tab's Quick Scan source). One item, several or a whole tab: it is
+-- one M.ItemsScan (ScannerModern.lua, item searches, no cooldown); when it ends
+-- every open dock and the window fill again. Without item searches (classic
+-- AH) or while a module watches an item (a running Live Snipe: a search of
+-- ours would end it) the click only redraws what is stored.
+local function ahRepaint()
+  if M.AHDocksRedraw then M.AHDocksRedraw() end
+  if sdk and sdk:IsShown() then M.ShowSellDock() end
+  if M.frame and M.frame:IsShown() and M.RefreshUI then M.RefreshUI() end
+end
+
+-- what is open, in the order it gets scanned
+local function ahRefreshKeys()
+  local keys, seen = {}, {}
+  local function add(k)
+    if k == nil or k == false then return end
+    local s = tostring(k)
+    if seen[s] then return end
+    seen[s] = true
+    keys[#keys + 1] = tonumber(k) or k
+  end
+  add(M.AHDockItem and M.AHDockItem())
+  -- Live Snipe shows its item in a dock of its own (a module: asked by name)
+  local sf = _G.MidasSnipeFrame
+  if type(sf) == "table" and sf.IsShown and sf:IsShown() and type(rawget(sf, "shownId")) == "number" then
+    add(rawget(sf, "shownId"))
+  end
+  if sdk and sdk:IsShown() then
+    for _, c in ipairs(sdk.cells) do
+      if c:IsShown() and c.key then add(c.key) end
+    end
+  end
+  if M.frame and M.frame:IsShown() then
+    local e = scanSourceOf(M.curTab or 1)
+    if e and type(e.keys) == "function" then
+      local ok, list = pcall(e.keys)
+      if ok and type(list) == "table" then
+        for _, k in ipairs(list) do add(k) end
+      end
+    end
+  end
+  return keys
+end
+
+function M.AHRefresh()
+  if not M.AHOpen then return false end
+  if M._ahRefreshRun then return false end   -- its scan is still running
+  local AHc = _G.C_AuctionHouse
+  local canSearch = M.ItemsScan and type(AHc) == "table" and AHc.SearchForItemKeys ~= nil
+  if not canSearch then
+    ahRepaint()
+    M.Print("Refresh: redrawn. This auction house has no search for single prices - Midas Scan brings new ones.")
+    return false
+  end
+  if M.BackgroundBusy and M.BackgroundBusy() then
+    ahRepaint()
+    M.Print("Refresh: redrawn. A module is watching an item right now (Live Snipe) - stop it for fresh prices of the rest.")
+    return false
+  end
+  local keys = ahRefreshKeys()
+  if #keys == 0 then
+    ahRepaint()
+    M.Print("Refresh: nothing open to refresh yet - pick an item at the auction house first.")
+    return false
+  end
+  M._ahRefreshRun = true   -- before the first search leaves: the feeders look at it
+  local started = M.ItemsScan(keys, { label = "Refresh", what = "items on view", single = (#keys == 1) })
+  if not started then
+    M._ahRefreshRun = nil
+    ahRepaint()   -- a refusal said why in the chat; the stored numbers still redraw
+    return false
+  end
+  return true
+end
+
+if M.On then
+  -- the refresh scan ended (done, cut off, AH closed): everything open fills again
+  M.On("SCAN_STATE", function(active)
+    if active or not M._ahRefreshRun then return end
+    M._ahRefreshRun = nil
+    ahRepaint()
+  end)
+  M.On("AH_CLOSED", function() M._ahRefreshRun = nil end)
+end
 
 -- ===== Settings tab ===========================================================
 -- Lives in Settings.lua since 1.3.9 (M.BuildSettings, M.RefreshSettings,

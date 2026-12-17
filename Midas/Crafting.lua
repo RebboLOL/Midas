@@ -1030,6 +1030,13 @@ function M.CraftTipRows(id, mode, header)
         local odds = (c100 < 1) and string.format("%.1f%%", c100) or string.format("%.0f%%", c100)
         local qty = (r.lo == r.hi) and tostring(r.lo) or (r.lo .. "-" .. r.hi)
         local name = (M.ItemName and M.ItemName(tostring(r.id))) or ("Item #" .. r.id)
+        -- icon and rarity colour like the game's own item rows; an item the
+        -- client has not cached yet stays a plain name
+        local q = select(3, M.GetItemInfo(r.id))
+        local qc = q and ITEM_QUALITY_COLORS and ITEM_QUALITY_COLORS[q]
+        if qc and qc.hex then name = qc.hex .. name .. "|r" end
+        local tex = M.GetItemIcon and M.GetItemIcon(r.id)
+        if tex then name = "|T" .. tostring(tex) .. ":0|t " .. name end
         rows[#rows + 1] = { "double", string.format("  %s  ~%s  %sx", name, odds, qty),
           r.now and (G .. money(r.now) .. "|r") or "|cff9a968cno price|r",
           0.55, 0.58, 0.64, 0.78, 0.76, 0.70 }
