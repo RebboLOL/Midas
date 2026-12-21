@@ -57,17 +57,80 @@ end
 -- auction house leaves after its cut, amber when that is no more than the
 -- merchant pays. Returns the texts and the right side's color, or nil.
 local VENDOR_AH_CUT = 0.05
-local function vendorTexts(itemID, cur)
+-- With a count (the stack of Settings > "Stack price") the same two sides
+-- for that many units.
+local function vendorTexts(itemID, cur, n)
   local cfg = M.db and M.db.config
   if not (cfg and cfg.tooltipVendor == true) then return nil end
   local sell = select(11, M.GetItemInfo(itemID))
   if type(sell) ~= "number" or sell <= 0 then return nil end
   local left = "Vendor  " .. M.MoneyTip(sell)
+  if n then left = string.format("Vendor x%d  %s", n, M.MoneyTip(sell * n)) end
   if not cur or cur <= 0 then return left end
   local net = math.floor(cur * (1 - VENDOR_AH_CUT))
+  if n then
+    local rightN = "AH after cut  " .. M.MoneyTip(net * n)
+    if net <= sell then return left, rightN, 0.91, 0.70, 0.29 end
+    return left, rightN, 0.78, 0.76, 0.70
+  end
   local right = "AH after cut  " .. M.MoneyTip(net)
   if net <= sell then return left, right, 0.91, 0.70, 0.29 end
   return left, right, 0.78, 0.76, 0.70
+end
+
+-- Settings > "TSM values" (opt-in, config.tooltipTSM): what TradeSkillMaster
+-- holds for the item, asked through its public TSM_API at the moment the
+-- tooltip is built. The values are TSM's own data: they are shown and never
+-- stored, so nothing of them reaches the archive, the guild sync or an upload.
+-- The two rates come as decimals; TSM itself asks for them times 1000.
+local function tsmValue(src, itemID, scale)
+  local api = rawget(_G, "TSM_API")
+  local fn = type(api) == "table" and api.GetCustomPriceValue
+  if type(fn) ~= "function" then return nil end
+  local ok, v = pcall(fn, scale and (src .. " * " .. scale) or src, "i:" .. tostring(itemID))
+  if not ok or type(v) ~= "number" or v <= 0 then return nil end
+  return scale and (v / scale) or v
+end
+
+function M.TSMLoaded()
+  local api = rawget(_G, "TSM_API")
+  return type(api) == "table" and type(api.GetCustomPriceValue) == "function"
+end
+
+-- the TSM lines of one item as { left, right } pairs (right may be nil), or nil
+local function tsmTexts(itemID)
+  local cfg = M.db and M.db.config
+  if not (cfg and cfg.tooltipTSM == true) then return nil end
+  if not M.TSMLoaded() then return nil end
+  local market = tsmValue("DBMarket", itemID)
+  local minBuy = tsmValue("DBMinBuyout", itemID)
+  local region = tsmValue("DBRegionMarketAvg", itemID)
+  local rate = tsmValue("DBRegionSaleRate", itemID, 1000)
+  local sold = tsmValue("DBRegionSoldPerDay", itemID, 1000)
+  local rows = {}
+  local function row(a, b)
+    if a and b then rows[#rows + 1] = { "TSM  " .. a, b }
+    elseif a or b then rows[#rows + 1] = { "TSM  " .. (a or b) } end
+  end
+  row(minBuy and ("Min buyout  " .. M.MoneyTip(minBuy)), market and ("Market  " .. M.MoneyTip(market)))
+  local sales
+  if rate and sold then sales = string.format("Sale rate  %.3f  \194\183  %.3f/day", rate, sold)
+  elseif rate then sales = string.format("Sale rate  %.3f", rate)
+  elseif sold then sales = string.format("Sold  %.3f/day", sold) end
+  row(region and ("Region  " .. M.MoneyTip(region)), sales)
+  if #rows == 0 then return nil end
+  return rows
+end
+
+local function tsmLines(tooltip, itemID)
+  local rows = tsmTexts(itemID)
+  if not rows then return false end
+  for i = 1, #rows do
+    local a, b = rows[i][1], rows[i][2]
+    if b then tooltip:AddDoubleLine(a, b, 0.78, 0.76, 0.70, 0.78, 0.76, 0.70)
+    else tooltip:AddLine(a, 0.78, 0.76, 0.70) end
+  end
+  return true
 end
 
 -- Settings > "Show on key" (config.tooltipKey: nil = always, "SHIFT" / "CTRL" /
@@ -160,9 +223,33 @@ end
 -- Settings > "Stack price" (opt-in, config.tooltipStack): the price of the
 -- stack under the pointer, or of a full stack where the tooltip names no
 -- count. Returns the count, or nil for an item that does not stack.
+-- config.tooltipStack is true (always) or "SHIFT" / "CTRL" / "ALT": then the
+-- stack lines show only while that key is held. config.tooltipStackHide
+-- turns the key around: the lines show unless it is held.
+-- config.tooltipStackBags counts what all bags hold of the item instead of
+-- the one stack (second value true); with one or none in the bags the stack
+-- counts as before.
+local function stackKey()
+  local cfg = M.db and M.db.config
+  local k = cfg and cfg.tooltipStack
+  return (type(k) == "string" and HELD[k]) and k or nil
+end
 local function stackCount(tooltip, itemID)
   local cfg = M.db and M.db.config
-  if not (cfg and cfg.tooltipStack == true) then return nil end
+  if not cfg then return nil end
+  local sk = stackKey()
+  if sk then
+    local down = rawget(_G, HELD[sk])
+    local held = (down and down()) and true or false
+    if held == (cfg.tooltipStackHide == true) then return nil end
+  elseif cfg.tooltipStack ~= true then
+    return nil
+  end
+  if cfg.tooltipStackBags == true then
+    local count = (C_Item and C_Item.GetItemCount) or rawget(_G, "GetItemCount")
+    local have = count and count(itemID)
+    if type(have) == "number" and have > 1 then return have, true end
+  end
   local owner = tooltip and tooltip.GetOwner and tooltip:GetOwner()
   local held = type(owner) == "table" and rawget(owner, "count")
   if type(held) == "number" and held > 1 then return held end
@@ -172,7 +259,7 @@ local function stackCount(tooltip, itemID)
 end
 
 -- all Midas lines of one item, in order (empty = nothing to show)
-local function buildLines(itemID, mode, stackN)
+local function buildLines(itemID, mode, stackN, bags)
   local tooltip = setmetatable({}, Rec)
   local craftMode = (mode == "reduced") and "reduced" or "full"
   local series = M.GetSeries(tostring(itemID))
@@ -187,6 +274,20 @@ local function buildLines(itemID, mode, stackN)
       -- nothing else to say: the title and the price share one line
       tooltip:AddLine(" ")
       tooltip:AddDoubleLine("|cffE8B44AMidas|r", vl, 0.91, 0.70, 0.29, 0.78, 0.76, 0.70)
+    end
+    -- the stack at the merchant needs no market data
+    local vs = stackN and vendorTexts(itemID, nil, stackN)
+    if vs then tooltip:AddLine(vs, 0.78, 0.76, 0.70) end
+    -- no price of Midas' own: what TSM holds stands in, under its name
+    if #tooltip == 0 then
+      local own = setmetatable({}, Rec)
+      if tsmLines(own, itemID) then
+        tooltip:AddLine(" ")
+        tooltip:AddLine("|cffE8B44AMidas|r", 0.91, 0.70, 0.29)
+        for i = 1, #own do tooltip[#tooltip + 1] = own[i] end
+      end
+    else
+      tsmLines(tooltip, itemID)
     end
     return tooltip
   end
@@ -247,14 +348,21 @@ local function buildLines(itemID, mode, stackN)
     tooltip:AddDoubleLine(curTxt, fairTxt, r, g, b, 0.78, 0.76, 0.70)
   end
   if stackN then
-    local sl = string.format("Stack x%d  %s%s", stackN, notListed and "last " or "", M.MoneyTip(cur * stackN))
+    local sl = string.format("%s x%d  %s%s", bags and "Bags" or "Stack", stackN, notListed and "last " or "", M.MoneyTip(cur * stackN))
     tooltip:AddDoubleLine(sl, "Fair  " .. M.MoneyTipGold(m.fair * stackN), 0.78, 0.76, 0.70, 0.78, 0.76, 0.70)
   end
   do
     local vl, vr, vr1, vr2, vr3 = vendorTexts(itemID, (not notListed) and cur or nil)
     if vl and vr then tooltip:AddDoubleLine(vl, vr, 0.78, 0.76, 0.70, vr1, vr2, vr3)
     elseif vl then tooltip:AddLine(vl, 0.78, 0.76, 0.70) end
+    -- with the stack price on: the same comparison for the whole stack
+    if stackN then
+      local sl, sr, s1, s2, s3 = vendorTexts(itemID, (not notListed) and cur or nil, stackN)
+      if sl and sr then tooltip:AddDoubleLine(sl, sr, 0.78, 0.76, 0.70, s1, s2, s3)
+      elseif sl then tooltip:AddLine(sl, 0.78, 0.76, 0.70) end
+    end
   end
+  tsmLines(tooltip, itemID)
   if M.CraftTipLines then M.CraftTipLines(tooltip, itemID, craftMode) end
   if mode == "reduced" then return done() end
   if M.TipLineOn("sells") then
@@ -326,12 +434,12 @@ local function annotate(tooltip, itemID)
   local deRes = cfg and cfg.tooltipDE
   local memo = M._mCache and M._mCache.items
   local hit = memo and memo[tostring(itemID)]
-  local stackN = stackCount(tooltip, itemID)
-  local sig = lineSig() .. ":" .. tostring(stackN)
+  local stackN, bags = stackCount(tooltip, itemID)
+  local sig = lineSig() .. ":" .. tostring(stackN) .. (bags and "b" or "") .. ":" .. tostring(cfg and cfg.tooltipTSM)
   if not (last.lines and last.id == itemID and last.mode == sig and last.gen == gen
           and last.craft == craft and last.coins == coins and last.vendor == vendor and last.deRes == deRes and last.hit == hit
           and now - last.t < LINES_TTL) then
-    last.lines = buildLines(itemID, mode, stackN)
+    last.lines = buildLines(itemID, mode, stackN, bags)
     if P then P.build = P.build + 1 end
     -- read after the build: that is the metrics entry these lines came from
     memo = M._mCache and M._mCache.items
@@ -746,8 +854,10 @@ local function refill(tooltip)
 end
 
 local function onTipKey(key)
-  local k = tipKey()
-  if not k or type(key) ~= "string" or not key:find(k, 1, true) then return end
+  -- the key of "Show on key" or the one the stack price waits for
+  local k, sk = tipKey(), stackKey()
+  if type(key) ~= "string" then return end
+  if not ((k and key:find(k, 1, true)) or (sk and key:find(sk, 1, true))) then return end
   local tooltip = GameTooltip
   if not (tooltip.IsShown and tooltip:IsShown()) or not M.db then return end
   local id = tipItem(tooltip)

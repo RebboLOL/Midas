@@ -4,6 +4,8 @@
 -- Ledger's bookings (Ledger.lua calls M.GoldTimerTap), so the cause of every
 -- copper is already known; the timer only sorts it into gold, loot and costs.
 -- Selling or using loot swaps its counted value for the gold (no double count).
+-- Goods you buy come in at their value like loot, and what you paid for them
+-- comes off - a resale counts its margin, not its turnover.
 -- One timer per character; the clock pauses while you are offline.
 local ADDON, M = ...
 M = M.__midas; if not M then return end
@@ -41,7 +43,9 @@ local ORDER_X = { "ah", "xk", "xd", "xo", "xc", "xa", "xr", "xq", "xx", "xg", "x
 -- MidasDB.gtimer[charKey] = {
 --   run (clock running), el (active seconds, folded), t0 (first start, epoch),
 --   g[cat] gold income, c[cat] costs, l[cat] loot value gained, x[cat] loot value
---   given up, buy (spent on goods), gain[id] / pool[id] = { q, v } items gained /
+--   given up, buy (spent on goods), buy0 (the part of buy a timer from before
+--   1.4.6 had spent - its goods were never counted, so it stays out),
+--   gain[id] / pool[id] = { q, v } items gained /
 --   still held, rm[cat][id] = { q, v, cq, cv } what a leave took (for reversals),
 --   smp = { { el, earned } ... }, shown (window open) }
 local seg            -- GetTime() the running segment started (this session only)
@@ -56,7 +60,7 @@ local function store()
 end
 
 local function fresh(shown)
-  return { run = false, el = 0, g = {}, c = {}, l = {}, x = {}, buy = 0,
+  return { run = false, el = 0, g = {}, c = {}, l = {}, x = {}, buy = 0, buy0 = 0,
            gain = {}, pool = {}, rm = {}, smp = {}, shown = shown }
 end
 
@@ -64,7 +68,9 @@ local function cur(create)
   local s = store(); if not s then return nil end
   local k = ckey()
   if not s[k] and create then s[k] = fresh() end
-  return s[k]
+  local st = s[k]
+  if st and not st.buy0 then st.buy0 = st.buy or 0 end
+  return st
 end
 
 local function elapsed(st)
@@ -88,7 +94,9 @@ local function sum(t)
   return s
 end
 
-local function earnedOf(st) return sum(st.g) + sum(st.l) - sum(st.x) end
+local function spentOf(st) return (st.buy or 0) - (st.buy0 or 0) end
+
+local function earnedOf(st) return sum(st.g) + sum(st.l) - sum(st.x) - spentOf(st) end
 
 local function sample(st)
   local el = elapsed(st)
@@ -109,8 +117,8 @@ function M.GoldTimerStats(st)
   local el = elapsed(st)
   local gold, loot, gone, cost = sum(st.g), sum(st.l), sum(st.x), sum(st.c)
   local r = { el = el, run = st.run, gold = gold, loot = loot, gone = gone, lootNet = loot - gone,
-              cost = cost, bought = st.buy or 0 }
-  r.earned = gold + r.lootNet
+              cost = cost, bought = spentOf(st) }
+  r.earned = gold + r.lootNet - r.bought
   r.net = r.earned - cost
   local function rate(v) return (el >= MIN_RATE_T) and (v * 3600 / el) or nil end
   r.perHour, r.goldHour, r.lootHour, r.netHour = rate(r.earned), rate(gold), rate(r.lootNet), rate(r.net)
@@ -213,7 +221,7 @@ local function tap(kind, cat, d, id, unit)
     elseif BUY[cat] then st.buy = (st.buy or 0) - d end
   elseif id then
     unit = (type(unit) == "number" and unit > 0) and unit or 0
-    if GAIN[cat] then
+    if GAIN[cat] or BUY[cat] then   -- bought goods count like loot; their price came off as gold
       gainItem(st, cat, id, d, unit)
     elseif cat == "ar" then    -- an AH listing came back
       if d > 0 then putBack(st, "ah", id, d) else takeOut(st, "ah", id, -d, unit) end
@@ -287,7 +295,7 @@ function M.FillGoldTimerTip(tip)
   end
   if not any then tip:AddLine("   none yet", MUT[1], MUT[2], MUT[3]) end
 
-  line(tip, "Loot value", money(r.lootNet) .. ((r.lootHour and ("   " .. perHour(r.lootHour))) or ""), VAL, VAL)
+  line(tip, "Loot and goods", money(r.lootNet) .. ((r.lootHour and ("   " .. perHour(r.lootHour))) or ""), VAL, VAL)
   local items = {}
   for id, g in pairs(st.gain) do
     if g.q > 0 then items[#items + 1] = { id = id, q = g.q, v = g.v } end
@@ -313,6 +321,7 @@ function M.FillGoldTimerTip(tip)
     local v = st.x[cat]
     if v and v ~= 0 then line(tip, "   " .. label(cat), money(-v), SUB, RED) end
   end
+  if (r.bought or 0) ~= 0 then line(tip, "Paid for goods", money(-r.bought), VAL, RED) end
 
   if r.cost ~= 0 then
     tip:AddLine(" ")
@@ -325,9 +334,8 @@ function M.FillGoldTimerTip(tip)
   tip:AddLine(" ")
   line(tip, "Net", money(r.net), VAL, (r.net >= 0) and GREEN or RED)
   line(tip, "   per hour", perHour(r.netHour), SUB, (r.net >= 0) and GREEN or RED)
-  if (r.bought or 0) > 0 then line(tip, "Spent on goods (not a cost)", money(r.bought), MUT, SUB) end
   tip:AddLine(" ")
-  tip:AddLine("Loot counts at Fair (vendor price without scan data). Selling or using it swaps that value for the result.",
+  tip:AddLine("Loot and bought goods count at Fair (vendor price without scan data), what you paid for goods comes off. Selling or using them swaps that value for the result.",
     MUT[1], MUT[2], MUT[3], true)
 end
 
@@ -540,9 +548,9 @@ function M.GoldTimerSlash(arg)
     local st = cur()
     local r = st and M.GoldTimerStats(st)
     if not r or (r.el == 0 and not r.run) then M.Print("Gold timer: not started.") return end
-    M.Print(string.format("Gold timer %s %s: earned %s (%s), gold %s, loot %s, costs %s, net %s.",
+    M.Print(string.format("Gold timer %s %s: earned %s (%s), gold %s, loot and goods %s, paid for goods %s, costs %s, net %s.",
       stateText(st), clock(r.el), money(r.earned), perHour(r.perHour), money(r.gold), money(r.lootNet),
-      money(-r.cost), money(r.net)))
+      money(-r.bought), money(-r.cost), money(r.net)))
   else
     M.Print("/midas timer  -  open / close the gold timer   (start | pause | reset | report)")
   end

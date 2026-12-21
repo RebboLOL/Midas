@@ -3394,7 +3394,7 @@ local function CreateRankTab(panel, opts)
       local gOf = gFilter and ((M.db.config and M.db.config.watchGroupOf) or {})
       for i = 1, #data do
         local e = data[i]
-        local keep = not q or rankSortVal(e, "name"):find(q, 1, true) or rankSortVal(e, "category"):find(q, 1, true)
+        local keep = not q or M.TextMatch(rankSortVal(e, "name"), q) or M.TextMatch(rankSortVal(e, "category"), q)
         if keep and gFilter then
           local g = gOf[e.key]
           keep = (gFilter == "~rest" and g == nil) or g == gFilter
@@ -3417,7 +3417,7 @@ local function CreateRankTab(panel, opts)
       local cand = {}
       for key, series in pairs(M.IterItems()) do
         if not seen[key] and not M.IsWatched(key)
-           and (M.ItemName(key):lower():find(q, 1, true) or M.ItemCategory(key):lower():find(q, 1, true)) then
+           and (M.TextMatch(M.ItemName(key):lower(), q) or M.TextMatch(M.ItemCategory(key):lower(), q)) then
           local _, _, avgQty = M.QuickScan(series)
           cand[#cand + 1] = { key = key, aq = avgQty }
         end
@@ -4190,11 +4190,11 @@ function M.BuildTrades(panel)
       local nm = (M.CleanItemName and M.CleanItemName(e.name)) or e.name or (e.id and M.ItemName(tostring(e.id))) or "?"
       local nml = nm:lower()
       local id = e.id or (nm ~= "?" and M.NameToID and M.NameToID(nm)) or nil
-      local hit = (q == "") or nml:find(q, 1, true)
+      local hit = (q == "") or M.TextMatch(nml, q)
       if not hit and id then
         local cat = catCache[id]
         if not cat then cat = (M.ItemCategory(tostring(id)) or ""):lower(); catCache[id] = cat end
-        hit = cat:find(q, 1, true)
+        hit = M.TextMatch(cat, q)
       end
       if hit and st.prof and not madeByProf(id, st.prof) then hit = false end
       if hit then
@@ -4328,7 +4328,7 @@ function M.BuildTrades(panel)
       for _, e in ipairs(list) do
         local nm = (e.s.name or (e.s.id and M.ItemName(tostring(e.s.id))) or e.key):lower()
         local cat = (e.s.id and M.ItemCategory(tostring(e.s.id)) or ""):lower()
-        if nm:find(q, 1, true) or cat:find(q, 1, true) then f[#f + 1] = e end
+        if M.TextMatch(nm, q) or M.TextMatch(cat, q) then f[#f + 1] = e end
       end
       list = f
     end
@@ -7555,7 +7555,7 @@ function M.RefreshCharts()
     for key in pairs(M.IterItems()) do
       if key ~= idHit then
         local nm = M.ItemName(key)
-        if nm and nm:lower():find(q, 1, true) then
+        if nm and M.TextMatch(nm:lower(), q) then
           data[#data + 1] = { key = key, nm = M.ChartName(key) }
           n = n + 1; if n >= 60 then break end
         end

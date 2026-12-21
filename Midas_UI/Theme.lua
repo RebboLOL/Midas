@@ -810,7 +810,12 @@ function T.TabBar(parent, labels, onSelect)
 end
 
 -- ---- Search input (icon + placeholder, flat) -------------------------------
-function T.Input(parent, w, h, placeholder, onChanged)
+-- Typing waits for a short pause before onChanged runs, so a long list is
+-- filtered once per word instead of once per letter. Enter, leaving the box,
+-- emptying it and every SetText from code run onChanged at once.
+-- delay: seconds (0 = every keystroke), default T.SEARCH_DELAY.
+T.SEARCH_DELAY = 0.3
+function T.Input(parent, w, h, placeholder, onChanged, delay)
   local box = T.Surface(parent, "bg0", "border")
   box:SetSize(w or 220, h or 22)
   local icon = box:CreateTexture(nil, "OVERLAY")
@@ -837,15 +842,32 @@ function T.Input(parent, w, h, placeholder, onChanged)
   clear:SetScript("OnLeave", function() cx:SetTextColor(u(T.C.muted)) end)
   clear:SetScript("OnClick", function() edit:SetText("") end)
   box.clear = clear
-  edit:SetScript("OnTextChanged", function(self)
+  local gen, waiting = 0, false
+  local function flush()
+    if not waiting then return end
+    waiting = false; gen = gen + 1
+    onChanged(edit:GetText() or "")
+  end
+  box.Flush = flush
+  edit:SetScript("OnTextChanged", function(self, user)
     local txt = self:GetText() or ""
     ph:SetShown(txt == "")
     clear:SetShown(txt ~= "")
-    if onChanged then onChanged(txt) end
+    if not onChanged then return end
+    local d = delay or T.SEARCH_DELAY
+    if user and txt ~= "" and d > 0 and C_Timer and C_Timer.After then
+      gen = gen + 1; waiting = true
+      local g = gen
+      C_Timer.After(d, function() if waiting and g == gen then flush() end end)
+    else
+      waiting = false; gen = gen + 1
+      onChanged(txt)
+    end
   end)
+  edit:SetScript("OnEnterPressed", flush)
   edit:SetScript("OnEscapePressed", function(self) self:SetText(""); self:ClearFocus() end)
   edit:SetScript("OnEditFocusGained", function() box:SetBackdropBorderColor(u(T.C.accent)) end)
-  edit:SetScript("OnEditFocusLost", function() box:SetBackdropBorderColor(u(T.C.border)) end)
+  edit:SetScript("OnEditFocusLost", function() box:SetBackdropBorderColor(u(T.C.border)); flush() end)
   box.edit = edit
   return box
 end

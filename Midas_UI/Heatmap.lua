@@ -452,7 +452,10 @@ function M.BuildHeat(panel)
     { key = "price", label = "Lowest price vs Fair" },
     { key = "qty",   label = "Units listed" },
   }, function(k)
-    if M.db and M.db.config then M.db.config.heatMetric = (k == "qty") and "qty" or nil end
+    -- the choice holds until the next login: the page opens on prices, like
+    -- the rest of Midas (a choice saved by an older version is dropped)
+    hv.metric = (k == "qty") and "qty" or nil
+    if M.db and M.db.config then M.db.config.heatMetric = nil end
     M.FillHeat()
   end)
   seg.frame:SetPoint("LEFT", showLbl, "RIGHT", 8, 0)
@@ -572,8 +575,8 @@ function M.BuildHeat(panel)
   B.title:SetText("BEST TIMES  \194\183  7-DAY AVERAGE")
   B.hint = T.Text(B, T.SIZE.tiny, "sub"); B.hint:SetPoint("TOPRIGHT", -10, -8); B.hint:SetJustifyH("RIGHT")
   B.hint:SetText("times seen on 3+ days")
-  B.h1 = T.Text(B, T.SIZE.small, "green", T.FONT_SEMI); B.h1:SetJustifyH("LEFT"); B.h1:SetText("Lowest buy")
-  B.h2 = T.Text(B, T.SIZE.small, "red", T.FONT_SEMI); B.h2:SetJustifyH("LEFT"); B.h2:SetText("Highest sell")
+  B.h1 = T.Text(B, T.SIZE.small, "green", T.FONT_SEMI); B.h1:SetJustifyH("LEFT"); B.h1:SetText("Best buy times")
+  B.h2 = T.Text(B, T.SIZE.small, "red", T.FONT_SEMI); B.h2:SetJustifyH("LEFT"); B.h2:SetText("Best sell times")
   B.r1, B.p1, B.r2, B.p2 = {}, {}, {}, {}
   for i = 1, 3 do
     B.r1[i] = T.Text(B, T.SIZE.small, "text", T.FONT_MED); B.r1[i]:SetJustifyH("LEFT")
@@ -588,7 +591,7 @@ function M.BuildHeat(panel)
   hv.cardB = B
   if T.HelpTip then
     T.HelpTip(B, "Best times", {
-      "The times of day with the lowest and the highest average lowest buyout over the last seven days.",
+      "The times of day with the lowest and the highest average lowest buyout over the last seven days, ranked: 1. is the best one.",
       "Only times of day scanned on 3 or more days count - a time with fewer scans could be a lucky one." })
   end
   local Cc = card()
@@ -624,10 +627,10 @@ function M.BuildHeat(panel)
   lg.hatch = hatchTex(hv, 1)
   lg.hTxt = T.Text(hv, T.SIZE.small, "sub"); lg.hTxt:SetText("No scan, time seen on other days")
   lg.oEdge = Edges(hv, "ARTWORK", 2)
-  lg.oTxt = T.Text(hv, T.SIZE.small, "sub"); lg.oTxt:SetText("Time never scanned this week")
+  lg.oTxt = T.Text(hv, T.SIZE.small, "sub"); lg.oTxt:SetText("Time of day never scanned this week")
   lg.bEdge = Edges(hv, "ARTWORK", 2)
   lg.sEdge = Edges(hv, "ARTWORK", 2)
-  lg.bTxt = T.Text(hv, T.SIZE.small, "sub"); lg.bTxt:SetText("Best buy / sell time")
+  lg.bTxt = T.Text(hv, T.SIZE.small, "sub"); lg.bTxt:SetText("Best buy / sell time (7-day avg)")
 
   -- hover: the cell under the cursor becomes the selected one
   grid:SetScript("OnUpdate", function(self)
@@ -668,7 +671,7 @@ function M.BuildHeat(panel)
 end
 
 local function metricNow()
-  return (M.db and M.db.config and M.db.config.heatMetric == "qty") and "qty" or "price"
+  return (M.heatView and M.heatView.metric == "qty") and "qty" or "price"
 end
 
 -- the selected cell: outline, row and column labels, the left card
@@ -912,6 +915,9 @@ function M.FillHeat()
   vis(hv.footLbl, showGrid); vis(hv.seenLbl, showGrid and showSeen)
   local buyC = model.trade and model.trade.buy.c
   local sellC = model.trade and model.trade.sell.c
+  -- the marks of this row are named under their cell ("4/7 · best buy");
+  -- only when that does not fit (or the row is hidden) the legend explains them
+  local named = showGrid and showSeen
   for c = 1, NCOL do
     local o, col = hv.foot[c], model.cols[c]
     local xx = x0 + (c - 1) * (colW + GAP)
@@ -926,11 +932,11 @@ function M.FillHeat()
       o.fill:Hide(); o.fs:SetText("\226\128\147"); o.fs:SetTextColor(T.Unpack(C.sub)); o.fs:Show()
       if col.past > 0 then o.edge:Place(xx, yF, colW, footH, C.border, 1) end
     elseif col.n < MIN_SEEN then
-      -- seen on too few days: the value in its colour, no fill - it reads weaker
+      -- seen on too few days: the value in its colour, no fill - it reads
+      -- weaker. No outline: that one means "never scanned", here and above.
       local s = scoreOf(model, metric, col.low, col.qty)
       o.fill:Hide()
       o.fs:SetText(valText(metric, col.low, col.qty)); o.fs:SetTextColor(T.Unpack(textOf(s))); o.fs:Show()
-      o.edge:Place(xx, yF, colW, footH, C.border, 1)
     else
       o.fill:SetVertexColor(fillOf(scoreOf(model, metric, col.low, col.qty))); o.fill:Show()
       o.fs:SetText(valText(metric, col.low, col.qty)); o.fs:SetTextColor(T.Unpack(C.text)); o.fs:Show()
@@ -939,10 +945,20 @@ function M.FillHeat()
     end
     local s = hv.seen[c]
     s:ClearAllPoints(); s:SetPoint("CENTER", hv.grid, "TOPLEFT", xx + colW / 2, yF - footH - 2 - seenH / 2)
-    s:SetText(col.n .. "/" .. col.past)
-    s:SetTextColor(T.Unpack((col.past > 0 and col.n == 0) and C.red or ((col.n >= MIN_SEEN) and C.text or C.sub)))
+    local cnt = col.n .. "/" .. col.past
+    local tag, tagCol
+    if col.n >= MIN_SEEN and c == buyC then tag, tagCol = "best buy", C.green
+    elseif col.n >= MIN_SEEN and c == sellC then tag, tagCol = "best sell", C.red
+    elseif col.n > 0 and col.n < MIN_SEEN then tag = "too few days" end
+    s:SetText(tag and (cnt .. SEP .. tag) or cnt)
+    if tag and (s:GetStringWidth() or 0) > colW - 4 then
+      s:SetText(cnt)
+      if tagCol then named = false end
+    end
+    s:SetTextColor(T.Unpack(tagCol or ((col.past > 0 and col.n == 0) and C.red or ((col.n >= MIN_SEEN) and C.text or C.sub))))
     vis(s, showGrid and showSeen and col.past > 0)
   end
+  hv.bestNamed = named
 
   -- selection: keep the hovered cell while it still has a window, else the newest scan
   local sr, sc = hv.selR, hv.selC
@@ -1002,12 +1018,14 @@ function M.FillHeat()
     B.r2[i]:ClearAllPoints(); B.r2[i]:SetPoint("TOPLEFT", 10 + bw + 16, yy)
     B.p2[i]:ClearAllPoints(); B.p2[i]:SetPoint("TOPRIGHT", B, "TOPLEFT", 10 + 2 * bw + 16, yy)
     -- "07:00–10:00", or "07–10" when time and price would touch (large text)
+    -- the rank goes first: the list runs best to third, not through the day
+    local rank = i .. ".  "
     local function put(rf, pf, col)
-      rf:SetText(col and col.range or ""); pf:SetText(col and M.MoneyPlain(col.low) or "")
-      if col and (rf:GetStringWidth() or 0) + (pf:GetStringWidth() or 0) + 8 > bw then rf:SetText(col.short) end
+      rf:SetText(col and (rank .. col.range) or ""); pf:SetText(col and M.MoneyPlain(col.low) or "")
+      if col and (rf:GetStringWidth() or 0) + (pf:GetStringWidth() or 0) + 8 > bw then rf:SetText(rank .. col.short) end
       -- still too wide (half-hour time zones, where short = range): the start alone
       if col and col.b0 and (rf:GetStringWidth() or 0) + (pf:GetStringWidth() or 0) + 8 > bw then
-        rf:SetText(hm(col.b0))
+        rf:SetText(rank .. hm(col.b0))
       end
     end
     put(B.r1[i], B.p1[i], a)
@@ -1126,8 +1144,9 @@ function M.FillHeat()
     x = x + wB
   end, hide = function() lg.bEdge:Off(); lg.sEdge:Off(); lg.bTxt:Hide() end, show = function() lg.bTxt:Show() end }
   for i, it in ipairs(items) do
-    -- the best-time marks only exist with a day-trade pattern
-    if showLg and fits(it.w) and (i ~= 4 or model.trade) then it.show(); it.draw(); x = x + 16 else it.hide() end
+    -- the best-time marks only exist with a day-trade pattern, and they are
+    -- explained here only while the 7-day row does not name them itself
+    if showLg and fits(it.w) and (i ~= 4 or (model.trade and not hv.bestNamed)) then it.show(); it.draw(); x = x + 16 else it.hide() end
   end
 end
 

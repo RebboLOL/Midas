@@ -448,6 +448,8 @@ price for items without scan data). Hovering it lists every gold source, your to
 repairs, flights, AH fees and the potions or ammo you used up, and the net – each with its rate per hour,
 plus the rate of the last 10 minutes. Selling or using loot swaps its counted value for the gold or the
 result, so nothing counts twice; gold and items moved between your own characters do not count.
+Goods you buy count the same way and what you paid for them comes off (*Paid for goods*), so buying to
+resell or to craft adds the margin, not the turnover.
 **Pause** stops the clock, **Reset** starts over (it asks once after five minutes), and closing the window
 only hides it – the clock keeps going. Each character has its own timer; it survives reloads and logouts
 and pauses while you are offline. The timer uses the ledger's cause matching but works with
@@ -516,7 +518,7 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   recipe items a *Payoff* line and materials a *Used in* count; Settings > Tooltips > *Craft cost lines* turns them off.
   *Disenchant results* (off by default) lists under the Disenchant line every possible result with its odds, its count and its price now.
   *Vendor price* (off by default) adds what a merchant pays for one unit, next to what the auction house leaves after its cut.
-  *Stack price* (off by default) adds Current and Fair for the stack under the pointer, or for a full stack where the tooltip names no count.
+  *Stack price* (off by default) adds Current and Fair for the stack under the pointer, or for a full stack where the tooltip names no count; with *Vendor price* on, a second vendor line gives the merchant's price and the AH after its cut for that stack. It shows always, or with Shift, Ctrl or Alt chosen only while you hold that key; *Stack price: key hides* turns that around, so the stack lines go while you hold it. *Stack price counts* > All in bags adds up everything your bags hold of the item instead of the one stack. *TSM values* (off by default, offered with TradeSkillMaster installed) adds what TSM holds for the item - min buyout, market value, region market value, region sale rate and sold per day - marked TSM; Midas asks TSM for them while the tooltip shows and neither stores nor shares them, and an item Midas has no price for shows them under the Midas title.
   *Tooltip lines* > Custom shows only the market lines you switch on under *Market lines*: signal and price, sell speed, AH supply, sell odds, what you paid.
   *Mob value* (off by default) puts the value of a kill on the tooltip of a creature you can attack: from the moment you switch it on, Midas counts the
   loot of the corpses you loot and your own kills that left nothing, and values it at today's prices (auction house after the cut, or the merchant where he
@@ -551,8 +553,8 @@ item you picked.
 
 Up to twelve items run at once. The Live Snipe tab shows them as a board of **terminals**: one tile per
 item with its limits, its cheapest offers and its state, **Add open item**, **Start all** and **Stop
-all**, and **Full screen** with your gold and budget, your bags, the finder and a live log beside the
-tiles (Esc leaves it). A **budget** runs down with every purchase and stays down: on your next visit what
+all**. Beside the tiles stand your gold and budget, your bags, the finder and a live log; only terminals
+with an item take room. **Full screen** gives the same board the whole screen (Esc leaves it). A **budget** runs down with every purchase and stays down: on your next visit what
 was left is the budget, and a budget used up buys nothing until you set a new one. One button serves all items - the one on the dock and the one under the tiles are
 the same press - and it takes the item that armed first. An armed BUY goes before every other look, and
 for a few seconds after a BUY arms and after each purchase only that item is asked for, so the offers

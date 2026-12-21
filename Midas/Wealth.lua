@@ -239,7 +239,7 @@ function M.FoldChars(moves, keepTarget, quiet)
       -- and a living character never takes over a graveyard flag.
       for _, f in ipairs({ "money", "bags", "bank", "mail", "auctions",
                            "bagsTs", "bankTs", "mailTs", "auctionsTs", "mailGold",
-                           "pending", "pendingTs", "scope",
+                           "pending", "pendingTs", "sold", "soldMail", "scope",
                            "dead", "deadTs", "deadWorth" }) do
         if sc[f] ~= nil then
           if not keepTarget then fc[f] = sc[f]
@@ -391,6 +391,21 @@ function M.CharAssets(ck)
       local q = qty - math.min(a.inMail or 0, qty)
       if q > 0 then
         addAuction(id, (q == qty) and a or { qty = q, gold = math.floor((a.gold or 0) * q / qty + 0.5) })
+      end
+    end
+  end
+  -- sold auctions whose gold is still on its way (Inventory.lua: rows of the
+  -- owner list, and rows whose mail is out but unread): certain money, valued
+  -- at the sale price after the auction house cut
+  local nowT = time()
+  for _, src in ipairs({ c.sold or false, c.soldMail or false }) do
+    if src then
+      for id, s in pairs(src) do
+        local val = math.floor((s.gold or 0) * 0.95)
+        if val > 0 and (nowT - (s.ts or nowT)) < 30 * 86400 then
+          auctions[#auctions + 1] = { id = id, qty = s.qty or 0, value = val, ask = s.gold, sold = true }
+          auctionsTotal = auctionsTotal + val
+        end
       end
     end
   end

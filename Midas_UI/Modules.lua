@@ -1891,7 +1891,8 @@ function UI.Input(parent, w, h, placeholder, onChanged)
   optNum(w, "Input", 2, 1, 2000); optNum(h, "Input", 3, 1, 200)
   optStr(placeholder, "Input", 4, 80); optFn(onChanged, "Input", 5)
   local ref = {}
-  ref.w = T.Input(parent, w, h, escOpt(placeholder), own(onChanged, ref))
+  -- modules keep onChanged per keystroke, as documented
+  ref.w = T.Input(parent, w, h, escOpt(placeholder), own(onChanged, ref), 0)
   return ref.w
 end
 

@@ -2,9 +2,22 @@
 ## Title: Midas |cffE8B44AAH|r - Crafting
 ## Notes: Crafting tab and craft tree of Midas. Needs Midas and Midas_UI.
 ## Author: Rebo
-## Version: 1.4.5
+## Version: 1.4.6
 ## Dependencies: Midas, Midas_UI
 ## X-Category: Auction/Economy
+## Category-enUS: Auctions
+## Category-deDE: Auktionen
+## Category-esES: Subastas
+## Category-esMX: Subastas
+## Category-frFR: Ventes
+## Category-itIT: Aste
+## Category-koKR: 경매
+## Category-ptBR: Leilões
+## Category-ruRU: Лоты
+## Category-zhCN: 拍卖
+## Category-zhTW: 拍賣
+## Group: Midas
+## IconTexture: Interface\Icons\INV_Misc_Coin_01
 ## X-License: MIT
 
 Link.lua

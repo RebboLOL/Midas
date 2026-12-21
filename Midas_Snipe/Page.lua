@@ -589,6 +589,7 @@ local function paintDeck()
     deck.name:SetText("")
   end
   local hint = "Keep the mouse on the button: it turns to the item that arms first, then to the next."
+  if deck.tight then hint = "It turns to the item that arms first." end
   if core.wheel() then hint = "Mouse wheel: one notch is one press on this button." end
   deck.hint:SetText(hint)
 end
@@ -724,24 +725,26 @@ local function layoutTiles(on, w, h)
   end
   local slots = core.slots()
   local dh = DECK_H
-  local bw = min(440, max(240, floor((w - 2 * PAD) * 0.45)))
-  if isFull then
-    dh = max(76, min(130, floor(h * 0.11)))
-    bw = max(440, min(900, floor(w * 0.46)))
-  end
-  shapeDeck(dh, bw)
+  if isFull then dh = max(76, min(130, floor(h * 0.11))) end
   local room = h - PAD - TOP - PAD - dh - GAP
   local cols, rows, cap, tw, th, x0
-  -- the full screen keeps a column at the right for what the snipes did
+  -- a column at the right for gold and budget, the bags, the finder and the
+  -- log - in the window as on the full screen
   local fw = 0
-  if isFull and w >= 2 * TILE_W + 280 then fw = max(260, min(380, floor(w * 0.19))) end
-  layoutFeed(fw, room)
+  if w >= 2 * TILE_W + 280 then fw = max(isFull and 260 or 240, min(380, floor(w * (isFull and 0.19 or 0.22)))) end
   local wFull = w
   if fw > 0 then w = w - fw - GAP end
-  if isFull then
-    -- The full screen belongs to the items on the board (an empty board
-    -- shows one free terminal that says how an item gets here): the grid
-    -- that gives their books the most room wins, on any screen size.
+  -- on the full screen the button strip spans the screen; in the window it
+  -- ends where the column begins, and the column runs down to the bottom
+  local dw = (isFull and wFull or w) - 2 * PAD
+  local bw = min(440, max(240, floor(dw * 0.42)))
+  if isFull then bw = max(440, min(900, floor(wFull * 0.46))) end
+  shapeDeck(dh, bw)
+  layoutFeed(fw, isFull and room or (room + GAP + dh))
+  do
+    -- The board belongs to the items on it (an empty board shows one free
+    -- terminal that says how an item gets here): the grid that gives their
+    -- books the most room wins, in any window and on any screen size.
     local want = min(core.maxSlots, #tiles, max(1, #slots))
     local tallest = TILE_H + (BOOK_MAX - BOOK_MIN) * BOOK_STEP
     local best
@@ -765,7 +768,7 @@ local function layoutTiles(on, w, h)
     cols = max(1, floor((w - 2 * PAD + GAP) / (TILE_W + GAP)))
     rows = max(1, floor((room + GAP) / (TILE_H + GAP)))
     rows = min(rows, math.ceil(core.maxSlots / cols))
-    cap = min(core.maxSlots, cols * rows, #tiles)
+    cap = min(core.maxSlots, cols * rows, #tiles, max(1, #slots))
     tw = floor((w - 2 * PAD - (cols - 1) * GAP) / cols)
     -- room left over makes the tiles taller: more offers per book
     th = max(TILE_H, min(isFull and TILE_FULL or TILE_TALL, floor((room - (rows - 1) * GAP) / rows)))
@@ -822,13 +825,10 @@ local function layoutTiles(on, w, h)
   bar.status:SetText(statusLine(cap))
   -- the action strip, right below the tiles
   deck:ClearAllPoints()
-  if isFull then
-    deck:SetPoint("BOTTOMLEFT", PAD, PAD)     -- always at the same place of the screen
-  else
-    deck:SetPoint("TOPLEFT", PAD, -(PAD + TOP + rows * (th + GAP)))
-  end
-  deck:SetWidth(wFull - 2 * PAD)
-  deck.name:SetWidth(max(40, floor((wFull - 2 * PAD - bw) / 2) - 52))
+  deck:SetPoint("BOTTOMLEFT", PAD, PAD)       -- always at the same place
+  deck:SetWidth(dw)
+  deck.name:SetWidth(max(40, floor((dw - bw) / 2) - 52))
+  deck.tight = (dw - bw) / 2 < 250
   deck:Show()
 end
 
@@ -892,10 +892,10 @@ local function layoutPurse(fw)
     end
     purse.gold = row(-31, "GOLD ON YOU", "accent", "semi")
     -- the budget is set here too: it counts with Enter or when the field is left
-    purse.budget = core.moneyRow(purse, 10, -45, "Budget (0 = off)", function(c)
+    purse.budget = core.moneyRow(purse, 10, -45, "Budget", function(c)
       purse.vBudget = c
       core.setBudget(c)
-    end, { label = 100, boxes = { 58, 38, 38 } })
+    end, { label = 64, boxes = { 58, 38, 38 } })
     purse.spent = row(-73, "SPENT THIS VISIT", "sub", "medium")
     purse.left, purse.leftHead = row(-88, "BUDGET LEFT", "green", "semi")
     purse.track = purse:CreateTexture(nil, "BORDER")
@@ -919,6 +919,7 @@ end
 -- its best finds. A click on a find puts the item on a terminal - it buys nothing.
 local scout
 local SCOUT_ROWS, SCOUT_H = 5, 146
+local SCOUT_HEAD = SCOUT_H - SCOUT_ROWS * 14   -- the tile without a find
 
 local function paintScout()
   if not (scout and scout:IsShown()) then return end
@@ -931,7 +932,7 @@ local function paintScout()
   if line == "" then line = "Off. Start it and it watches the market for bait, round after round." end
   scout.status:SetText(line)
   for i, b in ipairs(scout.rows) do
-    local d = f.found[i]
+    local d = i <= (scout.n or SCOUT_ROWS) and f.found[i] or nil
     b.data = d
     if d then
       b.icon:SetTexture(core.itemIcon(d.id))
@@ -944,7 +945,7 @@ local function paintScout()
   end
 end
 
-local function layoutScout(fw, top)
+local function layoutScout(fw, top, n)
   local core = S.core
   if not scout then
     scout = ui.Surface(host, "bg0", "border")
@@ -998,11 +999,13 @@ local function layoutScout(fw, top)
   end
   scout:ClearAllPoints()
   scout:SetPoint("TOPRIGHT", host, "TOPRIGHT", -PAD, -(PAD + TOP + top))
-  scout:SetSize(fw, SCOUT_H)
+  scout.n = n or SCOUT_ROWS
+  local sh = SCOUT_HEAD + scout.n * FEED_STEP
+  scout:SetSize(fw, sh)
   scout.status:SetWidth(fw - 20)
   for _, b in ipairs(scout.rows) do b.name:SetWidth(max(40, fw - 21 - 130)) end
   scout:Show()
-  return SCOUT_H
+  return sh
 end
 
 -- what of the items on the board lies in the bags (what could be posted now)
@@ -1110,13 +1113,28 @@ layoutFeed = function(fw, room)
   local core = S.core
   local ph = layoutPurse(fw) + GAP
   local sh = ph + layoutStock(fw, ph) + GAP
-  -- the finder gets its tile where the screen is high enough for the log too
-  if room - sh >= SCOUT_H + GAP + 150 then
-    sh = sh + layoutScout(fw, sh) + GAP
+  -- the finder gets its tile where there is room for the log too; in a low
+  -- window it lists fewer finds, and the log gives way before the finder does
+  local rest = room - sh
+  local least = isFull and 150 or 100
+  local n
+  if rest >= SCOUT_H + GAP + least then
+    n = SCOUT_ROWS
+  elseif not isFull then
+    n = floor((rest - GAP - least - SCOUT_HEAD) / FEED_STEP)
+    if n < 1 then n = floor((rest - SCOUT_HEAD) / FEED_STEP) end
+    if n < 0 then n = nil else n = min(SCOUT_ROWS, n) end
+  end
+  if n then
+    sh = sh + layoutScout(fw, sh, n) + GAP
   elseif scout then
     scout:Hide()
   end
   room = room - sh
+  if room < least and not isFull then
+    if feed then feed:Hide() end
+    return
+  end
   if not feed then
     feed = ui.Surface(host, "bg0", "border")
     feed.band = feed:CreateTexture(nil, "BACKGROUND")

@@ -1,5 +1,22 @@
 # Midas – Changelog
 
+## 1.4.6 – 2026-12-19
+- **Live Snipe: everything in the window.** The tab now shows your gold and budget, your bags, the finder and the live log beside the terminals, as the full screen does; the budget and the finder are set right there. Only terminals with an item take room, so their offer books get all of it.
+- **Tooltips: more lines on request.**
+  - **Stack price on a key.** Settings > Tooltips > Stack price now offers Always, Shift, Ctrl or Alt: with a key, the stack lines show only while you hold it over an item. "Stack price: key hides" turns that around.
+  - **Stack price for all you carry.** "Stack price counts" > All in bags adds up everything your bags hold of the item instead of the one stack under the pointer.
+  - **Vendor price for the stack.** With Stack price and Vendor price both on, a second vendor line shows what a merchant pays for the stack under the pointer, next to what the auction house leaves for it after its cut.
+  - **TSM values.** With TradeSkillMaster installed, a new option (off by default) adds what TSM holds for the item: min buyout, market value, region market value, region sale rate and sold per day. Midas reads them while the tooltip shows and marks them TSM; they are not stored, shared in the guild or uploaded.
+- **Search: quicker and more forgiving.**
+  - **Several words in any order.** The item search boxes of the Watchlist, Charts, Trades and Crafting now find an item when every word you type is in its name - "goblin fuel" finds Goblin Rocket Fuel.
+  - **Waits until you stop typing.** The search boxes filter after a short pause instead of on every letter, so typing stays smooth with a large archive; Enter searches at once.
+- **Gold timer: a resale counts its margin.** Goods you buy now come in at their value like loot, and what you paid for them comes off; buying for 50g and selling for 60g adds 10g instead of 60g. The tooltip shows it as "Paid for goods".
+- **Net Worth: sold auctions count right away.** An auction that sold shows on your Auctions list until its gold is mailed; Net Worth now counts that gold from there on instead of dropping until your next mailbox visit, and the list is read again after you post, cancel or sell.
+- **Heat map: easier to read.**
+  - **Opens on prices.** The page starts on Lowest price vs Fair; Units listed holds until you log out.
+  - **The 7-day row names its marks.** Best buy and best sell stand under their cell, a time of day seen on too few days says so, and an outline now only means a time of day that was never scanned.
+  - **Best times, ranked.** The lists read Best buy times and Best sell times and number their entries from best to third.
+
 ## 1.4.5 – 2026-12-17
 - **Live Snipe: complete overhaul.** The module now watches several items at once and puts all its speed on a price that triggers.
   - **Several items at once.** Up to twelve snipes run side by side; one button serves them all, an armed BUY goes before every other look, and a search of your own no longer ends a snipe.

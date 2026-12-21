@@ -223,16 +223,44 @@ local OPTS = {
     set = function(on) cfg().tooltipDE = on and true or nil end,
     desc = "Under the Disenchant line of gear: every possible result with its odds and count, and what one costs at the auction house now. Needs the craft cost lines.",
     tags = { "disenchant", "de", "disenchant results", "dust", "essence", "shard", "enchanting", "materials", "odds" } },
-  { id = "stackLine", g = "tip", sec = "Extra lines", title = "Stack price", kind = "switch", def = false, badge = "NEW",
-    get = function() return cfg().tooltipStack == true end,
-    set = function(on) cfg().tooltipStack = on and true or nil end,
-    desc = "Current and Fair for the whole stack: the stack under the pointer, or a full stack where the tooltip names no count.",
-    tags = { "stack", "stack price", "per stack", "full stack", "price per stack", "x20", "bundle", "total" } },
+  { id = "stackLine", g = "tip", sec = "Extra lines", title = "Stack price", kind = "seg", def = "OFF", badge = "NEW",
+    opts = { { key = "OFF", label = "Off" }, { key = "ALWAYS", label = "Always" }, { key = "SHIFT", label = "Shift" }, { key = "CTRL", label = "Ctrl" }, { key = "ALT", label = "Alt" } },
+    get = function()
+      local v = cfg().tooltipStack
+      if v == true then return "ALWAYS" end
+      return (v == "SHIFT" or v == "CTRL" or v == "ALT") and v or "OFF"
+    end,
+    set = function(k)
+      if k == "ALWAYS" then cfg().tooltipStack = true
+      elseif k == "SHIFT" or k == "CTRL" or k == "ALT" then cfg().tooltipStack = k
+      else cfg().tooltipStack = nil end
+    end,
+    desc = "Current and Fair for the whole stack: the stack under the pointer, or a full stack where the tooltip names no count. With Vendor price on, the merchant's price for that stack too. Always, or with a key only while you hold it over an item.",
+    tags = { "stack", "stack price", "per stack", "full stack", "price per stack", "x20", "bundle", "total",
+      "modifier", "hold shift", "hold key", "shift", "ctrl", "alt" } },
+  { id = "stackBags", g = "tip", sec = "Extra lines", title = "Stack price counts", kind = "seg", def = "STACK", badge = "NEW",
+    opts = { { key = "STACK", label = "This stack" }, { key = "BAGS", label = "All in bags" } },
+    get = function() return cfg().tooltipStackBags == true and "BAGS" or "STACK" end,
+    set = function(k) cfg().tooltipStackBags = (k == "BAGS") and true or nil end,
+    desc = "What the stack lines of Stack price add up: the stack under the pointer, or everything your bags hold of the item. With one or none in your bags the stack counts.",
+    tags = { "stack", "stack price", "bags", "inventory", "all stacks", "total", "how many", "owned", "count" } },
+  { id = "stackHide", g = "tip", sec = "Extra lines", title = "Stack price: key hides", kind = "switch", def = false, badge = "NEW",
+    get = function() return cfg().tooltipStackHide == true end,
+    set = function(on) cfg().tooltipStackHide = on and true or nil end,
+    desc = "Turns the key of Stack price around: the stack lines show all the time and go while you hold Shift, Ctrl or Alt. Does nothing with Off or Always.",
+    tags = { "stack", "stack price", "hide stack", "hide on key", "invert", "reverse", "vice versa",
+      "modifier", "hold shift", "hold key", "shift", "ctrl", "alt" } },
   { id = "vendorLine", g = "tip", sec = "Extra lines", title = "Vendor price", kind = "switch", def = false,
     get = function() return cfg().tooltipVendor == true end,
     set = function(on) cfg().tooltipVendor = on and true or nil end,
     desc = "What a merchant pays for one, next to what the auction house leaves after its cut - amber when vendoring pays as much or more.",
     tags = { "vendor", "vendor price", "sell price", "merchant", "npc", "vendoring", "sell to vendor", "junk", "grey items" } },
+  { id = "tsmLines", g = "tip", sec = "Extra lines", title = "TSM values", kind = "switch", def = false, badge = "NEW",
+    hidden = function() return not (M.TSMLoaded and M.TSMLoaded()) end,
+    get = function() return cfg().tooltipTSM == true end,
+    set = function(on) cfg().tooltipTSM = on and true or nil end,
+    desc = "What TradeSkillMaster holds for the item: min buyout, market value, region market value, region sale rate and sold per day. Read from TSM while the tooltip shows and marked TSM - never stored, shared or uploaded.",
+    tags = { "tsm", "tradeskillmaster", "trade skill master", "region", "region market value", "sale rate", "sold per day", "min buyout", "market value", "dbmarket" } },
 
   { id = "coinIcons", g = "tip", sec = "Item tooltip", title = "Coin icons", kind = "switch", def = false,
     get = function() return cfg().coinIcons == true end,
@@ -1143,6 +1171,7 @@ local PREVIEW = {
   { "|cff5CD178Current  12g 34s|r",                 "Fair (~52%)  10g 50s", key = "price" },
   { "Stack x20  246g 80s",                          "Fair  210g", key = "stack" },
   { "Vendor  6s",                                   "AH after cut  11g 72s", key = "vendor" },
+  { "Vendor x20  1g 20s",                           "AH after cut  234g 46s", key = "vendorStack" },
   { "Craft  |cffFDCC619g 40s|r  |cff5CD178+24%|r",  "|cff9E8CFAfair 9g 10s|r  |cff5CD178+20%|r", key = "craft" },
   { "Sells  ~6.0/day \194\183 Steady",               "Quick-sell  9g 80s", key = "sells" },
   { "In AH now:  14",                               "Avg in AH:  11", key = "supply" },
@@ -1170,7 +1199,9 @@ local function buildPreview(r)
     local craft = c.tooltipCraft ~= false and (not M.CraftingOn or M.CraftingOn())
     local coins = M.CoinIconsOn and M.CoinIconsOn()
     -- the same rule as Tooltip.lua: the market lines by mode, the extra lines by their own switch
-    local on = { stack = c.tooltipStack == true, vendor = c.tooltipVendor == true, craft = craft }
+    local sv = c.tooltipStack
+    local on = { stack = sv == true or sv == "SHIFT" or sv == "CTRL" or sv == "ALT", vendor = c.tooltipVendor == true, craft = craft }
+    on.vendorStack = on.stack and on.vendor
     for _, k in ipairs(M.TIP_LINES or {}) do on[k] = M.TipLineOn and M.TipLineOn(k) or false end
     if mode == "off" then on = {} end
     local any = false

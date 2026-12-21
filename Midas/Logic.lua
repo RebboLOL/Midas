@@ -34,6 +34,25 @@ function M.NameCacheDrop(itemID)
   catCache[itemID] = nil; tradeCache[itemID] = nil
 end
 
+-- Search boxes: a query of several words matches when every word is in the
+-- text, in any order ("goblin fuel" finds Goblin Rocket Fuel). One word is the
+-- plain substring search it always was. Both arguments in lower case.
+local tmQ, tmWords
+function M.TextMatch(text, q)
+  if not q or q == "" then return true end
+  if type(text) ~= "string" then return false end
+  if text:find(q, 1, true) then return true end
+  if q ~= tmQ then
+    tmQ, tmWords = q, {}
+    for w in q:gmatch("%S+") do tmWords[#tmWords + 1] = w end
+  end
+  if #tmWords == 0 then return false end
+  for i = 1, #tmWords do
+    if not text:find(tmWords[i], 1, true) then return false end
+  end
+  return true
+end
+
 function M.ItemName(key)
   key = tostring(key)
   if nameCache[key] then return nameCache[key] end

@@ -252,6 +252,15 @@ function M.CacheMail()
     end
     if next(c.pending) == nil then c.pending, c.pendingTs = nil, nil end
   end
+  -- sold rows: what left the owner list has its mail in this inbox (or was
+  -- taken from it), and so has a row first seen longer ago than the delay
+  c.soldMail = nil
+  if c.sold then
+    for id, s in pairs(c.sold) do
+      if now - (s.ts or 0) >= SALE_MAIL_DELAY then c.sold[id] = nil end
+    end
+    if next(c.sold) == nil then c.sold = nil end
+  end
   -- the same holds for an owner list read longer ago than the longest listing
   -- runs: every auction on it has ended, and its gold or its item is in this
   -- inbox (or was taken from it). Kept, it counts a returned item a second
@@ -331,13 +340,72 @@ end
 -- mailbox visit of that character.
 local PENDING_REGAIN = 600
 
-local function notePending(c, au)
-  local old = c.auctions
-  if not old then return end
+-- take q units (with their share of the gold) out of t[id]; returns the units taken
+local function shrink(t, id, q)
+  local e = t and t[id]
+  if not e or (e.qty or 0) <= 0 or (q or 0) <= 0 then return 0 end
+  local take = math.min(q, e.qty)
+  e.gold = math.max(0, (e.gold or 0) - math.floor((e.gold or 0) * take / e.qty + 0.5))
+  e.qty = e.qty - take
+  if e.inMail and e.inMail > e.qty then e.inMail = (e.qty > 0) and e.qty or nil end
+  if e.qty <= 0 then t[id] = nil end
+  return take
+end
+
+-- Sold rows: a sold auction stays on the owner list ("Sold - incoming amount")
+-- until its mail goes out. That gold is certain, so it is read as what it is
+-- instead of going through the pending bridge:
+-- * c.sold[id]     = { qty, gold, ts }  rows on the list right now (gold = the
+--                    amount the list shows, before the cut);
+-- * c.soldMail[id] = rows that left the list again: their mail is delivered and
+--                    counts here until the mailbox visit (M.CacheMail).
+-- A row that comes back within the regain window was never gone (partial read).
+-- Returns per item the units that are newly sold, for notePending.
+local function noteSold(c, sold)
+  local old, now, gain = c.sold or {}, time(), {}
+  for id, s in pairs(sold) do
+    local o = old[id]
+    local g = s.qty - ((o and o.qty) or 0)
+    if g > 0 then
+      local m = c.soldMail and c.soldMail[id]
+      if m and now - (m.ts or 0) <= PENDING_REGAIN then g = g - shrink(c.soldMail, id, g) end
+    end
+    if g > 0 then gain[id] = g end
+    s.ts = (g > 0 or not (o and o.ts)) and now or o.ts
+  end
+  for id, o in pairs(old) do
+    local lost = (o.qty or 0) - ((sold[id] and sold[id].qty) or 0)
+    if lost > 0 and (o.qty or 0) > 0 then
+      c.soldMail = c.soldMail or {}
+      local m = c.soldMail[id]
+      if not m then m = { qty = 0, gold = 0 }; c.soldMail[id] = m end
+      m.qty = m.qty + lost
+      m.gold = m.gold + math.floor((o.gold or 0) * lost / o.qty + 0.5)
+      m.ts = now
+    end
+  end
+  c.sold = (next(sold) ~= nil) and sold or nil
+  if c.soldMail and next(c.soldMail) == nil then c.soldMail = nil end
+  return gain
+end
+
+local function notePending(c, au, soldGain)
+  local old = c.auctions or {}
   local now = time()
+  -- units that moved from active to sold are on the list as sold rows, not in
+  -- the bridge; sold rows that explain no such move settle what the bridge
+  -- still holds of that item (a listing booked as pending before it showed
+  -- as sold)
+  local toSold = {}
+  for id, g in pairs(soldGain or {}) do
+    local a = old[id]
+    local lost = a and math.max(0, (a.qty or 0) - ((au[id] and au[id].qty) or 0)) or 0
+    toSold[id] = math.min(lost, g)
+    if g > toSold[id] and c.pending then shrink(c.pending, id, g - toSold[id]) end
+  end
   for id, a in pairs(old) do
     local nq = (au[id] and au[id].qty) or 0
-    local lost = (a.qty or 0) - nq
+    local lost = (a.qty or 0) - nq - (toSold[id] or 0)
     if lost > 0 and (a.qty or 0) > 0 and (a.gold or 0) > 0 then
       c.pending = c.pending or {}
       local p = c.pending[id]
@@ -372,6 +440,15 @@ end
 function M.AuctionSettled(id, count, kind)
   local c = CharCache(); if not c then return end
   local q = count or 1
+  -- a sale's mail settles sold rows first: those whose mail is out, then
+  -- those still on the list
+  if kind ~= "returned" and kind ~= "cancelled" then
+    q = q - shrink(c.soldMail, id, q)
+    q = q - shrink(c.sold, id, q)
+    if c.soldMail and next(c.soldMail) == nil then c.soldMail = nil end
+    if c.sold and next(c.sold) == nil then c.sold = nil end
+    if q <= 0 then return end
+  end
   -- pending units left the owner list first, so the mail settles them first
   local p = c.pending and c.pending[id]
   if p and (p.qty or 0) > 0 and q > 0 then
@@ -398,11 +475,19 @@ end
 local function cacheAuctionsModern(c)
   local AH = C_AuctionHouse
   local n = AH.GetNumOwnedAuctions() or 0
-  local au = {}
+  local au, sold = {}, {}
   for i = 1, n do
     local info = AH.GetOwnedAuctionInfo(i)
     local id = info and info.itemKey and info.itemKey.itemID
-    if id and info.status == 0 then                     -- 0 = active, 1 = sold (money pending)
+    if id and info.status == 1 then                     -- sold, money pending: the amount is the row's total
+      local amt = (info.buyoutAmount and info.buyoutAmount > 0 and info.buyoutAmount)
+               or (info.bidAmount and info.bidAmount > 0 and info.bidAmount) or 0
+      if amt > 0 then
+        local s = sold[id]; if not s then s = { qty = 0, gold = 0 }; sold[id] = s end
+        s.qty = s.qty + (info.quantity or 1)
+        s.gold = s.gold + amt
+      end
+    elseif id and info.status == 0 then                 -- 0 = active
       local count = info.quantity or 1
       local buyout = (info.buyoutAmount and info.buyoutAmount > 0) and rowTotal(id, info.buyoutAmount, count) or nil
       local price = buyout
@@ -424,7 +509,7 @@ local function cacheAuctionsModern(c)
       end
     end
   end
-  notePending(c, au)
+  notePending(c, au, noteSold(c, sold))
   c.auctions = au
   c.auctionsTs = time()
   M.Fire("DATA_CHANGED", "inventory")   -- YOUR-ASK clusters + net worth read this
@@ -438,12 +523,19 @@ function M.CacheAuctions()
   if M.ScanFromNeutralAH and M.ScanFromNeutralAH() then return end
   if M.MODERN_AH then return cacheAuctionsModern(c) end
   local n = (GetNumAuctionItems and GetNumAuctionItems("owner")) or 0
-  local au = {}
+  local au, sold = {}, {}
   for i = 1, n do
-    local _, _, count, _, _, _, _, minBid, _, buyout, _, _, _, _, _, saleStatus, itemID = GetAuctionItemInfo("owner", i)
+    local _, _, count, _, _, _, _, minBid, _, buyout, bidAmount, _, _, _, _, saleStatus, itemID = GetAuctionItemInfo("owner", i)
     local link = GetAuctionItemLink and GetAuctionItemLink("owner", i)
     local id = (link and tonumber(link:match("item:(%d+)"))) or itemID
-    if id and (saleStatus == nil or saleStatus == 0) then   -- 0 = still active
+    if id and saleStatus == 1 then                          -- sold, money pending
+      local amt = (bidAmount and bidAmount > 0 and bidAmount) or (buyout and buyout > 0 and buyout) or 0
+      if amt > 0 then
+        local s = sold[id]; if not s then s = { qty = 0, gold = 0 }; sold[id] = s end
+        s.qty = s.qty + (count or 1)
+        s.gold = s.gold + amt
+      end
+    elseif id and (saleStatus == nil or saleStatus == 0) then   -- 0 = still active
       count = count or 1
       local price = (buyout and buyout > 0 and buyout) or (minBid and minBid > 0 and minBid) or 0
       if price <= 0 and M.ItemValue then price = M.ItemValue(id) * count end
@@ -463,7 +555,7 @@ function M.CacheAuctions()
       end
     end
   end
-  notePending(c, au)
+  notePending(c, au, noteSold(c, sold))
   c.auctions = au
   c.auctionsTs = time()
   M.Fire("DATA_CHANGED", "inventory")   -- YOUR-ASK clusters + net worth read this
@@ -580,10 +672,40 @@ end
 if M.MODERN_AH then
   M.SafeRegister(ev, "OWNED_AUCTIONS_UPDATED")
   M.SafeRegister(ev, "AUCTION_HOUSE_SHOW")
+  M.SafeRegister(ev, "AUCTION_HOUSE_AUCTION_CREATED")
+  M.SafeRegister(ev, "AUCTION_CANCELED")
+  M.SafeRegister(ev, "CHAT_MSG_SYSTEM")
 else
   M.SafeRegister(ev, "AUCTION_OWNED_LIST_UPDATE")
 end
-ev:SetScript("OnEvent", function(_, event)
+
+-- Modern client: the owned list is only sent on request. A post, a cancel or
+-- a sale while the auction house is open changes it, so it is asked for again
+-- - one request for a burst, and at most one per 30 s while a background
+-- search (Live Snipe) is running, whose queries go first.
+local ownedAt, ownedWait = 0, false
+local function requeryOwned()
+  ownedWait = false
+  if not (M.AHOpen and C_AuctionHouse and C_AuctionHouse.QueryOwnedAuctions) then return end
+  ownedAt = GetTime()
+  pcall(C_AuctionHouse.QueryOwnedAuctions, {})
+end
+local function ownedChanged()
+  if ownedWait or not M.AHOpen then return end
+  local busy = M.BackgroundBusy and M.BackgroundBusy()
+  ownedWait = true
+  C_Timer.After(math.max(2, (busy and 30 or 0) - (GetTime() - ownedAt)), requeryOwned)
+end
+local SOLD_MSG = ERR_AUCTION_SOLD_S
+  and ("^" .. ERR_AUCTION_SOLD_S:gsub("[%(%)%.%+%-%*%?%[%]%^%$]", "%%%0"):gsub("%%s", ".+") .. "$")
+
+ev:SetScript("OnEvent", function(_, event, msg)
+  if event == "AUCTION_HOUSE_AUCTION_CREATED" or event == "AUCTION_CANCELED" then
+    return ownedChanged()
+  elseif event == "CHAT_MSG_SYSTEM" then
+    if SOLD_MSG and M.AHOpen and type(msg) == "string" and msg:find(SOLD_MSG) then ownedChanged() end
+    return
+  end
   if event == "BANKFRAME_OPENED" then
     bankOpen = true
     debounce("bank", cacheBankIfOpen, 0.3)

@@ -1955,7 +1955,7 @@ local function fillResults()
   local Rx, hits = M.Recipes(), {}
   for _, id in ipairs(candidates()) do
     local nm = nameOf(id)
-    if nm:lower():find(q, 1, true) then hits[#hits + 1] = { id = id, nm = nm, craft = Rx.byItem[id] ~= nil } end
+    if M.TextMatch(nm:lower(), q) then hits[#hits + 1] = { id = id, nm = nm, craft = Rx.byItem[id] ~= nil } end
   end
   table.sort(hits, function(a, b)
     if a.craft ~= b.craft then return a.craft end
@@ -3166,7 +3166,7 @@ function M.CraftSlash(arg)
     end
     if not id then
       for _, cid in ipairs(candidates()) do
-        if nameOf(cid):lower():find(q, 1, true) then id = cid; break end
+        if M.TextMatch(nameOf(cid):lower(), q) then id = cid; break end
       end
     end
     if not id then M.Print("No recipe item or material called \"" .. arg .. "\".") return end
