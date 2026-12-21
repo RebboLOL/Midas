@@ -2,7 +2,7 @@
 ## Title: Midas |cffE8B44AAH|r - Live Snipe
 ## Notes: Live Snipe module of Midas (WoW Forever): watches one item at the auction house against your limits. Switched off until you switch it on. Needs Midas.
 ## Author: Rebo
-## Version: 1.4.6
+## Version: 1.4.7
 ## Dependencies: Midas
 ## OptionalDeps: Midas_UI
 ## SavedVariables: MidasSnipeDB

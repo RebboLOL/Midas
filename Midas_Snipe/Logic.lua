@@ -112,7 +112,10 @@ end
 -- Post only while nobody else is below the sell limit: one copper under the
 -- cheapest other offer, never under the limit. An empty market takes the
 -- higher of the limit and the item's Fair price.
-function L.PlanSell(low, sellMin, have, fair)
+-- That holds for typed limits and for automatic ones alike: what stands
+-- cheaper in front has to be bought up first.
+-- lot: the units one post may hold at most (nil = everything in the bags).
+function L.PlanSell(low, sellMin, have, fair, lot)
   if not (sellMin and sellMin > 0 and have and have > 0) then return nil end
   local price
   if low then
@@ -121,7 +124,45 @@ function L.PlanSell(low, sellMin, have, fair)
   else
     price = max(sellMin, floor(tonumber(fair) or 0))
   end
-  return { kind = "sell", qty = have, price = price }
+  lot = tonumber(lot)
+  local qty = (lot and lot >= 1) and min(have, floor(lot)) or have
+  return { kind = "sell", qty = qty, price = price }
+end
+
+-- the player's own units in the list (rows of an item list count one each)
+function L.OwnListed(rows, commodity)
+  local n = 0
+  for _, r in ipairs(rows or {}) do
+    if commodity then
+      n = n + max(0, min(tonumber(r.own) or 0, r.qty or 0))
+    elseif r.own then
+      n = n + 1
+    end
+  end
+  return n
+end
+
+-- The sell limit dragged in an offer book. prices: the unit prices of the
+-- offers shown, cheapest first; n: how many of them lie above the place the
+-- limit was dropped at. It lands one copper under the offer that follows
+-- (below the last offer: one copper above it), and never at or below the buy
+-- limit. -> the new sell limit, or nil where it cannot go
+function L.DropSell(prices, n, buyMax)
+  local count = #prices
+  if count == 0 then return nil end
+  n = max(0, min(count, floor(tonumber(n) or 0)))
+  local at
+  if n >= count then
+    at = prices[count] + 1
+  else
+    local nxt = prices[n + 1]
+    -- offers at one price stay together: the limit goes before the first
+    while n > 0 and prices[n] >= nxt do n = n - 1 end
+    at = nxt - 1
+    if n > 0 and at <= prices[n] then at = nxt end
+  end
+  if at <= 0 or at <= (tonumber(buyMax) or 0) then return nil end
+  return at
 end
 
 -- ===== finding bait ==========================================================
@@ -229,8 +270,111 @@ function L.BaitFromLow(low, listed, base, ratio, minListed, minRef)
            score = baitScore(base, low, listed) }
 end
 
+-- ===== automatic limits ======================================================
+-- The limits of an item on Auto come from its market instead of from typing:
+-- the buy limit lies a share below the normal price, the sell limit at the
+-- price the market sells at. Both follow the market as it moves.
+--
+-- the rows of a list as a price ladder: { price, qty, own } per unit price,
+-- cheapest first. A row of an item list counts as one unit, as it does for
+-- buying.
+function L.Levels(rows, commodity)
+  local out = {}
+  for _, r in ipairs(rows or {}) do
+    local p = commodity and r.price or r.amount
+    if type(p) == "number" and p > 0 then
+      if commodity then
+        out[#out + 1] = { price = p, qty = r.qty or 0, own = r.own or 0 }
+      else
+        out[#out + 1] = { price = p, qty = 1, own = r.own and 1 or 0 }
+      end
+    end
+  end
+  table.sort(out, function(a, b) return a.price < b.price end)
+  local merged = {}
+  for _, l in ipairs(out) do
+    local last = merged[#merged]
+    if last and last.price == l.price then
+      last.qty, last.own = last.qty + l.qty, last.own + l.own
+    else
+      merged[#merged + 1] = l
+    end
+  end
+  return merged
+end
+
+L.AUTO_WALL = 0.10      -- a sell wall: one price holding this share of the units listed
+L.AUTO_WALL_MIN = 5     -- and at least this many units
+
+-- levels: L.Levels of the item's list.
+-- o = { pct, base, sell, fair, ref, dt, trail, minUnits }
+--   pct      how far below the normal price the buy limit lies (percent)
+--   base     "market": the market's level, the price half of the listed units
+--            are at or below (a few cheap units do not move it); "fair": Fair
+--   sell     "wall": one copper under the first price that holds a large share
+--            of the units; "low": one copper under the cheapest regular offer;
+--            "off": no sell limit
+--   fair     the item's Fair price, if known
+--   ref      the normal price the limits stood on so far (nil = first look)
+--   dt/trail seconds since then, and the seconds the limits take to follow a
+--            market that moved: a jump of the market is a chance first
+--   minUnits a market with fewer units of others names no level of its own
+--            (Fair serves, or the price kept so far)
+-- -> { ref, from, buy, sell, past, wall, regular, level, listed }
+--    from = "market" | "fair" | nil (nothing to go by yet: no limits)
+--    past = the sell limit is the wall (the post still waits until the
+--           cheaper offers in front of it are gone)
+function L.AutoLimits(levels, o)
+  o = o or {}
+  local pct = max(1, min(90, tonumber(o.pct) or 30))
+  local level, total, sorted = L.LadderRef(levels or {})
+  local fair = (type(o.fair) == "number" and o.fair > 0) and o.fair or nil
+  local thin = not level or total < (o.minUnits or 0)
+  local raw, from
+  if o.base == "fair" and fair then raw, from = fair, "fair" end
+  if not raw and not thin then raw, from = level, "market" end
+  if not raw and fair then raw, from = fair, "fair" end
+  local ref = (type(o.ref) == "number" and o.ref > 0) and o.ref or nil
+  if raw then
+    if not ref then
+      ref = raw
+    else
+      local k = min(1, max(0, (tonumber(o.dt) or 0) / (o.trail or 60)))
+      ref = ref + (raw - ref) * k
+    end
+  end
+  local out = { ref = ref, from = from, level = level, listed = total }
+  if not ref then return out end
+  local buy = floor(ref * (100 - pct) / 100)
+  if buy <= 0 then return out end
+  out.buy = buy
+  -- the offers above the buy limit: the cheapest of them, and the first wall
+  local need = max(L.AUTO_WALL_MIN, total * L.AUTO_WALL)
+  local regular, wall
+  for _, l in ipairs(sorted) do
+    local n = foreignUnits(l)
+    if n > 0 and l.price > buy then
+      regular = regular or l.price
+      if n >= need then wall = l.price; break end
+    end
+  end
+  out.regular, out.wall = regular, wall
+  if o.sell == "off" then return out end
+  local target = (o.sell ~= "low" and wall) or regular
+  -- an empty market sells at the normal price
+  local sell = target and (target - 1) or floor(ref)
+  -- never at a loss: what is left of the price after the cut is above the buy limit
+  local least = floor((buy + 1) / (1 - L.CUT)) + 1
+  if sell < least then sell = least end
+  out.sell = sell
+  out.past = (o.sell ~= "low" and wall ~= nil) or nil
+  return out
+end
+
 -- ===== the decision ==========================================================
--- c = { commodity, rows, buyMax, sellMin, funds, have, canSell, fair }
+-- c = { commodity, rows, buyMax, sellMin, funds, have, canSell, fair, lot }
+--   lot: units per post (nil = everything). With a lot, the next one waits
+--        until the player's own offer is sold: wait.listed = units still up.
 -- -> { kind = "buy" | "sell" | "wait", ... }; buying comes first.
 function L.Decide(c)
   local rows = c.rows or {}
@@ -243,7 +387,12 @@ function L.Decide(c)
   if buy then return buy end
   local low = L.LowestForeign(rows, c.commodity)
   if c.canSell then
-    local sell = L.PlanSell(low, c.sellMin, c.have, c.fair)
+    local sell = L.PlanSell(low, c.sellMin, c.have, c.fair, c.lot)
+    local lot = tonumber(c.lot)
+    local mine = (sell and lot and lot >= 1) and L.OwnListed(rows, c.commodity) or 0
+    if sell and mine > 0 then
+      return { kind = "wait", low = low, listed = mine }
+    end
     if sell then sell.low = low; return sell end
   end
   local wait = { kind = "wait", low = low }

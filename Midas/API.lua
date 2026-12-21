@@ -97,6 +97,17 @@
 --       current / fair prices, each bought or made; either may be nil); complete = false when
 --       a material had no price (then now/fair are lower bounds); spellID/yield = the recipe
 --       behind `now` (behind `fair` when now is nil); yield = average items per craft
+--   MidasAPI.GetDisenchantValue(item) -> table | nil   what disenchanting ONE of the item is worth
+--                                        (weapons and armor, uncommon to epic; Has("disenchant")):
+--       { now, fair, complete, vendor, best, quality, ilvl, results = {{item, chance, lo, hi, now, fair}...} }
+--       now/fair = copper, the expected value of the materials at current / fair prices
+--       (nil when nothing is priced); complete = false when a material had no price (then
+--       now/fair are lower bounds); vendor = what a merchant pays for the item (0 = nothing);
+--       best = "disenchant" | "sell" | "vendor", the most of the three (an AH sale counts after
+--       the cut); results = the materials, most likely first: item = itemKey of the material,
+--       chance 0..1, lo/hi = how many, now/fair = copper per unit (nil = no price); the odds
+--       are the known table of the game mechanic, approximate. nil when the item cannot be
+--       disenchanted or the client has not loaded its item info yet (ask again later)
 --   MidasAPI.GetServerHistory(item, days?) -> array | nil  the server's daily prices
 --                                        (midasmarket.app, Midas Companion), this market,
 --                                        ascending {day, time, low, qty}; `days` caps to the
@@ -188,7 +199,8 @@
 --           search.background (BackgroundSearch, since Midas 1.4.2, modern AH only)
 --       v5: modules.pages (RegisterModule: itemPages, a module's own chips on the
 --           link bars of an item; with the window MidasAPI.UI.API_VERSION = 2:
---           OpenItem, ItemPages, LinkBar)
+--           OpenItem, ItemPages, LinkBar);
+--           disenchant (GetDisenchantValue, since Midas 1.4.7)
 --
 --   MidasAPI.RegisterModule(desc) -> true | false, err, field
 --     A module of another addon: its own tab, a tile on the Start page,
@@ -367,6 +379,7 @@ local FEATURES = {
   modules = true,
   tiles = true,
   ["modules.pages"] = true,
+  disenchant = true,
 }
 
 -- Background searches ----------------------------------------------------------
@@ -810,6 +823,36 @@ function API.GetCraftCost(item)
     now = now, fair = fair, complete = cc.complete == true,
     spellID = rec and tonumber(rec.spell) or nil,
     yield = rec and tonumber(rec.yield) or nil,
+  }
+end
+
+-- Disenchanting -----------------------------------------------------------------
+-- a copy of M.DisenchantValue: materials by itemKey, prices as integer copper
+function API.GetDisenchantValue(item)
+  local key = keyV2(item)
+  if not (key and M.DisenchantValue) then return nil end
+  local id = tonumber(key) or tonumber(key:match("^gr?:(%d+)"))
+  if not id then return nil end
+  local ok, dv = pcall(M.DisenchantValue, id)
+  if not (ok and type(dv) == "table") then return nil end
+  local results = {}
+  if type(dv.results) == "table" then
+    for _, r in ipairs(dv.results) do
+      local rid = type(r) == "table" and tonumber(r.id)
+      if rid and rid > 0 then
+        results[#results + 1] = {
+          item = tostring(math.floor(rid)), chance = tonumber(r.chance) or 0,
+          lo = tonumber(r.lo) or 0, hi = tonumber(r.hi) or 0, now = price(r.now), fair = price(r.fair),
+        }
+      end
+    end
+  end
+  local best = dv.best
+  if best ~= "disenchant" and best ~= "sell" and best ~= "vendor" then best = nil end
+  return {
+    now = price(dv.now), fair = price(dv.fair), complete = dv.complete == true,
+    vendor = math.max(0, math.floor((tonumber(dv.vendor) or 0) + 0.5)), best = best,
+    quality = tonumber(dv.quality), ilvl = tonumber(dv.ilvl), results = results,
   }
 end
 

@@ -17,7 +17,7 @@ Questions, bug reports and feature ideas: **[Midas Discord](https://discord.gg/C
 Midas detects the client by its auction-house API, so the same download runs on both.
 
 ## Installation
-Midas comes in one download with five folders that belong together:
+Midas comes in one download with six folders that belong together:
 - `Midas` – scans and prices: the Midas Scan button at the auction house, the slash commands,
   the price recording, the community sync, the Datalink and `MidasAPI`.
 - `Midas_UI` – the window: its tabs, charts, Settings and Help, plus the item tooltip lines,
@@ -26,8 +26,10 @@ Midas comes in one download with five folders that belong together:
 - `Midas_Crafting` – the Crafting tab and the craft tree.
 - `Midas_Snipe` – the Live Snipe module (WoW Forever), switched off until you switch it on
   (see "Live Snipe" below).
+- `Midas_Shop` – the Shopping Lists module: lists with a price limit per item and Disenchant deals
+  (see "Shopping Lists" below).
 
-The CurseForge app installs all five. By hand, copy all five folders into `Interface\AddOns`
+The CurseForge app installs all six. By hand, copy all six folders into `Interface\AddOns`
 (files an older version left in the `Midas` folder can stay – they are not loaded). Enable them on
 the character screen (tick "Load out of date AddOns" if needed). **After an update restart the game
 once** – `/reload` does not load new folders or files.
@@ -38,8 +40,8 @@ Don't want a part? Switch its folder off in the addon list:
   the button for dragging, `/midas scanbtn off` hides it. `Midas_Ledger` and `Midas_Crafting` need
   the window and stay off without it.
 - Without `Midas_Ledger` or `Midas_Crafting` only that tab is missing – the data is still recorded.
-- Without `Midas_Snipe` only Live Snipe is missing. It is a module on the public interface
-  (`MidasAPI.RegisterModule`) with saved data of its own.
+- Without `Midas_Snipe` only Live Snipe is missing, without `Midas_Shop` only the Shopping tab. Both
+  are modules on the public interface (`MidasAPI.RegisterModule`) with saved data of their own.
 
 All folders must carry the same version. A folder of another version stays off, and Midas 1.4.0 or
 later says so in chat.
@@ -318,7 +320,9 @@ price alerts.
 
 At the auction house the picked item's **price chart** docks next to the offer-book dock, drawn like the
 big chart on a timeframe of its own (1W by default); the Chart and Book buttons in the two headers and
-**Settings > Auction house > Docked helpers** switch either dock on or off.
+**Settings > Auction house > Docked helpers** switch either dock on or off. **Move the docked helpers**
+in the same place unlocks offer book, price chart and sell helper: drag one to a place of its own, pull
+its corner for another size and switch the option off to lock it there; Reset docks them again.
 
 **Repair a price spike** (Settings > Advanced, or *Repair a price spike* in the item menu): when a
 market was bought out, a few scans can sit far above the real price and squash the 1W chart. Pick the
@@ -551,6 +555,18 @@ when you stop it or close the auction house; a search of your own only makes it 
 such press while a snipe runs. The module's own searches leave the offer book and the price chart on the
 item you picked.
 
+With **Auto** (a button on the dock and on every terminal) the module sets the two limits of an item itself
+and keeps them moving with the market: Buy to a share below the item's normal price - the market level or
+Fair - and Sell from just under the first sell wall or the cheapest regular offer. Settings > Live Snipe
+picks the share and the rules. SELL arms once nobody else stands below Sell from - the cheaper offers in
+front are bought up first. Typing a limit switches Auto off for that item. Auto only sets limits:
+every purchase and every post is still your press.
+
+**Post qty** (on the dock and on every terminal) is how many units one press on SELL posts; empty posts
+everything in your bags. With a number set, the next lot is offered only when your last post is sold.
+In the offer book of a running terminal the **SELL FROM** line can be dragged with the mouse: dropped
+between two offers, the sell limit goes one copper under the offer below it.
+
 Up to twelve items run at once. The Live Snipe tab shows them as a board of **terminals**: one tile per
 item with its limits, its cheapest offers and its state, **Add open item**, **Start all** and **Stop
 all**. Beside the tiles stand your gold and budget, your bags, the finder and a live log; only terminals
@@ -568,6 +584,26 @@ snipes go first; a click puts the item on the dock and opens it in the auction h
 what your presses bought and posted, per realm and faction. The x of the dock hides it until your next visit, `/midas snipe`
 shows or hides it, `/midas snipe off` switches the module off again. On Classic Era and Anniversary
 (classic auction house) the module stays inactive.
+
+## Shopping Lists
+Shopping Lists is a module that ships with Midas in a folder of its own (`Midas_Shop`) and adds the
+**Shopping** tab. Until you open that tab it does nothing: a scan computes nothing for it, and it does
+not listen to the auction house's searches before your first **Check now**.
+
+A shopping list holds the items you want to buy, each with a **price limit** of your own or, left empty,
+Midas' Fair price, and an amount if you like. The tab shows the newest price Midas knows for each item,
+how far it is from your limit and how old that price is; what is at or below its limit stands on top in
+green. Add an item from its item menu (**Add to shopping list**), by its ID or a shift-clicked link in the
+field of the tab, or with `/midas shop-add`. Up to 20 lists of 200 items each.
+
+**Disenchant deals** is a list that fills itself from your last full scan: weapons and armor whose cheapest
+price is below what disenchanting them is worth - the materials at today's prices after the 5% auction
+house cut - with profit and margin. **Settings > Shopping Lists** sets the minimum profit and margin, the
+qualities and the most to pay. **Check now** asks the auction house for the items of a normal list once,
+one after another, and shows the price of right now; weapons and armor keep their scan prices, your own
+searches go first. The module finds and sorts, it never buys: a click on an item opens it in the auction
+house window, and buying it is your own click there. On the classic auction house the prices come from
+your scans.
 
 ## Trading history & sellability
 The **Trades** tab needs no setup beyond **collecting your auction-house mail**. Whenever your mailbox is open,
@@ -647,6 +683,10 @@ a full **item link**, or a raw archive key (`gr:...` for suffixed gear).
 - `MidasAPI.GetWatchlist()` / `IsWatched(item)` – your watchlist with its groups;
   `GetAlerts()` – your price alerts on this realm.
 - `MidasAPI.GetCraftCost(item)` – what one unit costs to make `{now, fair, complete, spellID, yield}`.
+- `MidasAPI.GetDisenchantValue(item)` – what disenchanting one of the item is worth
+  `{now, fair, complete, vendor, best, quality, ilvl, results}` (weapons and armor, uncommon to epic;
+  `results` = the materials, most likely first, `{item, chance, lo, hi, now, fair}`); nil when the item
+  cannot be disenchanted or its item info is not loaded yet. `Has("disenchant")`, since Midas 1.4.7.
 - `MidasAPI.GetDepth(item)` – the offer book (sell-side depth) of the newest scan `{ts, units, auctions, levels}`;
   `GetDepthSnapshot()` returns it for every item plus the market (client, region, realm, faction, ruleset).
 - `MidasAPI.GetLastScanRows()` – the rows of the newest price scan `{ts, depth = false, market, items = {[itemID] = {low, qty}}}`;
@@ -661,7 +701,8 @@ a full **item link**, or a raw archive key (`gr:...` for suffixed gear).
   `scan.request`, `events.scan`, `events.alert`, `events.trade`, `events.ah`, `events.server`,
   `modules` and `modules.ui` (only while the Midas window is loaded), `tiles` (API version 4: a
   module's tile on the Start page), `search.background` (since Midas 1.4.2, on clients with item
-  searches), `modules.pages` (API version 5: a module's pages of an item); unknown names return `false`.
+  searches), `modules.pages` (API version 5: a module's pages of an item), `disenchant` (since Midas 1.4.7);
+  unknown names return `false`.
 - `MidasAPI.BackgroundSearch(itemID)` – call it right before your own
   `C_AuctionHouse.SendSearchQuery` for that item: the answer still becomes the item's live price, but
   the offer book and the price chart at the auction house keep the item the player picked. It covers

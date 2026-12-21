@@ -1,5 +1,22 @@
 # Midas – Changelog
 
+## 1.4.7 – 2026-12-21
+- **Auction house: move the docked helpers.** Settings > Auction house > Move the docked helpers unlocks offer book, price chart and sell helper: drag one to a place of its own, pull its corner for another size, then switch the option off to lock it there. Reset docks them to the auction house window again.
+- **Shopping Lists: a new module.**
+  - **Lists with a limit per item.** Up to 20 lists of items you want to buy, each item with a price limit of your own or Midas' Fair; what is at or below its limit now stands on top in green.
+  - **Disenchant deals.** A list that fills itself from your last full scan: weapons and armor below what disenchanting them is worth, with profit and margin. Settings > Shopping Lists sets the conditions.
+  - **Check now.** At the auction house of WoW Forever one click asks for the items of a list once, one after another, and shows the price of right now.
+  - **It finds, you buy.** The module finds and sorts; a click opens the item in the auction house window, and buying it is your own click there.
+- **Live Snipe: more to see and hear.**
+  - **Automatic limits.** The new Auto button on the dock and on every terminal sets Buy to and Sell from by itself: the buy limit a share below the item's normal price (market level or Fair), the sell limit just under the first sell wall or the cheapest regular offer. Both follow the market while the snipe runs, and SELL arms once the cheaper offers in front are gone. Settings > Live Snipe picks the share and the rules; buying and posting stay your press.
+  - **Post in lots.** The new Post qty field on the dock and on every terminal sets how many units one press on SELL posts; the next lot is offered when your last post is sold. Empty posts everything in your bags, as before.
+  - **Drag the sell limit.** In a terminal's offer book the SELL FROM line can be dragged with the mouse: drop it between two offers and the limit goes one copper under the offer below it.
+  - **The lowest price seen.** While a terminal watches, its status line names next to the cheapest offer of now the lowest price it saw since the snipe started.
+  - **Pick the alert sound.** Settings > Live Snipe > Alert sound offers five sounds for the moment BUY or SELL appears; picking one plays it.
+  - **The mouse wheel leaves the windows alone.** With "Mouse wheel presses the button" on, a notch no longer brings the auction house and its docked helpers in front of the Midas window.
+  - **The book stays while it refreshes.** A terminal that asks the auction house again shows its last offers greyed out instead of an empty book.
+- **Modules: the disenchant value of an item.** `MidasAPI.GetDisenchantValue(item)` hands out what disenchanting an item is worth at today's prices, with its results and odds; `MidasAPI.Has("disenchant")` tells whether this Midas has it.
+
 ## 1.4.6 – 2026-12-19
 - **Live Snipe: everything in the window.** The tab now shows your gold and budget, your bags, the finder and the live log beside the terminals, as the full screen does; the budget and the finder are set right there. Only terminals with an item take room, so their offer books get all of it.
 - **Tooltips: more lines on request.**

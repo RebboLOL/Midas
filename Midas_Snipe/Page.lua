@@ -24,15 +24,16 @@ local floor, max, min = math.floor, math.max, math.min
 
 local PAD, GAP, CARD_H = 8, 10, 92
 local TOP = 30                -- the bar with the view switch
-local TILE_W, TILE_H, TILE_TALL = 222, 150, 208   -- a tile's least width and height, and its most
+local TILE_W, TILE_H, TILE_TALL = 222, 172, 230   -- a tile's least width and height, and its most
 local TILE_WIDE = 620                          -- a tile's most width on the full screen
 local TILE_FULL = 400                          -- its most height on the full screen
 local BOOK_MIN, BOOK_MAX = 3, 48               -- offers listed per tile
 local DECK_H = 52                              -- the strip with the one action button
-local BOOK_Y, BOOK_STEP = 89, 12               -- the first offer row, and the rows' pitch
+local BOOK_Y, BOOK_STEP = 111, 12               -- the first offer row, and the rows' pitch
 local BOOK_PRICE, BOOK_SUM = 80, 40            -- the price column and the running total
 local FULL_TOP = 34                            -- the head of the full screen
 local LIMIT_ROW = { label = 54, boxes = { 58, 38, 38 } }
+local LOT_ROW = { label = 54, boxes = { 58 }, qty = true }
 local ITEM_ROWS, FIND_ROWS = 14, 10
 local ROW_H = 20
 local DOT = "  \194\183  "
@@ -120,7 +121,8 @@ local function paintTile(t)
   local mode, big, small = core.face(id)
   if not r then
     local buy, sell = core.limits(id)
-    small = small or ((buy > 0 or sell > 0) and "Ready - press Start." or "Set a limit, then Start.")
+    small = small or (core.auto(id) and "Auto sets the limits - press Start.")
+      or ((buy > 0 or sell > 0) and "Ready - press Start." or "Set a limit, then Start.")
     if not core.ahOpen() then small = "Open the auction house first." end
   end
   -- one line on a tile: the sum of a purchase alone
@@ -134,12 +136,36 @@ local function paintTile(t)
   t.action.big:SetText(big)
   local bw = t.action.big:GetStringWidth()
   t.action.small:SetWidth(max(40, (t.tw or TILE_W) - 16 - 8 - (type(bw) == "number" and bw or 70)))
-  t.action.small:SetText(short(note))
+  note = short(note)
+  -- while watching: next to the price of now the lowest one seen in this run
+  if mode == "wait" and r and r.seen and r.low and r.seen < r.low and note:find("^low ") then
+    local seen = "seen " .. L.Money(r.seen)
+    t.action.small:SetText(note .. ", " .. seen)
+    local w = t.action.small:GetStringWidth()
+    -- a narrow tile: the book above has the price of now, the line keeps the low
+    if type(w) == "number" and w > t.action.small:GetWidth() then note = "lowest " .. seen
+    else note = note .. ", " .. seen end
+  end
+  t.action.small:SetText(note)
   t.strip:SetColorTexture(core.color(STRIP[mode] or "border", mode == "off" and 0 or 1))
   local on = r ~= nil
   if t.on ~= on then
     t.on = on
     t.toggle.text:SetText(on and "Stop" or "Start")
+  end
+  -- Auto: the fields follow the limits the market sets, never the typing
+  local auto = core.auto(id)
+  if t.autoOn ~= auto then
+    t.autoOn = auto
+    t.auto.text:SetTextColor(core.color(auto and "green" or "sub"))
+  end
+  if auto and r and (t.buy.focus or 0) == 0 and (t.sell.focus or 0) == 0 then
+    local buy, sell = core.limits(id)
+    if t.vBuy ~= buy or t.vSell ~= sell then
+      t.vBuy, t.vSell = buy, sell
+      t.buy:Set(buy)
+      t.sell:Set(sell)
+    end
   end
 end
 
@@ -157,6 +183,10 @@ local function fillBook(t)
   local body = t.body
   local r = t.id and core.runOf(t.id)
   local rows = r and r.rows
+  -- while the auction house is asked again, the last answer stays, greyed
+  local stale = false
+  if r and not rows and r.seenRows then rows, stale = r.seenRows, true end
+  local dim = stale and 0.4 or 1
   local n = t.nBook or BOOK_MIN
   local buyAt = r and (r.buyMax or 0) > 0 and r.buyMax or nil
   local sellAt = r and (r.sellMin or 0) > 0 and r.sellMin or nil
@@ -187,6 +217,9 @@ local function fillBook(t)
   local y = -BOOK_Y
   local zone = { buy = {}, sell = {} }
   local cum = 0
+  -- where the offers lie, for dragging the sell limit between them
+  local lay = { prices = {}, ys = {} }
+  local grip = false
 
   local function mark(k, at)
     local m = t.marks[k]
@@ -211,6 +244,13 @@ local function fillBook(t)
     m.sum:SetPoint("TOPRIGHT", -8, y - 1)
     m.sum:SetText(cum > 0 and tostring(cum) or "")
     m.shown = true
+    if k == "sell" and t.grip then
+      t.grip:ClearAllPoints()
+      t.grip:SetPoint("TOPLEFT", body, "TOPLEFT", 2, y + 1)
+      t.grip:SetPoint("TOPRIGHT", body, "TOPRIGHT", -2, y + 1)
+      t.grip:SetHeight(BOOK_STEP)
+      grip = true
+    end
     y = y - BOOK_STEP
   end
   for _, k in ipairs(MARKS) do
@@ -218,6 +258,8 @@ local function fillBook(t)
     m.tint:Hide(); m.line:Hide(); m.name:Hide()
     m.price:SetText(""); m.sum:SetText("")
     m.shown = false
+    m.tint:SetAlpha(dim); m.line:SetAlpha(dim); m.name:SetAlpha(dim)
+    m.price:SetAlpha(dim); m.sum:SetAlpha(dim)
   end
   -- the limits that are due before an offer of this price, the lower one first
   local nextDue = 1
@@ -234,9 +276,12 @@ local function fillBook(t)
   for i, line in ipairs(t.book) do
     local row = i <= shown and rows[i] or nil
     line.ghost:Hide(); line.bar:Hide(); line.own:Hide()
+    line.ghost:SetAlpha(dim); line.bar:SetAlpha(dim); line.own:SetAlpha(dim)
+    line.price:SetAlpha(dim); line.qty:SetAlpha(dim); line.sum:SetAlpha(dim)
     if row then
       local price = priceOf(row)
       marksBefore(price)
+      lay.prices[#lay.prices + 1], lay.ys[#lay.ys + 1] = price, y
       local q = row.qty or 1
       local own
       if r.commodity then own = min(row.own or 0, q) else own = row.own == true and q or 0 end
@@ -287,7 +332,7 @@ local function fillBook(t)
     else
       if i == 1 then
         note = "starts with Start"
-        if r then note = rows and "no offers" or "asking the auction house ..." end
+        if r then note = (rows and not stale) and "no offers" or "asking the auction house ..." end
       end
       line.price:SetText("")
       line.qty:SetText("")
@@ -307,11 +352,112 @@ local function fillBook(t)
       z.edge:SetPoint("TOPLEFT", body, "TOPLEFT", 2, at.top + 1)
       z.edge:SetSize(2, at.top - at.bottom)
       z.edge:Show()
+      z.wash:SetAlpha(dim); z.edge:SetAlpha(dim)
     else
       z.wash:Hide(); z.edge:Hide()
     end
   end
   t.bookNote:SetText(note or "")
+  t.lay = lay
+  t.stale = stale
+  -- a greyed book is not the market of now: the sell limit is not dragged in it
+  if t.grip then t.grip:SetShown(grip and not stale) end
+end
+
+-- ===== dragging the sell limit ===============================================
+-- The SELL FROM row of a running terminal's book can be taken with the mouse
+-- and dropped between two offers: the limit lands one copper under the offer
+-- that follows (Logic.lua L.DropSell). A marker shows the price while the
+-- button is held. It moves a limit like typing does - nothing is posted by it,
+-- and an item on Auto leaves Auto.
+local function cursorIn(body)
+  if not GetCursorPosition then return nil end
+  local _, cy = GetCursorPosition()
+  local top, scale = body:GetTop(), body:GetEffectiveScale()
+  if type(cy) ~= "number" or type(top) ~= "number" then return nil end
+  return cy / ((type(scale) == "number" and scale > 0) and scale or 1) - top
+end
+
+local function dragEnd(t, commit)
+  local d = t.drag
+  t.drag = nil
+  t.grip:SetScript("OnUpdate", nil)
+  t.drop:Hide()
+  t.dropLine:Hide()
+  if not (commit and d and d.moved and d.at and t.id == d.id) then return end
+  t.vSell = d.at
+  t.sell:Set(d.at)
+  S.core.setLimit(d.id, "sell", d.at)
+  if t.id == d.id then
+    paintTile(t)
+    fillBook(t)
+  end
+end
+
+local function dragMove(t)
+  local d = t.drag
+  if not d then return end
+  local r = t.id == d.id and S.core.runOf(d.id) or nil
+  local lay = t.lay
+  if not r or not lay or #lay.prices == 0 then dragEnd(t, false); return end
+  local yb = cursorIn(t.body)
+  if not yb then return end
+  -- a click without a move changes nothing
+  if not d.moved and math.abs(yb - d.y0) < 3 then return end
+  d.moved = true
+  local n = 0
+  for i, y in ipairs(lay.ys) do
+    if yb < y - BOOK_STEP / 2 then n = i end
+  end
+  d.at = L.DropSell(lay.prices, n, r.buyMax)
+  local y = (n >= #lay.ys) and (lay.ys[#lay.ys] - BOOK_STEP) or lay.ys[n + 1]
+  t.dropLine:ClearAllPoints()
+  t.dropLine:SetPoint("TOPLEFT", t.body, "TOPLEFT", 2, y + 1)
+  t.dropLine:SetPoint("TOPRIGHT", t.body, "TOPRIGHT", -2, y + 1)
+  t.dropLine:Show()
+  t.drop.text:SetText(d.at and ("SELL FROM " .. L.Money(d.at)) or "not at or below Buy to")
+  t.drop.text:SetTextColor(S.core.color(d.at and "red" or "muted"))
+  t.drop:ClearAllPoints()
+  t.drop:SetPoint("BOTTOMRIGHT", t.body, "TOPRIGHT", -6, y + 3)
+  t.drop:Show()
+end
+
+local function buildGrip(t)
+  local core = S.core
+  local body = t.body
+  local g = CreateFrame("Frame", nil, body)
+  t.grip = g
+  g:SetFrameLevel((body:GetFrameLevel() or 0) + 3)
+  g:EnableMouse(true)
+  g.glow = g:CreateTexture(nil, "HIGHLIGHT")
+  g.glow:SetAllPoints()
+  g.glow:SetColorTexture(core.color("red", 0.16))
+  g:SetScript("OnMouseDown", function(_, mouse)
+    if mouse ~= "LeftButton" or not t.id or not core.runOf(t.id) then return end
+    local y0 = cursorIn(body)
+    if not y0 then return end
+    t.sell:Unfocus()
+    t.drag = { id = t.id, y0 = y0 }
+    g:SetScript("OnUpdate", function() dragMove(t) end)
+  end)
+  g:SetScript("OnMouseUp", function() if t.drag then dragMove(t); dragEnd(t, true) end end)
+  g:SetScript("OnHide", function() if t.drag then dragEnd(t, false) end end)
+  if ui.HelpTip then
+    ui.HelpTip(g, "Sell from", { "Drag this line up or down and drop it between two offers: the sell limit goes one copper under the offer below it.",
+      "It moves the limit only - posting stays your press. An item on Auto leaves Auto." })
+  end
+  g:Hide()
+  -- what shows while the line is held: where it would land, and at what price
+  t.dropLine = body:CreateTexture(nil, "OVERLAY")
+  t.dropLine:SetHeight(2)
+  t.dropLine:SetColorTexture(core.color("red", 1))
+  t.dropLine:Hide()
+  t.drop = ui.Surface(body, "bg0", "border")
+  t.drop:SetFrameLevel((body:GetFrameLevel() or 0) + 4)
+  t.drop:SetSize(128, 16)
+  t.drop.text = ui.Text(t.drop, "tiny", "red", "semi")
+  t.drop.text:SetPoint("CENTER", 0, 0)
+  t.drop:Hide()
 end
 
 local function statusLine(cap)
@@ -398,7 +544,7 @@ local function buildTile(panel)
   local ib = CreateFrame("Button", nil, body)
   t.item = ib
   ib:SetPoint("TOPLEFT", 6, -5)
-  ib:SetPoint("TOPRIGHT", -74, -5)
+  ib:SetPoint("TOPRIGHT", -112, -5)
   ib:SetHeight(20)
   ib:RegisterForClicks("LeftButtonUp", "RightButtonUp")
   t.icon = ib:CreateTexture(nil, "ARTWORK")
@@ -417,8 +563,32 @@ local function buildTile(panel)
   t.toggle:SetPoint("TOPRIGHT", -26, -6)
   t.toggle:SetScript("OnClick", function()
     if not t.id then return end
-    t.buy:Unfocus(); t.sell:Unfocus()
+    t.buy:Unfocus(); t.sell:Unfocus(); t.lot:Unfocus()
     if core.runOf(t.id) then core.stopItem(t.id) else core.start(t.id) end
+  end)
+
+  -- Auto: this item's limits come from its market (Settings > Live Snipe)
+  t.auto = ui.Button(body, "Auto", 36, 18)
+  t.auto:SetPoint("TOPRIGHT", -73, -6)
+  t.auto:SetScript("OnClick", function()
+    if not t.id then return end
+    t.buy:Unfocus(); t.sell:Unfocus()
+    core.setAuto(t.id, not core.auto(t.id))
+  end)
+  t.auto:HookScript("OnEnter", function(self)
+    if not (t.id and GameTooltip) then return end
+    GameTooltip:SetOwner(self, "ANCHOR_TOP")
+    GameTooltip:SetText("Automatic limits", 1, 1, 1)
+    local lines = core.autoTip(t.id)
+    for i, line in ipairs(lines) do
+      if i <= 3 then GameTooltip:AddLine(line, 0.82, 0.85, 0.92, true) else GameTooltip:AddLine(line, 1, 1, 1, true) end
+    end
+    GameTooltip:Show()
+  end)
+  t.auto:HookScript("OnLeave", function(self)
+    if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    t.autoOn = nil            -- the hover painted the label: paint its state again
+    if t.id then paintTile(t) end
   end)
 
   local x = CreateFrame("Button", nil, body)
@@ -435,6 +605,15 @@ local function buildTile(panel)
 
   t.buy = core.moneyRow(body, 8, -29, "Buy to", function(c) if t.id then core.setLimit(t.id, "buy", c) end end, LIMIT_ROW)
   t.sell = core.moneyRow(body, 8, -51, "Sell from", function(c) if t.id then core.setLimit(t.id, "sell", c) end end, LIMIT_ROW)
+  -- the units one post holds; the next lot follows when this one is sold
+  t.lot = core.moneyRow(body, 8, -73, "Post qty", function(n)
+    if t.id then t.vLot = (n >= 1) and n or 0; core.setLot(t.id, n) end
+  end, LOT_ROW)
+  t.lotHint = label(body, "tiny", "muted", nil, 8 + LOT_ROW.label + LOT_ROW.boxes[1] + 6, -79, "per post, empty = all")
+  if ui.HelpTip and t.lot.box then
+    ui.HelpTip(t.lot.box, "Units per post", { "How many units one press on SELL posts. Empty: everything in your bags.",
+      "With a number set, the next lot is offered only when your last post is sold." })
+  end
 
   -- the cheapest offers, drawn like Midas' offer book: price, size as a bar
   -- with its number, and the running total
@@ -445,15 +624,15 @@ local function buildTile(panel)
     return fs
   end
   t.bookHead = head("PRICE", "RIGHT")
-  t.bookHead:SetPoint("TOPLEFT", 8, -77)
+  t.bookHead:SetPoint("TOPLEFT", 8, -99)
   t.bookHead:SetWidth(BOOK_PRICE)
   t.sizeHead = head("SUPPLY", "LEFT")
-  t.sizeHead:SetPoint("TOPLEFT", 8 + BOOK_PRICE + 8, -77)
+  t.sizeHead:SetPoint("TOPLEFT", 8 + BOOK_PRICE + 8, -99)
   t.sumHead = head("TOTAL", "RIGHT")
-  t.sumHead:SetPoint("TOPRIGHT", -8, -77)
+  t.sumHead:SetPoint("TOPRIGHT", -8, -99)
   t.rule = body:CreateTexture(nil, "ARTWORK")
-  t.rule:SetPoint("TOPLEFT", 8, -87)
-  t.rule:SetPoint("TOPRIGHT", -8, -87)
+  t.rule:SetPoint("TOPLEFT", 8, -109)
+  t.rule:SetPoint("TOPRIGHT", -8, -109)
   t.rule:SetHeight(1)
   t.rule:SetColorTexture(core.color("border", 1))
   t.bookNote = label(body, "small", "muted", nil, 8, -BOOK_Y)
@@ -525,6 +704,7 @@ local function buildTile(panel)
   t.action.small:SetPoint("BOTTOMRIGHT", -8, 7)
   t.action.small:SetJustifyH("RIGHT")
   t.action.small:SetWordWrap(false)
+  buildGrip(t)
   return t
 end
 
@@ -800,13 +980,18 @@ local function layoutTiles(on, w, h)
         -- the fields follow the saved limits, never the typing
         local buy, sell = core.limits(id)
         local typing = (t.buy.focus or 0) > 0 or (t.sell.focus or 0) > 0
+        local lot = core.lot(id) or 0
+        if t.shownId ~= id or ((t.lot.focus or 0) == 0 and t.vLot ~= lot) then
+          t.vLot = lot
+          t.lot:Set(lot)
+        end
         if t.shownId ~= id or (not typing and (t.vBuy ~= buy or t.vSell ~= sell)) then
           t.shownId, t.vBuy, t.vSell = id, buy, sell
           t.buy:Set(buy)
           t.sell:Set(sell)
         end
       else
-        t.shownId, t.on = nil, nil
+        t.shownId, t.on, t.autoOn = nil, nil, nil
         t.strip:SetColorTexture(1, 1, 1, 0)
         if firstFree then
           firstFree = false

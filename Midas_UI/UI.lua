@@ -1257,6 +1257,157 @@ local function dockCloseTip(xb, setting)
     "Settings > Auction house > " .. setting .. " turns it off for good." }, "ANCHOR_TOP")
 end
 
+-- ===== Free placement of the docks (opt-in) =================================
+-- Settings > Auction house > "Move the docked helpers" unlocks offer book,
+-- price chart and sell helper (config.ahDockMove == true): drag one off the AH
+-- window, pull its corner for another size, then switch the option off to lock
+-- it there. A moved dock keeps its place on screen (config.ahDockPos[which] =
+-- { x, y, w, h }: top left corner from the screen's bottom left, in the dock's
+-- own units); it no longer follows the AH window and no longer makes way for
+-- other windows. Reset docks all three again. Unset = docked as ever.
+local dockFrames = {}     -- which ("book" / "chart" / "sell") -> { f = frame, place = fn }
+
+local function dockPos(which)
+  local cfg = M.db and M.db.config
+  local all = cfg and cfg.ahDockPos
+  local p = type(all) == "table" and all[which] or nil
+  if type(p) == "table" and type(p.x) == "number" and type(p.y) == "number"
+    and type(p.w) == "number" and type(p.h) == "number" and p.w > 0 and p.h > 0 then
+    return p
+  end
+  return nil
+end
+
+local function docksUnlocked()
+  return (M.db and M.db.config and M.db.config.ahDockMove == true) and true or false
+end
+
+function M.AHDocksUnlocked() return docksUnlocked() end
+function M.AHDockFree(which) return dockPos(which) ~= nil end
+-- one of the three stands at a place of its own
+function M.AHDocksMoved()
+  return (dockPos("book") or dockPos("chart") or dockPos("sell")) ~= nil
+end
+
+-- only a moved dock is kept on screen: a docked one may run past the edge
+local function dockClamp(f, on)
+  if f.SetClampedToScreen then f:SetClampedToScreen(on and true or false) end
+end
+
+-- put a moved dock at its stored place; false = not moved (the caller docks it)
+local function dockApplyFree(f, which)
+  local p = dockPos(which)
+  if not p then return false end
+  f:ClearAllPoints()
+  f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", p.x, p.y)
+  f:SetWidth(p.w); f:SetHeight(p.h)
+  dockClamp(f, true)
+  return true
+end
+
+-- unlocked docks wear the accent border and show their size grip
+local function dockPaintLock(f)
+  local on = docksUnlocked()
+  local bc = on and C.accent or C.border
+  f:SetBackdropBorderColor(bc[1], bc[2], bc[3], 1)
+  if f._grip then f._grip:SetShown(on) end
+  -- locked panels take no mouse of their own, as before
+  if f.EnableMouse then f:EnableMouse(on) end
+end
+
+-- make a dock movable: drag the panel (or one of opts.handles) while unlocked,
+-- pull the grip at its bottom right corner for another size. opts.place puts
+-- the dock where it belongs and fills it again (after a drag and after Reset).
+local function dockMovable(f, which, opts)
+  if dockFrames[which] then return end
+  dockFrames[which] = { f = f, place = opts.place }
+  if f.SetMovable then f:SetMovable(true) end
+  if f.SetResizable then f:SetResizable(true) end
+  if f.SetResizeBounds then
+    f:SetResizeBounds(opts.minW, opts.minH, opts.maxW, opts.maxH)
+  else
+    if f.SetMinResize then f:SetMinResize(opts.minW, opts.minH) end
+    if f.SetMaxResize then f:SetMaxResize(opts.maxW, opts.maxH) end
+  end
+  -- free the dock from the AH window at the place and size it has right now
+  local function grab()
+    if not docksUnlocked() or f._moving then return false end
+    local l, t, w, h = f:GetLeft(), f:GetTop(), f:GetWidth(), f:GetHeight()
+    if type(l) ~= "number" or type(t) ~= "number" or type(w) ~= "number" or type(h) ~= "number" then return false end
+    f:ClearAllPoints()
+    f:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", l, t)
+    f:SetWidth(w); f:SetHeight(h)
+    dockClamp(f, true)
+    f._moving = true
+    return true
+  end
+  local function drop()
+    if not f._moving then return end
+    f._moving = nil
+    if f.StopMovingOrSizing then f:StopMovingOrSizing() end
+    local l, t, w, h = f:GetLeft(), f:GetTop(), f:GetWidth(), f:GetHeight()
+    local cfg = M.db and M.db.config
+    if cfg and type(l) == "number" and type(t) == "number" and type(w) == "number" and type(h) == "number" then
+      if type(cfg.ahDockPos) ~= "table" then cfg.ahDockPos = {} end
+      cfg.ahDockPos[which] = { x = math.floor(l + 0.5), y = math.floor(t + 0.5),
+        w = math.floor(math.max(opts.minW, math.min(opts.maxW, w)) + 0.5),
+        h = math.floor(math.max(opts.minH, math.min(opts.maxH, h)) + 0.5) }
+    end
+    if opts.place then opts.place() end
+    if M.RefreshSettings then M.RefreshSettings() end
+  end
+  local function dragStart() if grab() and f.StartMoving then f:StartMoving() end end
+  local function wire(h)
+    if not (h and h.RegisterForDrag) then return end
+    h:RegisterForDrag("LeftButton")
+    h:SetScript("OnDragStart", dragStart)
+    h:SetScript("OnDragStop", drop)
+  end
+  wire(f)
+  for _, h in ipairs(opts.handles or {}) do wire(h) end
+  local g = CreateFrame("Button", nil, f)
+  g:SetSize(14, 14); g:SetPoint("BOTTOMRIGHT", -1, 1)
+  g:SetFrameLevel(f:GetFrameLevel() + 6)
+  local a = C.accent
+  for i = 1, 3 do   -- three short steps: a corner to pull
+    local tx = g:CreateTexture(nil, "OVERLAY")
+    tx:SetColorTexture(a[1], a[2], a[3], 0.9)
+    tx:SetSize(i * 4, 2); tx:SetPoint("BOTTOMRIGHT", 0, (3 - i) * 4)
+  end
+  g:SetScript("OnMouseDown", function() if grab() and f.StartSizing then f:StartSizing("BOTTOMRIGHT") end end)
+  g:SetScript("OnMouseUp", drop)
+  if T.HelpTip then
+    T.HelpTip(g, "Size", { "Pull this corner for another size. Drag the panel itself to move it.",
+      "Settings > Auction house > Move the docked helpers locks it again." }, "ANCHOR_TOP")
+  end
+  f._grip = g
+  f:HookScript("OnHide", drop)   -- hidden in mid-drag (AH closed): keep the place
+  dockPaintLock(f)
+end
+
+-- lock or unlock all three (Settings); the places stay as they are
+function M.SetAHDocksUnlocked(on, fromSettings)
+  local cfg = M.db and M.db.config
+  if not cfg then return end
+  cfg.ahDockMove = on and true or nil
+  for _, d in pairs(dockFrames) do dockPaintLock(d.f) end
+  if not fromSettings and M.RefreshSettings then M.RefreshSettings() end
+end
+
+-- lock all three and dock them to the AH window again
+function M.AHDocksReset()
+  local cfg = M.db and M.db.config
+  if not cfg then return end
+  cfg.ahDockMove, cfg.ahDockPos = nil, nil
+  for _, which in ipairs({ "book", "chart", "sell" }) do
+    local d = dockFrames[which]
+    if d then
+      dockPaintLock(d.f)
+      if d.place then d.place() end
+    end
+  end
+end
+
 -- The docks never cover another window. A panel the game shows right of the
 -- AH window (professions, character, mail ...) ends the room they may use:
 -- M.AHDockEdge() = the left edge of the nearest such window in screen pixels,
@@ -1365,6 +1516,7 @@ local function ahBookPanel()
   end)
   hb:SetScript("OnEnter", function() if ahb._id and M.ShowItemTip then M.ShowItemTip(tostring(ahb._id)) end end)
   hb:SetScript("OnLeave", function() if M.HideTip then M.HideTip() end end)
+  ahb.hb = hb
   ahb.rows = {}
   for r = 1, AHB_ROWS do
     local row = CreateFrame("Frame", nil, ahb)
@@ -1512,6 +1664,22 @@ local function ahBookFill(id)
   end
 end
 
+-- a moved book stands at its own place (config.ahDockPos.book); back from
+-- there (Reset) it docks to the AH window as it was built
+local function ahBookPlace()
+  local f = ahb
+  if not f or f._moving then return end
+  if dockApplyFree(f, "book") then f._free = true; return end
+  if not f._free then return end
+  f._free = nil
+  local AH = f:GetParent()
+  dockClamp(f, false)
+  f:ClearAllPoints()
+  f:SetWidth(320)
+  f:SetPoint("TOPLEFT", AH, "TOPRIGHT", -2, -12)
+  f:SetPoint("BOTTOMLEFT", AH, "BOTTOMRIGHT", -2, 12)
+end
+
 function M.ShowAHBook(id)
   if not id then if ahb then ahb._want = nil; ahb:Hide() end return end
   if not M.db then return end
@@ -1524,9 +1692,22 @@ function M.ShowAHBook(id)
   if not f then return end
   f._id = id
   f._want = id   -- the item it shows as soon as there is room (the dock watch below)
-  -- a window right of the AH leaves no room: the book waits instead of covering it
-  local room = M.AHDockRoom(f:GetParent(), f)
-  if room and room < (f:GetWidth() or 320) - 2 then f:Hide(); return end
+  if not f._dockMove then
+    f._dockMove = true
+    dockMovable(f, "book", { minW = 260, minH = 200, maxW = 700, maxH = 900, handles = { f.hb },
+      place = function()
+        ahBookPlace()
+        if ahb:IsShown() and ahb._id then ahBookFill(ahb._id) end
+        if M._ahChartPlace then M._ahChartPlace() end
+      end })
+  end
+  ahBookPlace()
+  -- a window right of the AH leaves no room: the book waits instead of covering
+  -- it (a moved book stands where you put it)
+  if not f._free then
+    local room = M.AHDockRoom(f:GetParent(), f)
+    if room and room < (f:GetWidth() or 320) - 2 then f:Hide(); return end
+  end
   ahBookFill(id)
   f:Show()
 end
@@ -1677,10 +1858,20 @@ end
 -- false (and hidden) while a window beside the AH leaves it no room
 local function ahChartPlace()
   local f = ahc
-  if not f then return end
+  if not f or f._moving then return end
+  -- moved: its own place and size, no anchor to follow and no window to make way for
+  if dockApplyFree(f, "chart") then
+    f._free = true
+    f._anchor, f._wSet = nil, nil
+    if f.head then
+      f.head:SetText((f:GetWidth() or 0) >= 340 and "PRICE CHART  \194\183  right-click: all pages" or "PRICE CHART")
+    end
+    return
+  end
+  if f._free then f._free = nil; dockClamp(f, false) end
   f:ClearAllPoints()
   local anchor
-  if ahb and ahb:IsShown() then
+  if ahb and ahb:IsShown() and not ahb._free and not ahb._moving then
     anchor = ahb
     f:SetPoint("TOPLEFT", ahb, "TOPRIGHT", -1, 0)
     f:SetPoint("BOTTOMLEFT", ahb, "BOTTOMRIGHT", -1, 0)
@@ -1706,9 +1897,11 @@ local function ahChartPlace()
 end
 
 -- the AH window moved or scaled: measure again, set the width only on a change
+M._ahChartPlace = ahChartPlace   -- the offer book calls it after a move of its own
+
 local function ahChartRefit()
   local f = ahc
-  if not (f and f._anchor) then return end
+  if not (f and f._anchor) or f._moving or f._free then return end
   local w = ahChartWidth(f, f._anchor)
   if not w then          -- a window opened beside the AH: make way
     f._wSet = nil
@@ -1912,6 +2105,7 @@ local function ahChartPanel()
   end)
   hb:SetScript("OnEnter", function() if ahc._id and M.ShowItemTip then M.ShowItemTip(tostring(ahc._id)) end end)
   hb:SetScript("OnLeave", function() if M.HideTip then M.HideTip() end end)
+  ahc.hb = hb
   ahc.bookTgl = dockToggle(ahc, "Book", bookShown, "Offer book",
     "Docks the item's supply ladder left of the chart. A click switches it on or off for good, like Settings > Auction house > Offer book.",
     function() M.SetAHDock("book", not bookShown()) end)
@@ -1998,6 +2192,15 @@ function M.ShowAHChart(id)
   hookBook()
   f._id = id
   f._want = id   -- the item it shows as soon as there is room (the dock watch below)
+  if not f._dockMove then
+    f._dockMove = true
+    dockMovable(f, "chart", { minW = AHC_MIN_W, minH = 200, maxW = 1400, maxH = 900, handles = { f.hb },
+      place = function()
+        local shown = ahc:IsShown()
+        if ahChartPlace() == false then return end
+        if shown and ahc._id then ahChartFill(true) end
+      end })
+  end
   if ahChartPlace() == false then return end
   f:Show()
   ahChartFill()
@@ -2129,8 +2332,10 @@ local function ahDockWatch(self, el)
   if not M.AHOpen then return end
   if ahb and ahb._want and bookOn() and not ahb._dismissed then
     if ahb:IsShown() then
-      local room = M.AHDockRoom(ahb:GetParent(), ahb)
-      if room and room < (ahb:GetWidth() or 320) - 2 then ahb:Hide() end
+      if not ahb._free and not ahb._moving then
+        local room = M.AHDockRoom(ahb:GetParent(), ahb)
+        if room and room < (ahb:GetWidth() or 320) - 2 then ahb:Hide() end
+      end
     else
       local id = ahb._want   -- not a feeder (those go through M.AHPick): the same item again
       M.ShowAHBook(id)
@@ -2414,13 +2619,26 @@ function M.ShowSellDock()
   end
   local f = sellDockPanel(host)
   if not f then return end
-  -- the host can change between sessions/UIs: re-anchor every show
-  if f._host ~= host then
+  if not f._dockMove then
+    f._dockMove = true
+    dockMovable(f, "sell", { minW = 200, minH = 70, maxW = 1600, maxH = 70,
+      place = function() sdk._placed = nil; M.ShowSellDock() end })
+  end
+  -- the host can change between sessions/UIs: re-anchor every show. A moved bar
+  -- (config.ahDockPos.sell) stands at its own place instead
+  if f._moving then return end
+  local free = dockPos("sell") ~= nil
+  if f._host ~= host or f._placed ~= (free and "free" or "dock") then
     f._host = host
+    f._placed = free and "free" or "dock"
     f:SetParent(host)
-    f:ClearAllPoints()
-    f:SetPoint("TOPLEFT", host, "BOTTOMLEFT", 12, -24)    -- below the tab row
-    f:SetPoint("TOPRIGHT", host, "BOTTOMRIGHT", -2, -24)
+    if not dockApplyFree(f, "sell") then
+      dockClamp(f, false)
+      f:ClearAllPoints()
+      f:SetHeight(70)
+      f:SetPoint("TOPLEFT", host, "BOTTOMLEFT", 12, -24)    -- below the tab row
+      f:SetPoint("TOPRIGHT", host, "BOTTOMRIGHT", -2, -24)
+    end
     f:SetFrameLevel(host:GetFrameLevel() + 10)
   end
   f.head:SetText(sellSlot
@@ -8041,6 +8259,21 @@ M.NEWS = {
       if d and d.index then M.SelectTab(d.index) end
     end,
   },
+  {
+    id = "shop-1.4.7", version = "1.4.7", title = "Shopping Lists",
+    text = "A new module: lists of items you want to buy, each with a price limit of yours or Fair, and "
+      .. "Disenchant deals - weapons and armor of your last scan that are worth more disenchanted than "
+      .. "they cost, with profit and margin. On WoW Forever, Check now asks the auction house for a list on your click. "
+      .. "It finds and sorts; buying stays your own click in the auction house window.",
+    where = "Shopping tab   \194\183   Settings  \226\128\186  Shopping Lists",
+    preview = "shop", needs = "shop",
+    open = function()
+      M.EnsureUI()
+      M.frame:Show()
+      local d = M.TabDesc and M.TabDesc("shop")
+      if d and d.index then M.SelectTab(d.index) end
+    end,
+  },
 }
 
 -- ===== Get-started tour =====================================================
@@ -8495,6 +8728,39 @@ local function drawSnipePreview(f)
   small:SetPoint("BOTTOM", rim, "BOTTOM", 0, 7); small:SetText("41 for 41s  \194\183  your press")
 end
 
+-- tiny Shopping Lists tab: three rows of Disenchant deals, each a piece of
+-- gear with its price and the profit after disenchanting; regions only, like
+-- every preview
+local function drawShopPreview(f)
+  local B, G = C.border, C.green
+  local win = f:CreateTexture(nil, "BORDER")
+  win:SetColorTexture(B[1], B[2], B[3], 1)
+  win:SetPoint("TOPLEFT", 10, -12); win:SetSize(160, 96)
+  local fill = f:CreateTexture(nil, "ARTWORK")
+  fill:SetColorTexture(C.bg1[1], C.bg1[2], C.bg1[3], 1)
+  fill:SetPoint("TOPLEFT", win, "TOPLEFT", 1, -1); fill:SetPoint("BOTTOMRIGHT", win, "BOTTOMRIGHT", -1, 1)
+  local kick = T.Text(f, T.SIZE.tiny, "muted", T.FONT_SEMI)
+  kick:SetPoint("TOPLEFT", win, "TOPLEFT", 8, -6); kick:SetText("DISENCHANT DEALS")
+  local head = T.Text(f, T.SIZE.tiny, "muted", T.FONT_MED)
+  head:SetPoint("TOPRIGHT", win, "TOPRIGHT", -8, -6); head:SetText("PROFIT")
+  local rows = { { { 0.12, 1, 0 }, 56, "1g 20s" }, { { 0, 0.44, 0.87 }, 44, "85s" }, { { 0.12, 1, 0 }, 62, "40s" } }
+  for i, r in ipairs(rows) do
+    local y = -24 - (i - 1) * 22
+    local ic = f:CreateTexture(nil, "OVERLAY")
+    ic:SetColorTexture(r[1][1], r[1][2], r[1][3], 1)
+    ic:SetPoint("TOPLEFT", win, "TOPLEFT", 8, y); ic:SetSize(14, 14)
+    local nm = f:CreateTexture(nil, "OVERLAY")
+    nm:SetColorTexture(r[1][1], r[1][2], r[1][3], 0.45)
+    nm:SetPoint("LEFT", ic, "RIGHT", 6, 0); nm:SetSize(r[2], 6)
+    local v = T.Text(f, T.SIZE.tiny, "green", T.FONT_SEMI)
+    v:SetPoint("TOPRIGHT", win, "TOPRIGHT", -8, y - 1); v:SetText("+" .. r[3])
+    v:SetTextColor(G[1], G[2], G[3])
+  end
+  local TL = C.teal or C.accent
+  local fs = T.Text(f, T.SIZE.tiny, "text", T.FONT_SEMI); fs:SetTextColor(TL[1], TL[2], TL[3])
+  fs:SetPoint("TOPLEFT", 14, -118); fs:SetText("it finds \194\183 you buy")
+end
+
 -- tiny crafting tree: three materials feed one product, each priced now (gold)
 -- over Fair (purple); regions only, like every preview
 local function drawCraftingPreview(f)
@@ -8674,7 +8940,8 @@ local function renderNews(f)
     elseif item.preview == "links" then drawLinksPreview(f.preview)
     elseif item.preview == "datalink" then drawDatalinkPreview(f.preview)
     elseif item.preview == "home" then drawHomePreview(f.preview)
-    elseif item.preview == "snipe" then drawSnipePreview(f.preview) end
+    elseif item.preview == "snipe" then drawSnipePreview(f.preview)
+    elseif item.preview == "shop" then drawShopPreview(f.preview) end
   end
   f.pager:SetText(f._idx .. " / " .. n)
   local multi = n > 1

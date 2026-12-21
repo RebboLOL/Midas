@@ -390,6 +390,23 @@ local OPTS = {
     end,
     desc = "Your bag items with price data under the sell tab, best sale first. Click one, or drag it into any post slot.",
     tags = { "sell", "what to sell", "bags", "posting", "aux", "dock", "sell tab" } },
+  -- changed: unlocked or moved - Reset locks them and docks them to the AH window again
+  { id = "ahDockMove", g = "ah", sec = "Docked helpers", title = "Move the docked helpers", kind = "switch", def = false, badge = "NEW",
+    get = function() return cfg().ahDockMove == true end,
+    set = function(on)
+      if M.SetAHDocksUnlocked then M.SetAHDocksUnlocked(on, true) else cfg().ahDockMove = on and true or nil end
+    end,
+    changed = function() return cfg().ahDockMove == true or cfg().ahDockPos ~= nil end,
+    reset = function()
+      if M.AHDocksReset then M.AHDocksReset() else cfg().ahDockMove, cfg().ahDockPos = nil, nil end
+    end,
+    extra = function()
+      if cfg().ahDockMove == true then return GOLD .. "Unlocked|r" .. MUT .. DOT .. "drag a helper at the auction house, pull its corner for the size|r" end
+      if cfg().ahDockPos ~= nil then return MUT .. "Moved off the auction house window" .. DOT .. "Reset docks them again|r" end
+    end,
+    desc = "Unlocks offer book, price chart and sell helper: drag one to a place of its own and pull its bottom right corner for another size, then switch this off to lock it there. A moved helper stays where you put it and no longer follows the AH window.",
+    tags = { "move", "unlock", "lock", "drag", "position", "resize", "size", "wider", "floating", "free", "undock", "detach",
+      "movable", "overlap", "covers", "other addon", "shopping list", "dock", "offer book", "price chart", "sell helper" } },
 
   -- Charts --------------------------------------------------------------------
   { id = "chartRange", g = "chart", sec = "Timeframes", title = "Big charts", kind = "seg", def = "all",
