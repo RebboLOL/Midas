@@ -58,6 +58,19 @@ local function gut(v)
   return math.ceil(v * k)
 end
 
+-- The size a chart is drawn at. A canvas that was given a size of its own
+-- (canvas._w / _h, the tooltip chart) is drawn at that size: the modern client
+-- keeps the measured size of a frame docked to the item tooltip from addons at
+-- times (a secret number - arithmetic on it is an error). nil = size unknown.
+local issecret = rawget(_G, "issecretvalue")
+local function canvasSize(canvas)
+  local w, h = canvas._w, canvas._h
+  if w and h then return w, h end
+  w, h = canvas:GetWidth(), canvas:GetHeight()
+  if issecret and (issecret(w) or issecret(h)) then return nil end
+  return w, h
+end
+
 local function TC(key)
   local c = M.Theme and M.Theme.C[key]
   if c then return c[1], c[2], c[3] else return 0.8, 0.8, 0.8 end
@@ -946,7 +959,9 @@ function M.RenderAllTime(canvas, key)
   local is1D = not canvas._compact and not canvas._rangeOverride and rangeDays == 1
   arr = applyRange(arr, is1D and 2 or rangeDays)
   local n = #arr
-  if n == 0 then Label(canvas, canvas:GetWidth() / 2, canvas:GetHeight() / 2, "No data", "CENTER", TC("muted")); return end
+  local W, H = canvasSize(canvas)
+  if not W then return end   -- the client keeps the size to itself: no picture
+  if n == 0 then Label(canvas, W / 2, H / 2, "No data", "CENTER", TC("muted")); return end
 
   -- 1W / 1D intraday: per-scan points from the intraday tail (big chart only).
   -- Every intraday day also has a daily row (CommitScan writes both), so the
@@ -1278,7 +1293,6 @@ function M.RenderAllTime(canvas, key)
   local pad = (vmax - vmin) * 0.15
   vmin, vmax = math.max(0, vmin - pad), vmax + pad
 
-  local W, H = canvas:GetWidth(), canvas:GetHeight()
   -- round-number price labels in a left gutter, only on the big Charts-tab
   -- chart and only when switched on (Settings > Charts > Price axis labels,
   -- off by default); previews and tooltip charts keep the plain frame

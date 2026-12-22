@@ -1,5 +1,9 @@
 # Midas – Changelog
 
+## 1.4.8 – 2026-12-22
+- **Live Snipe: the price per piece in the log.** Each purchase and post in the live log now names the price of a single piece next to the sum.
+- **Fixed: two error messages.** The price chart at the item tooltip no longer stops with "secret number value", and Mob value no longer makes the game report a protected function when it switches on.
+
 ## 1.4.7 – 2026-12-21
 - **Auction house: move the docked helpers.** Settings > Auction house > Move the docked helpers unlocks offer book, price chart and sell helper: drag one to a place of its own, pull its corner for another size, then switch the option off to lock it there. Reset docks them to the auction house window again.
 - **Shopping Lists: a new module.**

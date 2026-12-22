@@ -479,6 +479,9 @@ local function chartPanel()
   -- into the corner (and the render cache then kept the broken picture)
   tt.canvas:SetPoint("TOPLEFT", 6, -20)
   tt.canvas:SetSize(238, 80)
+  -- the size the chart is drawn at (Charts.lua canvasSize): docked to the item
+  -- tooltip, the measured size can be a value the modern client keeps from addons
+  tt.canvas._w, tt.canvas._h = 238, 80
   tt.canvas._compact = true
   -- no crosshair/read-out on the tooltip chart: SetupHover's OnUpdate keys on
   -- IsMouseOver() (pure geometry, ignores EnableMouse), so pre-marking the
@@ -608,7 +611,10 @@ local function chartDock(tooltip, skinned)
     if not ok or not dock then return nil end
     if dock ~= tooltip then return dock, w, b end
   end
-  return tooltip, tooltip.GetWidth and tooltip:GetWidth() or 0, tooltip.GetBottom and tooltip:GetBottom()
+  local w, b = tooltip.GetWidth and tooltip:GetWidth() or 0, tooltip.GetBottom and tooltip:GetBottom()
+  -- a width or edge the modern client keeps from addons: standard width, below the tooltip
+  if issecretvalue and (issecretvalue(w) or issecretvalue(b)) then w, b = nil, nil end
+  return tooltip, w, b
 end
 
 -- With the skin loaded the chart is placed by a follower instead of the
@@ -744,7 +750,10 @@ showChart = function(tooltip, itemID, placed)
   -- new data for the item on screen (sync merges trickle in): once a second
   if not dirty and f._gen ~= gen and not recent then dirty = true end
   if dirty then
-    if f._w2 ~= w then f._wPrev = f._w2; f._w2 = w; f:SetWidth(w); f.canvas:SetSize(w - 12, 80) end
+    if f._w2 ~= w then
+      f._wPrev = f._w2; f._w2 = w; f:SetWidth(w); f.canvas:SetSize(w - 12, 80)
+      f.canvas._w, f.canvas._h = w - 12, 80
+    end
     f._key, f._rng, f._gen, f._rt = key, rng, gen, now
     f.head:SetText("MIDAS  \194\183  PRICE  \194\183  " .. (TT_RANGE_LBL[rng] or rng))
     f.canvas._rangeOverride = rng

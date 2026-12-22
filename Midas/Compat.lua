@@ -23,6 +23,12 @@ local function clientFlavor()
 end
 M.CLIENT_FLAVOR = clientFlavor()
 
+-- The combat log is closed to addons on the modern client: registering its
+-- event there is a blocked action ("tried to use a protected function"), and
+-- pcall does not keep the client from reporting it.
+M.HAS_CLEU = M.CLIENT_FLAVOR ~= "forever"
+  and type(rawget(_G, "CombatLogGetCurrentEventInfo")) == "function"
+
 -- Register an event only if this client knows it (unknown events throw on the
 -- modern client instead of being ignored).
 function M.SafeRegister(frame, event)

@@ -255,11 +255,13 @@ function M.MobsApply()
   if on then
     M.SafeRegister(ev, "LOOT_READY")
     M.SafeRegister(ev, "LOOT_OPENED")
-    M.SafeRegister(ev, "COMBAT_LOG_EVENT_UNFILTERED")
+    -- kills without loot come from the combat log; where the client keeps it
+    -- from addons (Compat.lua M.HAS_CLEU) only looted corpses count
+    if M.HAS_CLEU then M.SafeRegister(ev, "COMBAT_LOG_EVENT_UNFILTERED") end
   else
     ev:UnregisterEvent("LOOT_READY")
     ev:UnregisterEvent("LOOT_OPENED")
-    ev:UnregisterEvent("COMBAT_LOG_EVENT_UNFILTERED")
+    if M.HAS_CLEU then ev:UnregisterEvent("COMBAT_LOG_EVENT_UNFILTERED") end
   end
 end
 M.SafeRegister(ev, "PLAYER_LOGIN")

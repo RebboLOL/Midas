@@ -1279,10 +1279,20 @@ paintFeed = function()
       line.time:SetText(date("%H:%M", e.t or 0))
       line.kind:SetText(buy and "BUY" or "POST")
       line.kind:SetTextColor(core.color(buy and "green" or "red"))
-      line.what:SetText((e.q or 0) .. " x " .. core.itemName(e.id))
+      -- the price of one piece, where the entry holds more than one: in a
+      -- column of its own, in a narrow tile ahead of the name
+      local q = e.q or 0
+      local one = q > 1 and L.Money(floor((e.c or 0) / q + 0.5)) or nil
+      if one and not feed.each then
+        line.what:SetText(q .. " @ " .. one .. "  " .. core.itemName(e.id))
+      else
+        line.what:SetText(q .. " x " .. core.itemName(e.id))
+      end
       line.sum:SetText(L.Money(e.c or 0))
+      line.each:SetText(feed.each and one and (one .. " ea") or "")
     else
       line.time:SetText(""); line.kind:SetText(""); line.what:SetText(""); line.sum:SetText("")
+      line.each:SetText("")
     end
   end
 end
@@ -1360,9 +1370,19 @@ layoutFeed = function(fw, room)
     line.sum:SetPoint("TOPRIGHT", -10, y)
     line.sum:SetJustifyH("RIGHT")
     line.sum:SetWidth(74)
+    line.each = ui.Text(feed, "tiny", "muted")
+    line.each:SetPoint("TOPRIGHT", -88, y)
+    line.each:SetJustifyH("RIGHT")
+    line.each:SetWidth(70)
     feed.lines[i] = line
   end
-  for _, line in ipairs(feed.lines) do line.what:SetWidth(max(40, fw - 80 - 74 - 14)) end
+  -- the price per piece gets a column of its own where the name keeps its room
+  feed.each = fw - 80 - 74 - 14 - 74 >= 70
+  local nw = fw - 80 - 74 - 14 - (feed.each and 74 or 0)
+  for _, line in ipairs(feed.lines) do
+    line.what:SetWidth(max(40, nw))
+    line.each:SetShown(feed.each)
+  end
   feed:Show()
 end
 
