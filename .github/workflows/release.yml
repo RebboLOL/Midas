@@ -1,0 +1,61 @@
+name: Release
+
+# A version tag (v1.4.10) builds the zip, uploads it to CurseForge and lists the version under
+# the GitHub releases (notes only, the download stays on CurseForge). "Run workflow" is a rehearsal: it builds and checks the CurseForge token, no upload.
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    if: github.repository == 'RebboLOL/Midas'
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.12"
+      - run: pip install lupa
+
+      - name: Rehearsal, build
+        if: github.event_name == 'workflow_dispatch'
+        run: python .github/scripts/midas_build.py --out dist
+      - name: Rehearsal, CurseForge token and game versions
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        run: python .github/scripts/curseforge_upload.py dist/*.zip --dry-run
+
+      - name: The tag is on main and not released yet
+        if: github.event_name == 'push'
+        run: |
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "$TAG is not on main"; exit 1; }
+          if gh release view "$TAG" >/dev/null 2>&1; then echo "$TAG is released already"; exit 1; fi
+      - name: Build
+        if: github.event_name == 'push'
+        run: python .github/scripts/midas_build.py --tag "$TAG" --out dist
+      - name: Upload to CurseForge
+        if: github.event_name == 'push'
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+        run: python .github/scripts/curseforge_upload.py dist/*.zip
+      - name: GitHub release notes
+        if: github.event_name == 'push'
+        run: |
+          awk '/^## /{n++} n==1 && !/^## /' Midas/CHANGELOG.md > notes.md
+          printf '\nDownload: https://www.curseforge.com/wow/addons/midas/files\n' >> notes.md
+          gh release create "$TAG" --title "Midas ${TAG#v}" --notes-file notes.md
