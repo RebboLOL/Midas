@@ -885,10 +885,46 @@ local function ownUse(e, realm)
      and not (e.id and tradeIndex(realm).sold[e.id])
 end
 
+-- ===== Sales to a vendor ====================================================
+-- Kept beside the log, summed per realm, day and item:
+--   trade.vend[realm][day][id] = { q = units, g = copper }
+-- A vendor pays a fixed price: such a sale says nothing about the auction
+-- market, so it must not reach Avg Sell, sell-through, the sell odds or Fair.
+-- It only explains where bought units and their gold went.
+local VEND_KEEP = 400   -- days
+
+-- units and gold per item over the days fromDay..today
+function M.VendorSales(realm, fromDay)
+  local out = {}
+  local v = M.db and M.db.trade and M.db.trade.vend
+  local days = type(v) == "table" and v[realm or M.RealmKey()]
+  if type(days) ~= "table" then return out end
+  for day, items in pairs(days) do
+    if not fromDay or day >= fromDay then
+      for id, r in pairs(items) do
+        local o = out[id]
+        if not o then o = { q = 0, g = 0 }; out[id] = o end
+        o.q, o.g = o.q + (r.q or 0), o.g + (r.g or 0)
+      end
+    end
+  end
+  -- bought back what an earlier day sold: no sale of this window
+  for id, o in pairs(out) do if o.q <= 0 or o.g <= 0 then out[id] = nil end end
+  return out
+end
+
+-- the part of a vendor sale that returned gold paid for bought units; the rest
+-- of it was loot, which is no trade
+local function vendorBack(sale, boughtUnits)
+  if not sale or (boughtUnits or 0) <= 0 then return 0 end
+  return math.floor(sale.g * math.min(1, boughtUnits / sale.q) + 0.5)
+end
+
 -- ===== Per-item aggregate (cached, rebuilt from the log) ====================
 -- Everything over SELL_WINDOW, so every column of an item row covers the same
 -- days as its sellability rating. Own-use vendor buys are not trades and an
--- outbid mail only returns your own bid, so neither touches net.
+-- outbid mail only returns your own bid, so neither touches net. Bought units
+-- that went to a vendor bring their gold back into net.
 function M.TradeStats(realm)
   realm = realm or M.RealmKey()
   syncDay()
@@ -936,6 +972,11 @@ function M.TradeStats(realm)
         if (e.ts or 0) > s.lastTs then s.lastTs = e.ts end
       end
     end
+    for id, sale in pairs(M.VendorSales(realm, cutoff)) do
+      local key = M.TradeKeyForID(id, realm)
+      local s = key and stats[key]
+      if s then s.net = s.net + vendorBack(sale, s.boughtUnits) end
+    end
   end
   M._tradeStats = M._tradeStats or {}   -- a day rollover inside the loop drops the caches
   M._tradeStats[realm] = stats
@@ -968,6 +1009,7 @@ end
 -- afterDay: only trades AFTER that day (pairs with a net-worth snapshot taken at
 -- the end of afterDay). days = calendar days the window spans, today included.
 -- Outbid refunds and own-use vendor buys (ownUse = their cost) stay out of net.
+-- vendorBack = what a vendor paid for units bought in the window, part of net.
 function M.TradeSummary(realm, windowDays, afterDay)
   realm = realm or M.RealmKey()
   local today = M.GetScanDay()
@@ -978,9 +1020,10 @@ function M.TradeSummary(realm, windowDays, afterDay)
     cutoff, days = today - windowDays, windowDays + 1
   end
   local s = { grossSells = 0, fees = 0, buyCost = 0, net = 0, sold = 0, ret = 0, bought = 0,
-              ownUse = 0, days = days }
+              ownUse = 0, vendorBack = 0, days = days }
   local t = tradeDB()
   if t then
+    local units = {}
     for _, e in ipairs(t.log) do
       if e.realm == realm and (e.day or 0) >= cutoff then
         if e.kind == "sold" then
@@ -997,10 +1040,15 @@ function M.TradeSummary(realm, windowDays, afterDay)
             s.buyCost = s.buyCost + (e.gross or 0)
             s.net = s.net + (e.net or 0)
             s.bought = s.bought + 1
+            if e.id then units[e.id] = (units[e.id] or 0) + (e.count or 0) end
           end
         end
       end
     end
+    for id, sale in pairs(M.VendorSales(realm, cutoff)) do
+      s.vendorBack = s.vendorBack + vendorBack(sale, units[id])
+    end
+    s.net = s.net + s.vendorBack
   end
   local denom = s.sold + s.ret
   s.sellThrough = denom > 0 and (s.sold / denom) or nil
@@ -1031,8 +1079,34 @@ end
 -- full, not enough gold), so it is only booked once its gold has left.
 local BUY_WAIT = 10        -- s an unconfirmed buy waits for its money change
 local pendingBuys, lastMoney = {}, nil
+local pendingSells = {}
+
+local vendorNews
+local function bookVendorSale(id, count, gold)
+  local t = tradeDB(); if not t then return end
+  if type(t.vend) ~= "table" then t.vend = {} end
+  local realm, day = M.RealmKey(), M.GetScanDay()
+  local days = t.vend[realm]
+  if not days then days = {}; t.vend[realm] = days end
+  local items = days[day]
+  if not items then
+    items = {}; days[day] = items
+    for d in pairs(days) do if d < day - VEND_KEEP then days[d] = nil end end
+  end
+  local r = items[id]
+  if not r then r = { q = 0, g = 0 }; items[id] = r end
+  r.q, r.g = r.q + count, r.g + gold
+  if r.q == 0 and r.g == 0 then items[id] = nil end
+  M._tradeStats = nil
+  -- emptying the bags books dozens of stacks: tell the windows once
+  if not vendorNews then
+    vendorNews = true
+    C_Timer.After(0.5, function() vendorNews = nil; M.Fire("DATA_CHANGED", "trades") end)
+  end
+end
 
 local function bookVendorBuy(p, cost)
+  if p.back then bookVendorSale(p.id, -p.count, -cost) return end
   local t = tradeDB(); if not t then return end
   if p.id and p.name then t.nameIndex[p.name:lower()] = p.id end
   local ws0, ids = windowStart(t, M.RealmKey()), {}
@@ -1053,12 +1127,48 @@ local function costMatches(cost, spent)
   return math.abs(cost - spent) <= math.max(1, cost * 0.01)
 end
 
+-- Gold came in: which of the waiting stacks did the vendor pay for? One, or
+-- several in a row when their answers land in one money update. A worn item
+-- brings less than its full price.
+local function onVendorGold(gain)
+  for i, p in ipairs(pendingSells) do
+    if p.gold == gain then
+      table.remove(pendingSells, i)
+      bookVendorSale(p.id, p.count, gain)
+      return
+    end
+  end
+  for i = 1, #pendingSells - 1 do
+    local sum = 0
+    for k = i, #pendingSells do
+      sum = sum + pendingSells[k].gold
+      if sum == gain then
+        for _ = i, k do
+          local p = table.remove(pendingSells, i)
+          bookVendorSale(p.id, p.count, p.gold)
+        end
+        return
+      end
+      if sum > gain then break end
+    end
+  end
+  for i, p in ipairs(pendingSells) do
+    if p.worn and gain < p.gold then
+      table.remove(pendingSells, i)
+      bookVendorSale(p.id, p.count, gain)
+      return
+    end
+  end
+end
+
 local function onMoney()
   local money = GetMoney()
   local spent = (lastMoney or money) - money
   lastMoney = money
   local now = GetTime()
   while pendingBuys[1] and now - pendingBuys[1].at > BUY_WAIT do table.remove(pendingBuys, 1) end
+  while pendingSells[1] and now - pendingSells[1].at > BUY_WAIT do table.remove(pendingSells, 1) end
+  if spent < 0 and pendingSells[1] then onVendorGold(-spent) return end
   if spent <= 0 or not pendingBuys[1] then return end
   for i, p in ipairs(pendingBuys) do
     if costMatches(p.cost, spent) then
@@ -1090,9 +1200,97 @@ local function noteVendorBuy(index, amount)
   if cost <= 0 then return end
   local link = GetMerchantItemLink and GetMerchantItemLink(index)
   local id = link and tonumber(link:match("item:(%d+)"))
-  if not pendingBuys[1] then lastMoney = GetMoney() end
+  if not pendingBuys[1] and not pendingSells[1] then lastMoney = GetMoney() end
   pendingBuys[#pendingBuys + 1] = { at = GetTime(), cost = cost, id = id, name = name, count = amount }
 end
+
+-- ===== Vendor sales =========================================================
+-- A stack used at an open merchant window, or dropped onto it, is on sale; like
+-- a buy it is only booked once its gold has arrived.
+local CT = C_Container
+local atMerchant, carried = false, nil
+
+local function readable(v) return not (issecretvalue and issecretvalue(v)) end
+
+local function bagItem(bag, slot)
+  if not (bag and slot) then return nil end
+  if CT and CT.GetContainerItemInfo then
+    local i = CT.GetContainerItemInfo(bag, slot)
+    if type(i) == "table" and readable(i.itemID) and readable(i.stackCount) then return i.itemID, i.stackCount or 1 end
+  elseif _G.GetContainerItemInfo then
+    local _, count, _, _, _, _, link, _, _, id = _G.GetContainerItemInfo(bag, slot)
+    return id or (type(link) == "string" and tonumber(link:match("item:(%d+)"))) or nil, count or 1
+  end
+end
+
+local function sellOffer(bag, slot, count)
+  local id, n = bagItem(bag, slot)
+  local price = id and select(11, M.GetItemInfo(id))
+  if type(price) ~= "number" or price <= 0 then return nil end   -- no vendor takes it
+  n = count or n
+  local fn = (CT and CT.GetContainerItemDurability) or _G.GetContainerItemDurability
+  local cur, max
+  if fn then cur, max = fn(bag, slot) end
+  return { id = id, count = n, gold = price * n, slot = bag .. ":" .. slot,
+           worn = (cur and max and cur < max) or nil }
+end
+
+local function noteVendorSale(p)
+  if not (p and tradeDB()) then return end
+  if not pendingBuys[1] and not pendingSells[1] then lastMoney = GetMoney() end
+  p.at = GetTime()
+  -- a second click on a stack the server has not answered yet is one sale
+  for i, o in ipairs(pendingSells) do
+    if o.slot == p.slot and o.id == p.id then table.remove(pendingSells, i); break end
+  end
+  pendingSells[#pendingSells + 1] = p
+end
+
+local function onBagUse(bag, slot)
+  if atMerchant and not (InRepairMode and InRepairMode()) then noteVendorSale(sellOffer(bag, slot)) end
+end
+local function onBagPickup(bag, slot)
+  carried = atMerchant and sellOffer(bag, slot) or nil
+end
+local function onBagSplit(bag, slot, count)
+  carried = atMerchant and count and sellOffer(bag, slot, count) or nil
+end
+-- a click on the merchant window with a stack on the cursor sells the stack
+local function onMerchantDrop()
+  local p = carried
+  carried = nil
+  if atMerchant and p then noteVendorSale(p) end
+end
+local function onBuyback(index)
+  if not (index and tradeDB() and GetBuybackItemInfo) then return end
+  local name, _, price, count = GetBuybackItemInfo(index)
+  local link = GetBuybackItemLink and GetBuybackItemLink(index)
+  local id = (type(link) == "string" and tonumber(link:match("item:(%d+)")))
+    or (name and M.NameToID and M.NameToID(name))
+  if not (id and price and price > 0) then return end
+  if not pendingBuys[1] and not pendingSells[1] then lastMoney = GetMoney() end
+  pendingBuys[#pendingBuys + 1] = { at = GetTime(), cost = price, id = id, name = name,
+                                    count = (count and count > 0) and count or 1, back = true }
+end
+
+do
+  local function hook(name, fn, own)
+    if own and type(own[name]) == "function" then hooksecurefunc(own, name, fn) end
+    if type(_G[name]) == "function" then hooksecurefunc(name, fn) end
+  end
+  hook("UseContainerItem", onBagUse, CT)
+  hook("PickupContainerItem", onBagPickup, CT)
+  hook("SplitContainerItem", onBagSplit, CT)
+  hook("PickupMerchantItem", onMerchantDrop)
+  hook("BuybackItem", onBuyback)
+  local ev = CreateFrame("Frame")
+  M.SafeRegister(ev, "MERCHANT_SHOW")
+  M.SafeRegister(ev, "MERCHANT_CLOSED")
+  ev:SetScript("OnEvent", function(_, event)
+    atMerchant, carried = event == "MERCHANT_SHOW", nil
+  end)
+end
+
 if type(BuyMerchantItem) == "function" then
   hooksecurefunc("BuyMerchantItem", noteVendorBuy)
   local moneyEv = CreateFrame("Frame")

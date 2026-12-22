@@ -623,12 +623,53 @@ local function openAtAH(item)
 end
 
 -- ===== changes of the player =================================================
+-- Items by name: the names Midas knows from its scans, in the client's
+-- language. Made on the player's step only, and again after a scan.
+local names
+local function realName(id)
+  local nm = itemName(id)
+  if nm == "Item #" .. tostring(id) or nm:match("^#") then return nil end
+  return nm
+end
+local function nameIndex()
+  if names then return names end
+  names = {}
+  local ui = MidasAPI.UI
+  for _, key in ipairs(api("GetItemKeys") or {}) do
+    local id = tonumber(key) or tonumber(tostring(key):match("^gr?:(%d+)"))
+    local nm
+    if id and ui and ui.ItemName then
+      local ok, v = pcall(ui.ItemName, tostring(id))
+      nm = ok and v or nil
+    end
+    if type(nm) == "string" and nm ~= "" and not nm:match("^#") and not nm:match("^Item #") then
+      nm = nm:lower()
+      if not names[nm] or id < names[nm] then names[nm] = id end
+    end
+  end
+  return names
+end
+
+-- -> id | nil, the names that also match, how many
+local function byName(text)
+  -- the client answers for the items it has loaded
+  local link = GetItemInfo and select(2, GetItemInfo(text))
+  local id = type(link) == "string" and L.ItemID(link)
+  if id then return id, {} end
+  return L.FindName(nameIndex(), text)
+end
+
 local function addItem(item, list)
   local d = db()
   list = list or L.Active(d)
+  if type(item) == "string" and not L.ItemID(item) then
+    local id, hits, n = byName(item)
+    if not id then return false, "name", list, nil, hits, n end
+    item = id
+  end
   local ok, why = L.AddItem(list, item)
   if ok then reindex(); changed() end
-  return ok, why, list
+  return ok, why, list, L.ItemID(item)
 end
 
 local function removeItem(item, list)
@@ -685,12 +726,51 @@ local function deleteList(i)
   return ok
 end
 
-local function addLine(ok, why, item, list)
+-- what an import did, in one sentence; the items not found by name in the chat
+local function importText(text)
+  local parsed = L.ParseImport(text)
+  if #parsed == 0 then return "nothing to import - paste a list first.", false end
+  -- a paste may name many items the client has not loaded: the index alone
+  local ix = nameIndex()
+  local res = L.Import(db(), parsed, function(t)
+    local id = ix[t:lower()]
+    if id then return id end
+    local link = GetItemInfo and select(2, GetItemInfo(t))
+    return type(link) == "string" and L.ItemID(link) or nil
+  end)
+  if res.added > 0 or res.lists > 0 then view = "list" end
+  reindex(); changed()
+  local line = res.added .. (res.added == 1 and " item added" or " items added")
+  if res.have > 0 then line = line .. ", " .. res.have .. " already there" end
+  if res.full > 0 then line = line .. ", " .. res.full .. " without room" end
+  if #res.missing > 0 then
+    line = line .. ", " .. #res.missing .. " not found"
+    local some = {}
+    for i = 1, min(20, #res.missing) do some[i] = res.missing[i] end
+    say("not found by name: " .. table.concat(some, ", ")
+      .. (#res.missing > 20 and (" and " .. (#res.missing - 20) .. " more") or "")
+      .. ". Midas knows the names of items it has seen in a scan, in the language of your game.")
+  end
+  return line .. ".", #res.missing == 0 and res.full == 0
+end
+
+local function exportText()
+  return L.Export(L.Active(db()), realName)
+end
+
+local function addLine(ok, why, item, list, id, hits, n)
+  if why == "name" then
+    if hits and #hits > 0 then
+      return n .. " items match: " .. table.concat(hits, ", ") .. (n > #hits and ", ..." or "") .. " - type more of the name."
+    end
+    return "no item of that name in your scans - try its ID or shift-click it."
+  end
+  item = id or item
   local nm = L.ItemID(item) and itemName(L.ItemID(item)) or tostring(item)
   if ok then return nm .. " is on " .. list.name .. " now." end
   if why == "have" then return nm .. " is on " .. list.name .. " already." end
   if why == "full" then return list.name .. " is full (" .. L.MAX_ITEMS .. " items)." end
-  return "that is not an item - type an item ID or shift-click an item."
+  return "that is not an item - type a name or an item ID, or shift-click an item."
 end
 
 -- ===== events of the game ====================================================
@@ -820,8 +900,11 @@ local desc = {
       body = "Lists of items you want to buy, each with a price limit - your own, or Midas' Fair price when you leave it empty. "
         .. "The tab shows the cheapest price Midas knows for each item, how far it is from your limit and how old that price is; "
         .. "items at or below their limit stand at the top in green.\n\n"
-        .. "Add an item from its item menu (right-click any item in Midas: Add to shopping list), by its ID or a shift-clicked link "
-        .. "in the field of the tab, or with /midas shop-add. Up to 20 lists of 200 items each.\n\n"
+        .. "Add an item from its item menu (right-click any item in Midas: Add to shopping list), by its name, its ID or a shift-clicked link "
+        .. "in the field of the tab, or with /midas shop-add. Up to 20 lists of 200 items each. "
+        .. "Names are those of items Midas has seen in a scan, in the language of your game; a part of the name is enough when only one item fits.\n\n"
+        .. "Import / Export opens a text field with the shown list in the format of Auctionator: copy it with Ctrl+C, or paste lists over it and press Import. "
+        .. "Imported items join a list of the same name, price limits and quantities come along, and nothing on your lists is removed.\n\n"
         .. "The module never buys anything. A click on an item opens it in the auction house window; buying it is your own click there.",
       go = { { "Open the tab", { tab = ID } } } },
     { id = "deals", title = "Disenchant deals",
@@ -852,17 +935,18 @@ local desc = {
         if rest ~= "" then return false end
         openTab()
       end },
-    { verb = "shop-add", help = "/midas shop-add <item id or link>  -  put an item on the active shopping list",
+    { verb = "shop-add", help = "/midas shop-add <name, item id or link>  -  put an item on the active shopping list",
       run = function(rest)
         local item = type(rest) == "string" and rest:match("^%s*(.-)%s*$") or ""
-        if item == "" then say("type /midas shop-add and an item ID, or shift-click an item after it."); return end
-        local ok, why, list = addItem(item)
-        say(addLine(ok, why, item, list))
+        if item == "" then say("type /midas shop-add and an item's name or ID, or shift-click an item after it."); return end
+        local ok, why, list, id, hits, n = addItem(item)
+        say(addLine(ok, why, item, list, id, hits, n))
       end },
   },
 
   events = {
     SCAN_COMPLETE = function(payload)
+      names = nil               -- a scan may bring new items
       -- a price scan leaves the offer book as it was: the deals stay
       local full = not (type(payload) == "table" and payload.depth == false)
       if full then
@@ -881,8 +965,8 @@ local desc = {
     { label = "Add to shopping list",
       shown = function(item) return tonumber(item) ~= nil and not L.Entry(L.Active(db()), item) end,
       run = function(item)
-        local ok, why, list = addItem(item)
-        say(addLine(ok, why, item, list))
+        local ok, why, list, id, hits, n = addItem(item)
+        say(addLine(ok, why, item, list, id, hits, n))
       end },
     { label = "Remove from shopping list",
       shown = function(item) return tonumber(item) ~= nil and L.Entry(L.Active(db()), item) ~= nil end,
@@ -941,6 +1025,8 @@ S.core = {
   addItem = addItem,
   removeItem = removeItem,
   addLine = addLine,
+  import = importText,
+  export = exportText,
   setLimit = setLimit,
   setQty = setQty,
   rows = listRows,

@@ -80,7 +80,8 @@ end
 -- ===== buying ================================================================
 -- Every unit of other sellers at or below the limit, as far as the money goes.
 -- The list comes cheapest first: the first row above the limit ends it.
-function L.PlanCommodityBuy(rows, buyMax, funds)
+-- most: the units the snipe may still buy (nil = no such limit)
+function L.PlanCommodityBuy(rows, buyMax, funds, most)
   if not (buyMax and buyMax > 0) then return nil end
   local qty, total, top = 0, 0, nil
   for _, r in ipairs(rows) do
@@ -89,6 +90,7 @@ function L.PlanCommodityBuy(rows, buyMax, funds)
     local n = (r.qty or 0) - (r.own or 0)
     if n > 0 then
       if funds then n = min(n, floor((funds - total) / p)) end
+      if most then n = min(n, most - qty) end
       if n <= 0 then break end
       qty, total, top = qty + n, total + n * p, p
     end
@@ -400,15 +402,21 @@ function L.AutoLimits(levels, o)
 end
 
 -- ===== the decision ==========================================================
--- c = { commodity, rows, buyMax, sellMin, funds, have, canSell, fair, lot }
+-- c = { commodity, rows, buyMax, sellMin, funds, have, canSell, fair, lot, most, unsure }
+--   most: the units the snipe may still buy (nil = no such limit); at 0 it buys
+--        nothing more: wait.full
 --   lot: units per post (nil = everything). With a lot, the next one waits
 --        until the player's own offer is sold: wait.listed = units still up.
 -- -> { kind = "buy" | "sell" | "wait", ... }; buying comes first.
 function L.Decide(c)
   local rows = c.rows or {}
+  local most = tonumber(c.most)
+  local full = most ~= nil and most < 1
   local buy
-  if c.commodity then
-    buy = L.PlanCommodityBuy(rows, c.buyMax, c.funds)
+  if full then
+    buy = nil
+  elseif c.commodity then
+    buy = L.PlanCommodityBuy(rows, c.buyMax, c.funds, most)
   else
     buy = L.PlanItemBuy(rows, c.buyMax, c.funds)
   end
@@ -416,6 +424,9 @@ function L.Decide(c)
   local low = L.LowestForeign(rows, c.commodity)
   if c.canSell then
     local sell = L.PlanSell(low, c.sellMin, c.have, c.fair, c.lot)
+    -- no other offer in the list: an answer without rows is mostly one the game
+    -- has not filled yet, so nothing is posted by it until it is confirmed
+    if sell and not low and c.unsure then return { kind = "wait", unsure = true } end
     local lot = tonumber(c.lot)
     local mine = (sell and lot and lot >= 1) and L.OwnListed(rows, c.commodity) or 0
     if sell and mine > 0 then
@@ -425,7 +436,8 @@ function L.Decide(c)
   end
   local wait = { kind = "wait", low = low }
   -- an offer within the buy limit that the money (or the budget) does not cover
-  if (c.buyMax or 0) > 0 and low and low <= c.buyMax then wait.short = true end
+  if full then wait.full = true
+  elseif (c.buyMax or 0) > 0 and low and low <= c.buyMax then wait.short = true end
   return wait
 end
 
@@ -507,6 +519,35 @@ end
 -- auction house has taken its cut (only where units were bought and posted;
 -- a post is an asking price, not a sale).
 L.CUT = 0.05
+
+-- What is left of a unit's price once the auction house has taken its cut.
+function L.Net(price)
+  return floor(price * (1 - L.CUT) + 1e-6)
+end
+
+-- The lowest price at which a unit that cost `cost` is sold without a loss.
+function L.BreakEven(cost)
+  if type(cost) ~= "number" or cost <= 0 then return nil end
+  local p = floor(cost / (1 - L.CUT))
+  while L.Net(p) < cost do p = p + 1 end
+  return p
+end
+
+-- What a unit in the bags cost: the newest purchases of the record that make
+-- up the units held, averaged and rounded up; nil where none is on record.
+function L.PaidFor(log, id, have, since)
+  local left, qty, sum = tonumber(have) or 0, 0, 0
+  for i = #(log or {}), 1, -1 do
+    if left <= 0 then break end
+    local e = log[i]
+    if type(e) == "table" and e.id == id and e.k == "b" and (e.q or 0) > 0 and (e.t or 0) >= (since or 0) then
+      local n = min(left, e.q)
+      left, qty, sum = left - n, qty + n, sum + n * (e.c or 0) / e.q
+    end
+  end
+  if qty <= 0 or sum <= 0 then return nil end
+  return math.ceil(sum / qty - 1e-6)
+end
 function L.ItemRows(sum)
   local out = {}
   for id, s in pairs(sum or {}) do

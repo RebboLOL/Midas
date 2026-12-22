@@ -1,6 +1,6 @@
 -- Midas – Core: namespace, constants, helpers, events, slash, init
 local ADDON, M = ...
-M.version = "1.4.9"
+M.version = "1.4.10"
 -- Folders of this Midas that may share the namespace. A folder gets M only
 -- with the same version stamp: an old Midas_UI next to a new base stays off
 -- instead of half-working. Asking again gives M again. A module folder (true
@@ -1481,6 +1481,12 @@ function M.MergeRealm(old)
         t[oldKey] = nil
       end
     end
+  end
+  -- sales to a vendor: days of both keys add up
+  local vend = db.trade and db.trade.vend
+  if type(vend) == "table" and vend[oldKey] then
+    if vend[new] == nil then vend[new] = vend[oldKey] else addTo(vend[new], vend[oldKey]) end
+    vend[oldKey] = nil
   end
   -- sell-odds calibration: move where the new key has none; live prices: the
   -- newer reading of an item stays

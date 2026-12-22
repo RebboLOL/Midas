@@ -4039,7 +4039,7 @@ local TRADE_HELP = {
   avgsell = { "Average sale", "Average gold per sold UNIT (total proceeds / units sold) - directly comparable to Avg Buy, Current and Fair." },
   avgbuy = { "Average buy", "Average unit price YOU paid for this item over the last " .. (M.C.SELL_WINDOW or 60) .. " days - auction wins, vendor buys and trade-window buys. Compare with Avg Sell and Fair; Margin does the maths for the units you sold." },
   margin = { "Realized margin", "What you earned on the units you actually SOLD over the last " .. (M.C.SELL_WINDOW or 60) .. " days: sale proceeds after the AH cut minus your average buy price for those units.\n\nStock you bought but still hold does not count against it. \226\128\147 = no buys on record (crafted, farmed or looted), so there is no cost to compare." },
-  net   = { "Net cash flow", "Gold in minus gold out over the last " .. (M.C.SELL_WINDOW or 60) .. " days: sale proceeds (after the AH cut) minus EVERYTHING you paid for it - including stock you still hold. A fresh restock pushes it below zero; Margin shows what the sales themselves earned." },
+  net   = { "Net cash flow", "Gold in minus gold out over the last " .. (M.C.SELL_WINDOW or 60) .. " days: sale proceeds (after the AH cut) minus EVERYTHING you paid for it - including stock you still hold. A fresh restock pushes it below zero; Margin shows what the sales themselves earned. Bought units you sold to a vendor bring their gold back in here." },
   delta = { "% over / under Fair", "Current market price vs its Fair price.\n\n|cff5BD178Below (green)|r cheaper than fair = good to BUY.\n|cffF0635AAbove (red)|r pricier than fair = good to SELL." },
   iname = { "Item", "Click to sort by name (A-Z)." },
   icat  = { "Category", "Click to sort by item class." },
@@ -4301,7 +4301,7 @@ function M.BuildTrades(panel)
   end
   local win = M.C.SELL_WINDOW or 60
   st.sNet   = stat(0,   118, "NET P/L \194\183 " .. win .. "D",
-    { "Realized trading only: sale proceeds after fees, minus what you paid, over the window." })
+    { "Realized trading only: sale proceeds after fees, minus what you paid, over the window. Bought units you sold to a vendor count with the gold they brought back." })
   st.sHold  = stat(124, 118, "HOLDINGS \194\183 " .. win .. "D",
     { "Value change of everything you still HOLD (items only, gold excluded): today's holdings value minus the daily snapshot ~" .. win .. " days back.",
       "NET P/L books every buy as a cost although the items are still there. Bought for 3k and the stock is worth 9k now? That +6k shows HERE.",
@@ -4314,7 +4314,7 @@ function M.BuildTrades(panel)
   st.sFees  = stat(490, 84,  "AH FEES")
   st.sBuy   = stat(580, 104, "BOUGHT",
     { "AH and vendor buys over the window. Vendor buys of items you never sell (arrows, drinks) are own use and stay out.",
-      "The consumed line under it prices the bought units that were neither resold nor are still in stock - equips you put on, mats you used up. They read as losses in NET P/L and TOTAL; this line says how much of that was own consumption." })
+      "The consumed line under it prices the bought units that were neither resold (auction, trade or vendor) nor are still in stock - equips you put on, mats you used up. They read as losses in NET P/L and TOTAL; this line says how much of that was own consumption." })
   st.sFlow  = stat(690, 136, "SOLD / RETURNED")
   st.sRate  = stat(832, 112, "SELL-THROUGH")
   -- own consumption, tucked under the BOUGHT stat
@@ -5161,6 +5161,10 @@ function M.BuildWealth(panel)
     end
     if (e.sellQ or 0) > 0 then
       addKV("Sold", string.format("%d  \194\183  +%s net", e.sellQ, M.MoneyPlain(e.sellN or 0)), C.sub, C.green)
+    end
+    if (e.vendQ or 0) > 0 then
+      addKV("Sold to vendor", string.format("%d x %s  =  +%s", e.vendQ,
+        M.MoneyPlain(math.floor(e.vendG / e.vendQ)), M.MoneyPlain(e.vendG)), C.sub, C.green)
     end
     if (e.cons or 0) > 0 then
       addKV("Consumed", string.format("%d x %s  (in Bought)", e.cons,
@@ -6510,6 +6514,9 @@ function M.FillItemWorth()
   if ae then
     local line = string.format("since %s:  market %s  \194\183  trades %s",
       M.DayLabel(at2.refDay), fmtDelta(ae.dMarket), fmtDelta(ae.trade))
+    if (ae.vendQ or 0) > 0 then
+      line = line .. string.format("  \194\183  to vendor %d", ae.vendQ)
+    end
     if (ae.cons or 0) > 0 then
       line = line .. string.format("  \194\183  consumed %d", ae.cons)
     end
@@ -6524,6 +6531,8 @@ function M.FillItemWorth()
         elseif e.kind == "bought" then trade = trade - (e.gross or 0) end
       end
     end
+    local sale = M.VendorSales and M.VendorSales(realm, at2.refDay + 1)[id]
+    if sale then trade = trade + sale.g end
     parts[#parts + 1] = string.format("since %s:  market %s  \194\183  trades %s",
       M.DayLabel(at2.refDay), fmtDelta(dm), fmtDelta(trade))
   end
@@ -9125,8 +9134,30 @@ local function buildNewsFrame()
   if f.close then f.close:SetScript("OnClick", function() f:Hide() end) end
   f.show:SetScript("OnClick", function()
     local item = f._list and f._list[f._idx]
+    -- the tour goes on while its places are looked at: it steps down to the
+    -- edge of the screen and turns to the next page (the last one closes it)
+    if f._list == M.GUIDE and f._idx < #f._list then
+      if item and item.open then item.open() end
+      f:ClearAllPoints()
+      f:SetPoint("BOTTOM", UIParent, "BOTTOM", 0, 24)
+      f._aside = true
+      f._idx = f._idx + 1
+      renderNews(f)
+      f:Raise()
+      return
+    end
     f:Hide()
     if item and item.open then item.open() end
+  end)
+  -- a milestone card that came while the tour was open follows it
+  f:SetScript("OnHide", function()
+    local idx = f._after
+    f._after = nil
+    if idx and M.ShowOnboard then
+      C_Timer.After(0.5, function()
+        if not f:IsShown() then M.ShowOnboard(idx) end
+      end)
+    end
   end)
   return f
 end
@@ -9173,6 +9204,11 @@ function M.ShowGuide()
   end
   newsFrame = newsFrame or buildNewsFrame()
   local f = newsFrame
+  if f._aside then
+    f._aside = nil
+    f:ClearAllPoints()
+    f:SetPoint("CENTER", 0, 90)
+  end
   f._list, f._idx = M.GUIDE, 1
   renderNews(f)
   f:Show()
@@ -9267,12 +9303,17 @@ local OB_STAGES = {
   },
 }
 
--- show one onboarding card (shared frame with news/guide: last caller wins)
+-- show one onboarding card (shared frame with news/guide: last caller wins,
+-- but an open tour is never taken away - the card waits until it is closed)
 function M.ShowOnboard(idx)
   local e = OB_STAGES[idx]
   if not (e and M.db and M.db.config) then return end
   if InCombatLockdown and InCombatLockdown() then
     C_Timer.After(10, function() M.ShowOnboard(idx) end)
+    return
+  end
+  if newsFrame and newsFrame:IsShown() and newsFrame._list == M.GUIDE then
+    newsFrame._after = math.max(newsFrame._after or 0, idx)
     return
   end
   -- one-shot: marked before it shows (like newsSeen), and never backwards -

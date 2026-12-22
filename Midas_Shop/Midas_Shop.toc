@@ -2,7 +2,7 @@
 ## Title: Midas |cffE8B44AAH|r - Shopping Lists
 ## Notes: Shopping lists with price limits for Midas, and Disenchant deals: gear worth more disenchanted than it costs. Never buys by itself. Needs Midas.
 ## Author: Rebo
-## Version: 1.4.9
+## Version: 1.4.10
 ## Dependencies: Midas
 ## OptionalDeps: Midas_UI
 ## SavedVariables: MidasShopDB

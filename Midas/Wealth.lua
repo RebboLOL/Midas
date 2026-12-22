@@ -718,13 +718,15 @@ function M.ConsumedCost(nw, win)
       end
     end
   end
+  local vend = M.VendorSales and M.VendorSales(realm, refDay + 1) or {}
   local total = 0
   for id, bq in pairs(buyQ) do
     if bq > 0 then
       local qH = (nw.itemQty and nw.itemQty[id]) or 0
       local qR = (snap.iq and snap.iq[id]) or 0
       local gone = qR + bq - qH               -- units that left the stock
-      local consumed = math.min(bq, math.max(0, gone - (sellQ[id] or 0)))
+      local left = (sellQ[id] or 0) + (vend[id] and vend[id].q or 0)   -- sold on, auction or vendor
+      local consumed = math.min(bq, math.max(0, gone - left))
       if consumed > 0 then
         total = total + consumed * (buyC[id] / bq)
       end
@@ -786,6 +788,7 @@ end
 --   trade   = realized gold from AH/vendor trades of the item in the window
 --   pnl     = dStock + dMarket + trade  -- true P&L since R (ranks the list)
 --   buyQ/buyC, sellQ/sellN = the window's buys and sells per side
+--   vendQ/vendG = units a vendor took and the gold paid for them (in trade)
 --   cons/consCost = own consumption: bought, neither resold nor still held
 -- Reference prices are cached per (analysis generation, refDay) -- the only
 -- expensive side (DemandBase/Floor7 per item).
@@ -856,6 +859,13 @@ function M.WorthAttribution(nw, refDayOverride)
     end
   end
 
+  local vend = M.VendorSales and M.VendorSales(realm, refDay + 1) or {}
+  for id, v in pairs(vend) do
+    soldSum = soldSum + v.g
+    tradeBy[id] = (tradeBy[id] or 0) + v.g
+    qDelta[id] = (qDelta[id] or 0) - v.q
+  end
+
   -- union of ids: reference holdings + today's holdings (sold-out items with
   -- qH = 0 must appear as losers) + everything traded in the window (bought
   -- and used up, or farmed and sold, without ever showing in a snapshot)
@@ -920,14 +930,16 @@ function M.WorthAttribution(nw, refDayOverride)
     -- own consumption (the ConsumedCost rule): bought units that neither sold
     -- on nor sit in the stock were used up - priced at the window's avg buy
     local bq, sq = buyQ[id] or 0, sellQ[id] or 0
-    local cons = math.min(bq, math.max(0, qR + bq - sq - qH))
+    local vq = vend[id] and vend[id].q or 0
+    local cons = math.min(bq, math.max(0, qR + bq - sq - vq - qH))
     local consCost = cons > 0 and math.floor(cons * (buyC[id] or 0) / bq) or 0
     if math.abs(pnl) >= 1000 or math.abs(trade) >= 1000 then
       items[#items + 1] = { id = id, qR = qR, qH = qH, pR = pR, pH = pH,
                             dStock = dStock, dMarket = dMarket,
                             trade = trade, dTotal = dTot, pnl = pnl,
                             buyQ = bq, buyC = buyC[id] or 0, sellQ = sq,
-                            sellN = sellN[id] or 0, cons = cons, consCost = consCost }
+                            sellN = sellN[id] or 0, cons = cons, consCost = consCost,
+                            vendQ = vq, vendG = vend[id] and vend[id].g or 0 }
     end
   end
   table.sort(items, function(a, b) return math.abs(a.pnl) > math.abs(b.pnl) end)

@@ -71,6 +71,24 @@ local function canvasSize(canvas)
   return w, h
 end
 
+-- The drawn width of a label. On a canvas docked to the item tooltip the modern
+-- client keeps that width from addons as well; the same text is then measured
+-- on a font string of our own that hangs on nothing but the screen.
+local probe
+local function textWidth(fs, text)
+  local w = fs:GetStringWidth()
+  if not (issecret and issecret(w)) then return w or 0 end
+  if not probe then
+    probe = UIParent:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    probe:Hide()
+  end
+  if fs._mFont and M.Theme and M.Theme.RegFont then M.Theme.RegFont(probe, fs._mFont, fs._mSize) end
+  probe:SetText(text)
+  w = probe:GetStringWidth()
+  if not w or issecret(w) or w <= 0 then return #text * 6 end   -- a rough width beats no chart
+  return w
+end
+
 local function TC(key)
   local c = M.Theme and M.Theme.C[key]
   if c then return c[1], c[2], c[3] else return 0.8, 0.8, 0.8 end
@@ -1581,7 +1599,7 @@ function M.RenderAllTime(canvas, key)
           local lx0 = left + 6
           RoundDot(canvas, lx0, ly, 8, gr, gg, gb)
           local f1 = Label(canvas, lx0 + 6, ly, "Buys", "LEFT", TC("sub"))
-          local lx2 = lx0 + 6 + (f1:GetStringWidth() or 26) + 14
+          local lx2 = lx0 + 6 + textWidth(f1, "Buys") + 14
           RoundDot(canvas, lx2, ly, 8, rr, rg, rb)
           Label(canvas, lx2 + 6, ly, "Sells", "LEFT", TC("sub"))
           legend = true
@@ -1917,12 +1935,13 @@ function M.RenderAllTime(canvas, key)
     local anchor = (k == 0) and "LEFT" or ((k == labelN - 1) and (capped and "LEFT" or "RIGHT") or "CENTER")
     local lx = X(day)
     if lx < left then lx = left end
-    placed[#placed + 1] = { s = Label(canvas, lx, bottom - 12, M.DayLabelW(day), anchor, TC("muted")),
-      day = day, x = lx, anchor = anchor }
+    local text = M.DayLabelW(day)
+    placed[#placed + 1] = { s = Label(canvas, lx, bottom - 12, text, anchor, TC("muted")),
+      text = text, day = day, x = lx, anchor = anchor }
   end
   local function measure()
     for _, p in ipairs(placed) do
-      local w = p.s:GetStringWidth() or 0
+      local w = textWidth(p.s, p.text)
       p.l = (p.anchor == "LEFT") and p.x or ((p.anchor == "RIGHT") and (p.x - w) or (p.x - w / 2))
       p.r = p.l + w
     end
@@ -1930,7 +1949,7 @@ function M.RenderAllTime(canvas, key)
   measure()
   for i = 2, #placed do
     if placed[i].l < placed[i - 1].r + 6 then
-      for _, p in ipairs(placed) do p.s:SetText(M.DayLabel(p.day)) end
+      for _, p in ipairs(placed) do p.text = M.DayLabel(p.day); p.s:SetText(p.text) end
       measure()
       break
     end
@@ -2265,6 +2284,11 @@ function M.RenderHoldingChart(canvas, key, qty)
           t.cost = t.cost + e.gross
         end
       end
+    end
+    -- units a vendor took: they move the quantity, but are no trade dot
+    local vend = M.db.trade.vend and M.db.trade.vend[realm]
+    for day, items in pairs(vend or {}) do
+      if items[id] then delta[day] = (delta[day] or 0) - (items[id].q or 0) end
     end
   end
   -- unit value per day, the way net worth values the item today: that day's

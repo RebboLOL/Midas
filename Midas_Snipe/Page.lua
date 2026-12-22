@@ -34,6 +34,7 @@ local BOOK_PRICE, BOOK_SUM = 80, 40            -- the price column and the runni
 local FULL_TOP = 34                            -- the head of the full screen
 local LIMIT_ROW = { label = 54, boxes = { 58, 38, 38 } }
 local LOT_ROW = { label = 54, boxes = { 58 }, qty = true }
+local MOST_ROW = { label = 42, boxes = { 42 }, qty = true, bare = true }
 local ITEM_ROWS, FIND_ROWS = 14, 10
 local ROW_H = 20
 local DOT = "  \194\183  "
@@ -96,6 +97,7 @@ local SHORT = {
   { "^cheapest other offer now ", "low now " },
   { "^cheapest other offer ", "low " },
   { "^no other offers now", "no other offers" },
+  { "^no other offers in the list.*", "list empty, looking again" },
   { "^waiting for the auction house.*", "asking ..." },
   { "^asking the auction house again.*", "asking ..." },
   { "^waiting %- your own search goes first", "your search goes first" },
@@ -103,6 +105,7 @@ local SHORT = {
   { "^an offer is within the limit, but money or budget is short", "money or budget short" },
   { "^holding (%d+) %- others are below your sell limit", "hold %1, others below limit" },
   { "^buy limit (.-) is too high.*", "buy limit %1 too high" },
+  { "^bought (%d+) %- that is your Buy qty.*", "bought %1, Buy qty reached" },
 }
 local MISSED = "^missed %- "
 local function short(s)
@@ -178,8 +181,9 @@ end
 -- above the sell limit, mint your own. The two limits are rows of their own,
 -- sorted in by price. Follows the button a moment later.
 local MARK = { buy = { key = "green", name = "BUY TO" }, sell = { key = "red", name = "SELL FROM" },
-               fair = { key = "purple", name = "FAIR" } }
-local MARKS = { "buy", "fair", "sell" }
+               fair = { key = "purple", name = "FAIR" }, even = { key = "accent", name = "BREAK EVEN" },
+               vendor = { key = "sub", name = "VENDOR" } }
+local MARKS = { "buy", "even", "fair", "sell", "vendor" }
 
 local function fillBook(t)
   local core = S.core
@@ -195,13 +199,19 @@ local function fillBook(t)
   local sellAt = r and (r.sellMin or 0) > 0 and r.sellMin or nil
   -- Fair is Midas' value of this visit, not one worked out from the looks here
   local fairAt = r and core.fairFixed(r.id) or nil
+  -- the lowest price that brings back what a unit cost, after the cut
+  local evenAt = r and L.BreakEven(core.cost(r)) or nil
+  local vendorAt = r and core.vendor(r.id) or nil
   -- the rows of the limits, by price; a limit at the same price as another
-  -- keeps the order buy, fair, sell
+  -- keeps the order buy, even, fair, sell, vendor
   local due = {}
   if rows and #rows > 0 then
     if buyAt then due[#due + 1] = { k = "buy", at = buyAt } end
     if fairAt and fairAt > 0 then due[#due + 1] = { k = "fair", at = fairAt } end
     if sellAt then due[#due + 1] = { k = "sell", at = sellAt, from = true } end
+    -- these two only where at least three offers stay beside them
+    if evenAt and n - #due - 1 >= 3 then due[#due + 1] = { k = "even", at = evenAt, from = true } end
+    if vendorAt and n - #due - 1 >= 3 then due[#due + 1] = { k = "vendor", at = vendorAt } end
     table.sort(due, function(a, b)
       if a.at ~= b.at then return a.at < b.at end
       return a.k < b.k
@@ -265,6 +275,7 @@ local function fillBook(t)
     m.price:SetAlpha(dim); m.sum:SetAlpha(dim)
   end
   -- the limits that are due before an offer of this price, the lower one first
+  t.marks.sell.name:SetText((sellAt and evenAt and sellAt < evenAt) and "SELL: LOSS" or MARK.sell.name)
   local nextDue = 1
   local function marksBefore(price)
     while due[nextDue] do
@@ -420,6 +431,17 @@ local function dragMove(t)
   t.dropLine:Show()
   t.drop.text:SetText(d.at and ("SELL FROM " .. L.Money(d.at)) or "not at or below Buy to")
   t.drop.text:SetTextColor(S.core.color(d.at and "red" or "muted"))
+  -- what a unit sold there earns or loses once the cut is taken
+  local note, key = "", "muted"
+  if d.at then
+    local net, cost, vendor = L.Net(d.at), S.core.cost(r), S.core.vendor(r.id)
+    if cost and net < cost then note, key = "loss of " .. L.Money(cost - net) .. " each", "red"
+    elseif vendor and net < vendor then note, key = "a vendor pays more", "red"
+    elseif cost then note, key = "profit " .. L.Money(net - cost) .. " each", "green" end
+  end
+  t.drop.note:SetText(note)
+  t.drop.note:SetTextColor(S.core.color(key))
+  t.drop:SetHeight(note ~= "" and 28 or 16)
   t.drop:ClearAllPoints()
   t.drop:SetPoint("BOTTOMRIGHT", t.body, "TOPRIGHT", -6, y + 3)
   t.drop:Show()
@@ -447,6 +469,7 @@ local function buildGrip(t)
   g:SetScript("OnHide", function() if t.drag then dragEnd(t, false) end end)
   if ui.HelpTip then
     ui.HelpTip(g, "Sell from", { "Drag this line up or down and drop it between two offers: the sell limit goes one copper under the offer below it.",
+      "While you drag, the marker names the profit or loss per unit after the auction house cut. BREAK EVEN is the lowest price without a loss.",
       "It moves the limit only - posting stays your press. An item on Auto leaves Auto." })
   end
   g:Hide()
@@ -457,9 +480,11 @@ local function buildGrip(t)
   t.dropLine:Hide()
   t.drop = ui.Surface(body, "bg0", "border")
   t.drop:SetFrameLevel((body:GetFrameLevel() or 0) + 4)
-  t.drop:SetSize(128, 16)
+  t.drop:SetSize(140, 16)
   t.drop.text = ui.Text(t.drop, "tiny", "red", "semi")
-  t.drop.text:SetPoint("CENTER", 0, 0)
+  t.drop.text:SetPoint("TOP", 0, -3)
+  t.drop.note = ui.Text(t.drop, "tiny", "muted", "medium")
+  t.drop.note:SetPoint("TOP", 0, -15)
   t.drop:Hide()
 end
 
@@ -566,7 +591,7 @@ local function buildTile(panel)
   t.toggle:SetPoint("TOPRIGHT", -26, -6)
   t.toggle:SetScript("OnClick", function()
     if not t.id then return end
-    t.buy:Unfocus(); t.sell:Unfocus(); t.lot:Unfocus()
+    t.buy:Unfocus(); t.sell:Unfocus(); t.lot:Unfocus(); t.most:Unfocus()
     if core.runOf(t.id) then core.stopItem(t.id) else core.start(t.id) end
   end)
 
@@ -612,7 +637,11 @@ local function buildTile(panel)
   t.lot = core.moneyRow(body, 8, -73, "Post qty", function(n)
     if t.id then t.vLot = (n >= 1) and n or 0; core.setLot(t.id, n) end
   end, LOT_ROW)
-  t.lotHint = label(body, "tiny", "muted", nil, 8 + LOT_ROW.label + LOT_ROW.boxes[1] + 6, -79, "per post, empty = all")
+  -- the units the snipe buys at most, counted from its start
+  t.most = core.moneyRow(body, 8 + LOT_ROW.label + LOT_ROW.boxes[1] + 7, -73, "Buy qty", function(n)
+    if t.id then t.vMost = (n >= 1) and n or 0; core.setMost(t.id, n) end
+  end, MOST_ROW)
+  if ui.HelpTip and t.most.box then ui.HelpTip(t.most.box, "Units to buy", core.mostTip) end
   if ui.HelpTip and t.lot.box then
     ui.HelpTip(t.lot.box, "Units per post", { "How many units one press on SELL posts. Empty: everything in your bags.",
       "With a number set, the next lot is offered only when your last post is sold." })
@@ -987,6 +1016,11 @@ local function layoutTiles(on, w, h)
         if t.shownId ~= id or ((t.lot.focus or 0) == 0 and t.vLot ~= lot) then
           t.vLot = lot
           t.lot:Set(lot)
+        end
+        local most = core.most(id) or 0
+        if t.shownId ~= id or ((t.most.focus or 0) == 0 and t.vMost ~= most) then
+          t.vMost = most
+          t.most:Set(most)
         end
         if t.shownId ~= id or (not typing and (t.vBuy ~= buy or t.vSell ~= sell)) then
           t.shownId, t.vBuy, t.vSell = id, buy, sell

@@ -37,6 +37,9 @@ local TICK = 0.2            -- seconds between two looks at the clock
 local ANSWER_WAIT = 6       -- an unanswered search counts as lost after this
 local QUOTE_WAIT = 4        -- seconds to wait for the price of a commodity purchase
 local CONFIRM_HOLD = 8      -- a confirmed price is offered this long
+local BARE_LOOKS = 3        -- so many answers in a row without another offer make a market empty
+local BARE_TIME = 10        -- over at least this many seconds
+local BARE_SEEN = 30        -- and this many when other offers were there before
 local ACT_WAIT = 4          -- seconds to wait for the answer to a purchase or a post
 local MISS_SHOW = 8         -- seconds the button names a purchase that did not happen
 local MAX_ROWS = 60         -- rows read per list (cheapest first)
@@ -107,7 +110,7 @@ end
 -- ===== saved data ============================================================
 -- MidasSnipeDB is loaded after this file has run: read it in callbacks only
 -- enabled: the module ships switched off (Settings > Live Snipe switches it on)
-local DEF = { enabled = false, interval = 3, duration = 3, sound = true, budget = 0, baitPct = 40, auto = true, wheel = false,
+local DEF = { enabled = false, interval = 3, duration = 2, sound = true, budget = 0, baitPct = 40, auto = true, wheel = false,
               autoPct = 30, autoBase = "market", autoSell = "wall", guard = true }
 local function db()
   if type(MidasSnipeDB) ~= "table" then MidasSnipeDB = {} end
@@ -127,6 +130,12 @@ local function db()
       end
     end
     d.watch = list
+  end
+  -- Long was the preset until 1.4.10 and stands in every record, chosen or not:
+  -- it goes to the new preset once (a deposit grows with the duration)
+  if not d.durSet then
+    d.durSet = true
+    if d.duration == 3 then d.duration = DEF.duration end
   end
   -- the dock's own place is an offset from the auction house window (0.2.0)
   if type(d.pos) == "table" and (type(d.pos[1]) ~= "number" or type(d.pos[2]) ~= "number") then d.pos = nil end
@@ -203,7 +212,7 @@ local function setLimit(id, field, copper)
   local items = db().items
   local e = items[id] or {}
   e[field] = (copper and copper > 0) and copper or nil
-  items[id] = (e.buy or e.sell or e.auto or e.lot) and e or nil
+  items[id] = (e.buy or e.sell or e.auto or e.lot or e.most) and e or nil
 end
 
 -- the item's limits are on Auto: they come from its market (see A.apply)
@@ -217,6 +226,40 @@ function A.lot(id)
   local e = id and db().items[id]
   local n = e and tonumber(e.lot) or 0
   return n >= 1 and floor(n) or nil
+end
+
+-- the most units a snipe of the item buys, counted from its start (nil = no limit)
+function A.most(id)
+  local e = id and db().items[id]
+  local n = e and tonumber(e.most) or 0
+  return n >= 1 and floor(n) or nil
+end
+
+-- What a unit of a snipe's item cost: what the units in the bags were bought
+-- for (the module's record of the last 30 days), else the buy limit - the most
+-- a purchase of this snipe pays. -> cost, true when it is a price paid
+function A.cost(r)
+  if not r then return nil end
+  local paid = L.PaidFor(book().log, r.id, r.have, (time and time() or 0) - 30 * 86400)
+  if paid then return paid, true end
+  if (r.buyMax or 0) > 0 then return r.buyMax, false end
+  return nil
+end
+
+-- what a merchant pays for one unit (Settings: Vendor price in the offer book)
+function A.vendor(id)
+  if db().vendor ~= true then return nil end
+  local get = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+  if not get then return nil end
+  local v = select(11, get(id))
+  return type(v) == "number" and v > 0 and v or nil
+end
+
+-- the loss of a unit sold at this price, after the auction house cut; nil = none
+function A.loss(r, price)
+  local cost = A.cost(r)
+  local d = cost and price and (cost - L.Net(price)) or 0
+  return d > 0 and d or nil
 end
 
 -- ===== small helpers =========================================================
@@ -415,7 +458,9 @@ local function leadRun()
     end
   end
   if best then return best end
-  if cand then return runOf(cand.id) end
+  -- an item just opened is shown, running or not; one the player stopped does
+  -- not hide the snipes that still run
+  if cand and not (cand.left and not runOf(cand.id)) then return runOf(cand.id) end
   return runs[1]
 end
 
@@ -561,10 +606,13 @@ local function evaluate(r, answer)
       .. "(Settings > Live Snipe > Buy limit guard switches this check off.)",
       L.Money(r.buyMax), itemName(r.id), L.Money(over)))
   end
+  local most = A.most(r.id)
   local plan = L.Decide({
     commodity = r.commodity, rows = r.rows, buyMax = buyMax, sellMin = r.sellMin,
     funds = funds(), have = have, canSell = kind ~= nil, fair = fair,
-    lot = A.lot(r.id),
+    lot = A.lot(r.id), most = most and max(0, most - (r.got or 0)) or nil,
+    unsure = r.bareAt ~= nil and (r.bare < BARE_LOOKS
+      or now() - r.bareAt < (r.seen and BARE_SEEN or BARE_TIME)) or nil,
   })
   if plan.kind == "sell" then
     plan.sellKind = kind
@@ -608,6 +656,7 @@ local function rescan(r, why)
   -- decisions never read it
   r.seenRows = r.rows or r.seenRows
   r.rows, r.rowsAt, r.pending = nil, nil, false
+  r.bare, r.bareAt = nil, nil
   -- a purchase, made or missed: what comes next at this price is due first
   if bought then focusOn(r, true) end
   redraw()
@@ -759,6 +808,10 @@ end
 local function stopRun(r, note)
   if not r or not r.live then return end
   drop(r, note)
+  if note == "Stopped." then
+    A.stopAt = now()
+    if cand and cand.id == r.id then cand.left = true end
+  end
   syncWheel()
   redraw()
   changed()
@@ -794,6 +847,7 @@ local function start(id, later)
   if not slotAdd(id) then notes[id] = "All terminals are in use."; stopNote = nil; redraw(); return end
   if #runs == 0 then stats = { bought = 0, spent = 0, posted = 0 } end
   stopNote, notes[id] = nil, nil
+  if cand and cand.id == id then cand.left = nil end
   local key = (cand and cand.id == id and cand.key) or makeKey(id)
   runs[#runs + 1] = { id = id, key = key, buyMax = buy, sellMin = sell, live = true, auto = auto,
                       phase = "scan", phaseAt = now(), due = 0, sentAt = 0, pending = false }
@@ -860,10 +914,34 @@ function A.setLot(id, n, elsewhere)
   local items = db().items
   local e = items[id] or {}
   e.lot = n >= 1 and n or nil
-  items[id] = (e.buy or e.sell or e.auto or e.lot) and e or nil
+  items[id] = (e.buy or e.sell or e.auto or e.lot or e.most) and e or nil
   if elsewhere and panel and panel.shownId == id then panel.shownId = nil end
   local r = runOf(id)
   if r then evaluate(r) end
+  redraw()
+end
+
+-- The most units to buy were typed (0 or empty = no limit). The count starts
+-- anew with the number, as it does with Start. A price asked for or offered
+-- falls: it may be for more units than the number allows now.
+function A.setMost(id, n, elsewhere)
+  id = id or (panel and panel.shownId) or (cand and cand.id)
+  if not id then return end
+  n = floor(tonumber(n) or 0)
+  local items = db().items
+  local e = items[id] or {}
+  e.most = n >= 1 and n or nil
+  items[id] = (e.buy or e.sell or e.auto or e.lot or e.most) and e or nil
+  if elsewhere and panel and panel.shownId == id then panel.shownId = nil end
+  local r = runOf(id)
+  if r then
+    r.got = 0
+    if r.phase == "quote" or r.phase == "confirm" then
+      cancelQuote()
+      r.phase, r.plan = "scan", nil
+    end
+    evaluate(r)
+  end
   redraw()
 end
 
@@ -875,7 +953,7 @@ function A.set(id, on)
   local items = db().items
   local e = items[id] or {}
   e.auto = on or nil
-  items[id] = (e.buy or e.sell or e.auto or e.lot) and e or nil
+  items[id] = (e.buy or e.sell or e.auto or e.lot or e.most) and e or nil
   stopNote, notes[id] = nil, nil
   local r = runOf(id)
   if r then
@@ -1396,6 +1474,10 @@ local CLOSE_TIP = "Hides the dock until your next auction house visit. "
   .. "Settings > Live Snipe > Dock at the auction house turns it off for good."
 
 -- one note in the chat the first time the x is used (as Midas' docks do)
+A.MOST_TIP = {
+  "The most units this snipe buys, counted from Start. Empty: as many as your limit, your gold and the budget allow.",
+  "Once they are bought, BUY rests. Start or a new number counts from zero. Selling goes on.",
+}
 A.LOT_TIP = {
   "How many units one press on SELL posts. Empty: everything in your bags.",
   "With a number set, the next lot is offered only when your last post is sold.",
@@ -1529,7 +1611,7 @@ local function moneyRow(parent, x, y, title, onChange, spec)
   local font, size, flags = probe:GetFont()
   local bx = x + labelW
   local defs = { { "g", wide[1], 5 }, { "s", wide[2], 2 }, { "c", wide[3], 2 } }
-  if units then defs = { { "x", wide[1], 5 } } end
+  if units then defs = { { spec.bare and "" or "x", wide[1], 5 } } end
   for i, def in ipairs(defs) do
     local box = mkSurface(parent, "bg0", "border")
     box:SetSize(def[2], BOX_H)
@@ -1540,7 +1622,7 @@ local function moneyRow(parent, x, y, title, onChange, spec)
     unit:SetText(def[1])
     local eb = CreateFrame("EditBox", nil, box)
     eb:SetPoint("LEFT", 5, 0)
-    eb:SetPoint("RIGHT", -15, 0)
+    eb:SetPoint("RIGHT", (spec and spec.bare) and -5 or -15, 0)
     eb:SetHeight(BOX_H - 2)
     if font then eb:SetFont(font, size or 12, flags or "") else eb:SetFontObject("GameFontHighlight") end
     eb:SetTextColor(rgb("text"))
@@ -1802,8 +1884,10 @@ local function buildPanel(host)
   f.toggle = mkButton(f, "Start", 74, 22)
   f.toggle:SetPoint("TOPLEFT", 466, -22)
   f.toggle:SetScript("OnClick", function()
-    f.buy:Unfocus(); f.sell:Unfocus(); f.budget:Unfocus(); f.lot:Unfocus()
+    f.buy:Unfocus(); f.sell:Unfocus(); f.budget:Unfocus(); f.lot:Unfocus(); f.most:Unfocus()
     local r = f.lead
+    -- after a stop the dock may show the next snipe: a double click stops one only
+    if r and r.live and A.stopAt and now() - A.stopAt < 0.6 then return end
     if r and r.live then stopRun(r, "Stopped.") else start(f.shownId or nil) end
   end)
 
@@ -1830,9 +1914,12 @@ local function buildPanel(host)
     redraw()
   end)
 
-  -- the units one post holds: the next lot follows when this one is sold
-  f.lot = moneyRow(f, 466, -46, "Post qty", function(n) A.setLot(nil, n) end,
-    { track = true, label = 60, boxes = { 58 }, qty = true })
+  -- the units to buy at most, and the units one post holds
+  f.most = moneyRow(f, 466, -46, "Buy", function(n) A.setMost(nil, n) end,
+    { track = true, label = 21, boxes = { 35 }, qty = true, bare = true })
+  tipOn(f.most.box, "Units to buy", A.MOST_TIP)
+  f.lot = moneyRow(f, 524, -46, "Post", function(n) A.setLot(nil, n) end,
+    { track = true, label = 27, boxes = { 33 }, qty = true, bare = true })
   tipOn(f.lot.box, "Units per post", A.LOT_TIP)
 
   f.find = mkButton(f, "Opportunity Finder", 118, 22)
@@ -2035,13 +2122,20 @@ local function waitLine(r)
     return "buy limit " .. L.Money(r.buyMax) .. " is too high - nothing is bought\nnormal price " .. L.Money(r.over) .. ": lower the limit"
   end
   if r.noSell then return "selling this kind of item is not supported yet" end
+  if r.plan and r.plan.full and (r.have or 0) <= 0 then
+    return "bought " .. (r.got or 0) .. " - that is your Buy qty\nStart again or a new number buys more"
+  end
   if r.plan and r.plan.short then return "an offer is within the limit, but money or budget is short" end
+  if r.plan and r.plan.unsure then
+    return "no other offers in the list\nlooking again before anything is posted"
+  end
   if r.plan and r.plan.listed then
     return "holding " .. (r.have or 0) .. " - your last post is not sold yet"
   end
   if r.sellMin > 0 and (r.have or 0) > 0 and r.low and r.low < r.sellMin then
     return "holding " .. r.have .. " - others are below your sell limit"
   end
+  if r.plan and r.plan.full then return "bought " .. (r.got or 0) .. " - that is your Buy qty\n" .. limitsLine(r) end
   return (r.low and ("cheapest other offer " .. L.Money(r.low)) or "no other offers") .. "\n" .. limitsLine(r)
 end
 
@@ -2065,7 +2159,8 @@ local function face(r, id)
   elseif ph == "posting" then
     return "busy", "POSTING ...", ""
   elseif ph == "ready" and p and p.kind == "sell" then
-    return "sell", "SELL " .. p.qty, L.Money(p.price) .. " each"
+    local loss = A.loss(r, p.price)
+    return "sell", "SELL " .. p.qty, L.Money(p.price) .. " each" .. (loss and (", a loss of " .. L.Money(loss)) or "")
   end
   local small = waitLine(r)
   -- the guard holds a typed buy limit back: the big line says so
@@ -2098,6 +2193,7 @@ local function drawDock()
     panel.sell:Set(sell)
     panel.budget:Set(db().budget)
     panel.lot:Set(A.lot(id) or 0)
+    panel.most:Set(A.most(id) or 0)
   end
   panel.toggle.text:SetText(r and "Stop" or "Start")
   -- on Auto the fields follow the market, never the typing
@@ -2262,6 +2358,14 @@ local function gotRows(r, commodity, rows)
   end
   r.commodity, r.rows, r.rowsAt, r.pending = commodity, rows, t, false
   r.seenRows = nil
+  -- An empty answer is not an empty market yet: after a post or on a slow
+  -- server the list can come back without rows, and SELL would then ask Fair
+  -- although hundreds of cheaper offers stand there.
+  if L.LowestForeign(rows, commodity) then
+    r.bare, r.bareAt = nil, nil
+  else
+    r.bare, r.bareAt = (r.bare or 0) + 1, r.bareAt or t
+  end
   if r.phase == "scan" or r.phase == "ready" then
     A.apply(r)       -- limits on Auto follow the market before the decision
     evaluate(r, true)  -- the button first
@@ -2327,6 +2431,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
         -- an item purchase is through when the gold has left
         if r.live and r.phase == "buying" and r.plan and not r.plan.commodity then
           stats.bought = stats.bought + 1
+          r.got = (r.got or 0) + 1
           record("b", r.id, 1, paid)
           say(string.format("bought %s for %s.", itemName(r.id), L.Money(paid)))
           rescan(r)
@@ -2356,6 +2461,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
   elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
     if r.phase == "buying" and r.plan and r.plan.commodity then
       stats.bought = stats.bought + (r.plan.qty or 0)
+      r.got = (r.got or 0) + (r.plan.qty or 0)
       record("b", r.id, r.plan.qty or 0, r.plan.quote or r.plan.total)
       say(string.format("bought %d x %s for %s.", r.plan.qty or 0, itemName(r.id),
         L.Money(r.plan.quote or r.plan.total)))
@@ -2371,6 +2477,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
   elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
     if r.phase == "buying" and r.plan and not r.plan.commodity then
       stats.bought = stats.bought + 1
+      r.got = (r.got or 0) + 1
       record("b", r.id, 1, r.plan.total)
       say(string.format("bought %s for %s.", itemName(r.id), L.Money(r.plan.total)))
       rescan(r)
@@ -2460,8 +2567,8 @@ local ok, err, field = MidasAPI.RegisterModule({
         fmt = function(v) return floor(v) .. " s" end,
         get = function() return db().interval end,
         set = function(v) db().interval = max(2, min(10, floor(tonumber(v) or 3))) end },
-      { id = "duration", kind = "seg", title = "Auction duration", def = 3,
-        desc = "How long an auction posted with the SELL button runs.",
+      { id = "duration", kind = "seg", title = "Auction duration", def = 2,
+        desc = "How long an auction posted with the SELL button runs. A longer auction costs a higher deposit.",
         opts = { { key = 1, label = "Short" }, { key = 2, label = "Medium" }, { key = 3, label = "Long" } },
         get = function() return db().duration end,
         set = function(v) db().duration = v end },
@@ -2503,6 +2610,11 @@ local ok, err, field = MidasAPI.RegisterModule({
           reweigh()
           redraw()
         end },
+      { id = "vendor", kind = "switch", title = "Vendor price in the offer book", def = false,
+        desc = "Adds a VENDOR line to the offer book of every running terminal: what a merchant pays for one unit. While the SELL FROM line is dragged, it also says when a merchant would pay more than the auction house leaves you after its cut.",
+        tags = { "vendor", "merchant", "sell price", "offer book" },
+        get = function() return db().vendor == true end,
+        set = function(v) db().vendor = v and true or false; redraw() end },
       { id = "autopct", kind = "slider", title = "Auto: buy this far below normal", def = 30, min = 5, max = 80,
         desc = "For items on Auto (the Auto button on the dock and on every terminal): Buy to lies this far below the item's normal price, and follows it while the snipe runs.",
         tags = { "auto", "automatic", "limit", "percent", "below fair" },
@@ -2553,9 +2665,10 @@ local ok, err, field = MidasAPI.RegisterModule({
         .. "That is the Buy limit guard of Settings, there so that a slip like 4g for 4s does not buy the whole market. "
         .. "Post qty is how many units one press on SELL posts; empty posts everything in your bags. "
         .. "With a number set, the next lot is offered only when your last post is sold. "
+        .. "Buy qty is the most units a snipe buys, counted from Start; empty sets no such limit. On the dock the two fields are called Buy and Post. "
         .. "Budget is the most a run may spend; 0 means your gold is the only limit. "
         .. "The Live Snipe tab of the Midas window shows every running item as a terminal and adds up what your presses bought and posted.",
-      tags = { "snipe", "undercut", "buy limit", "sell limit" },
+      tags = { "snipe", "undercut", "buy limit", "sell limit", "quantity", "max quantity", "buy qty", "post qty" },
       go = { { "Switch it on", { setting = "enabled" } }, { "Mouse wheel", { setting = "wheel" } },
              { "Buy limit guard", { setting = "guard" } } } },
     { id = "terminals", title = "Live Snipe terminals",
@@ -2563,6 +2676,9 @@ local ok, err, field = MidasAPI.RegisterModule({
         .. "the cheapest offers of the auction house and a sign of what its snipe is about to do. "
         .. "Add the item that is open in the auction house with Add open item, or pick Live Snipe this item in any item's menu. "
         .. "In the offer book of a running terminal the SELL FROM line can be dragged: drop it between two offers and the sell limit goes one copper under the offer below it. "
+        .. "The BREAK EVEN line is the lowest price that brings back what a unit cost once the auction house has taken its 5 % cut: "
+        .. "the price you paid for the units in your bags, or Buy to while none of your purchases are there. The deposit is not counted. "
+        .. "While you drag, the marker names the profit or loss per unit, and SELL names a loss before you press. "
         .. "Start runs one terminal, Start all every terminal with limits; the auction house has to be open. "
         .. "The snipes take turns asking the auction house, so with more items each one's turn comes later - the bar above the tiles says how long a round takes. "
         .. "Speed goes to the purchase: while a BUY is armed only that item is asked for again, a purchase under way has the line to itself, "
@@ -2571,7 +2687,8 @@ local ok, err, field = MidasAPI.RegisterModule({
         .. "it serves the item that armed first, then the next, so the mouse stays where it is. "
         .. "The terminals need no dock - its x only hides it. Full screen gives the board the whole screen. "
         .. "Nothing is bought or posted without your press.",
-      tags = { "terminal", "tiles", "several items", "multi", "watch list" } },
+      tags = { "terminal", "tiles", "several items", "multi", "watch list", "break even", "loss", "profit", "cut", "vendor" },
+      go = { { "Vendor price", { setting = "vendor" } } } },
     { id = "auto", title = "Live Snipe: automatic limits",
       body = "The Auto button on the dock and on every terminal hands the two limits of an item to the module. "
         .. "With every answer of the auction house it sets Buy to a share below the item's normal price and Sell from at the price the market sells at, "
@@ -2706,6 +2823,7 @@ S.core = {
   runs = function() return runs end,
   runOf = runOf,
   fairFixed = fairFixed,
+  cost = A.cost, vendor = A.vendor,
   -- the character's gold, the budget set (0 = none), what this visit's
   -- purchases cost and what a BUY may still spend
   -- and what was spent against the budget since it was set
@@ -2733,6 +2851,10 @@ S.core = {
   -- the units per post of an item (nil = everything)
   lot = A.lot,
   setLot = function(id, n) A.setLot(id, n, true) end,
+  -- the most units a snipe of the item buys (nil = no limit)
+  most = A.most,
+  setMost = function(id, n) A.setMost(id, n, true) end,
+  mostTip = A.MOST_TIP,
   -- Auto: the limits of an item come from its market
   auto = A.is,
   setAuto = function(id, on) A.set(id, on) end,
@@ -2794,6 +2916,7 @@ S._test = {
     if r then act(r) end
   end,
   tick = tick, limitChanged = limitChanged, setAuto = A.set, isAuto = A.is, setLot = A.setLot, lot = A.lot,
+  setMost = A.setMost, most = A.most,
   AUTO = { trail = A.TRAIL, minUnits = A.MIN_UNITS },
   finder = function() return finder end, findStart = findStart, pick = pick,
   place = function() placePanel() end,

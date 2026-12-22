@@ -1546,6 +1546,7 @@ local function buildTradingTile(tr, h)
     local function amount(v) return (v and v > 0) and M.MoneyPlain(v) or "none" end
     tipKV("Sales after AH cut", amount(sm.grossSells - sm.fees), C.green)
     tipKV("AH buys", amount(sm.buyCost), C.red)
+    if (sm.vendorBack or 0) > 0 then tipKV("Sold back to vendors", M.MoneyPlain(sm.vendorBack), C.green) end
     tipKV("Net P/L", signedMoney(sm.net, false, true))
     if hm.at then
       -- the same window as the net-worth pill: every line adds up exactly

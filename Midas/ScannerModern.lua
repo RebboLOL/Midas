@@ -1052,13 +1052,50 @@ local lateUntil, quickTried, quickRan
 -- A request inside the ~15 min after the last snapshot (Midas' own or one
 -- taken over) gets no new snapshot from the server: it is not noted, so the
 -- rows still in the client are never stored again as a scan of "now".
+-- Midas counts the ~15 min from the answer, other addons count from their
+-- request (Auctionator does). After a slow answer their next request therefore
+-- comes while Midas still counts. Such a request is noted too, and its answer
+-- stored when the rows are not those of the last snapshot (snapshotSig).
 local ownAsk = false
 local foreignAsk            -- time() another addon asked for a snapshot (nil = none)
+local foreignEarly = false  -- it asked 15 min after the last request, not yet after the answer
+local askedAt               -- time() of the first request still without an answer
 if hooksecurefunc and type(AH.ReplicateItems) == "function" then
   pcall(hooksecurefunc, AH, "ReplicateItems", function()
+    local t = time()
+    if not askedAt or t - askedAt > LATE then askedAt = t end
     if ownAsk then return end
-    foreignAsk = (M.ScanCooldown() == 0) and time() or nil
+    foreignEarly = false
+    if M.ScanCooldown() == 0 then foreignAsk = t; return end
+    local last = M.db and M.db.config and M.db.config.lastSnapshot
+    if type(last) == "table" and last.at == lastReplicate() and t - (last.ask or t) >= REPLICATE_CD then
+      foreignAsk, foreignEarly = t, true
+    else
+      foreignAsk, askedAt = nil, nil
+    end
   end)
+end
+
+-- a short mark of the snapshot the client holds: its size and 40 rows of it
+local function snapshotSig()
+  local num = AH.GetNumReplicateItems() or 0
+  local h = num
+  for k = 0, num > 0 and 39 or -1 do
+    local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID =
+      AH.GetReplicateItemInfo(math.floor(k * (num - 1) / 39))
+    h = (h * 31 + (tonumber(count) or 0) * 7 + (tonumber(buyout) or 0) % 1000003 + (tonumber(itemID) or 0)) % 2147483647
+  end
+  return h
+end
+
+-- the server answered: NOW the ~15-min cooldown is real, for the whole account
+local function stampSnapshot()
+  local c = M.db and M.db.config
+  if c then
+    c.lastReplicate = time()
+    c.lastSnapshot = { at = c.lastReplicate, ask = askedAt or c.lastReplicate, sig = snapshotSig() }
+  end
+  askedAt = nil
 end
 
 local function send()
@@ -1223,19 +1260,23 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         M.Fire("SCAN_STATE", true)
         M.Print("Scan: the server's snapshot arrived late - storing it now.")
       end
-      -- the server answered: NOW the ~15-min replicate cooldown is real
-      if M.db and M.db.config then M.db.config.lastReplicate = time() end
+      stampSnapshot()
       processSnapshot()
     elseif foreignAsk and time() - foreignAsk <= LATE and M.AHOpen and captureOn()
         and not (M.scanning and not (price or quick)) then   -- not while a snapshot is being read
       foreignAsk = nil
+      -- asked a little early: rows Midas has stored already are no new scan
+      if foreignEarly then
+        foreignEarly = false
+        local last = M.db and M.db.config and M.db.config.lastSnapshot
+        if last and last.sig == snapshotSig() then return end
+      end
       quickStop()   -- the full snapshot covers every item
       priceStop()
       M.scanning = true
       M.scanKind = "full"
       M.Fire("SCAN_STATE", true)
-      -- the account's snapshot is used up for ~15 min, whoever asked
-      if M.db and M.db.config then M.db.config.lastReplicate = time() end
+      stampSnapshot()        -- used up for ~15 min, whoever asked
       M.Print("Scan: another addon asked for a full snapshot - Midas stores it too.")
       processSnapshot(true)
     end

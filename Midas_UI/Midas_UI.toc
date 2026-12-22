@@ -2,7 +2,7 @@
 ## Title: Midas |cffE8B44AAH|r - Window
 ## Notes: Window, charts, tooltips and settings of Midas. Needs Midas.
 ## Author: Rebo
-## Version: 1.4.9
+## Version: 1.4.10
 ## Dependencies: Midas
 ## X-Category: Auction/Economy
 ## Category-enUS: Auctions

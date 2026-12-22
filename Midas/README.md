@@ -568,7 +568,13 @@ every purchase and every post is still your press.
 **Post qty** (on the dock and on every terminal) is how many units one press on SELL posts; empty posts
 everything in your bags. With a number set, the next lot is offered only when your last post is sold.
 In the offer book of a running terminal the **SELL FROM** line can be dragged with the mouse: dropped
-between two offers, the sell limit goes one copper under the offer below it.
+between two offers, the sell limit goes one copper under the offer below it. The **BREAK EVEN** line is the
+lowest price that brings back what a unit cost after the 5% auction house cut: the price you paid for the units
+in your bags, or Buy to while none of your purchases are there (the deposit is not counted). While you drag, the
+marker names the profit or loss per unit, and SELL names a loss before you press. **Settings > Live Snipe >
+Vendor price in the offer book** (off by default) adds what a merchant pays.
+
+**Buy qty** (Buy on the dock) is the most units a snipe buys, counted from Start; empty sets no such limit.
 
 Up to twelve items run at once. The Live Snipe tab shows them as a board of **terminals**: one tile per
 item with its limits, its cheapest offers and its state, **Add open item**, **Start all** and **Stop
@@ -596,8 +602,12 @@ not listen to the auction house's searches before your first **Check now**.
 A shopping list holds the items you want to buy, each with a **price limit** of your own or, left empty,
 Midas' Fair price, and an amount if you like. The tab shows the newest price Midas knows for each item,
 how far it is from your limit and how old that price is; what is at or below its limit stands on top in
-green. Add an item from its item menu (**Add to shopping list**), by its ID or a shift-clicked link in the
+green. Add an item from its item menu (**Add to shopping list**), by its name, its ID or a shift-clicked link in the
 field of the tab, or with `/midas shop-add`. Up to 20 lists of 200 items each.
+
+**Import / Export** shows the list as text in Auctionator's format: copy it, or paste lists over it and
+press Import. Price limits and quantities come along, items join a list of the same name, and nothing on
+your lists is removed. Names work for items Midas has seen in a scan, in the language of your game.
 
 **Disenchant deals** is a list that fills itself from your last full scan: weapons and armor whose cheapest
 price is below what disenchanting them is worth - the materials at today's prices after the 5% auction
@@ -620,9 +630,12 @@ Mail subjects are matched via WoW's own localized strings, so this works in ever
 physical mail is de-duplicated so re-opening the mailbox never double-counts. Trades are dated by the day
 their mail arrived.
 
-Two more sources join the ledger:
+Three more sources join in:
 - **vendor buys** – booked once the gold has left; buys of items you never sell (arrows, drinks) count as
   own use, not as trading cost,
+- **sales to a vendor** – booked once the gold has arrived, per item and day. Net Worth shows them as *Sold to
+  vendor* and no longer as consumed, and the gold for units you bought counts in the net P/L. They stay out of
+  the average sale price, the sell-through and Fair, and are not listed in the History,
 - **the player trade window** – items one way and gold the other book as *Trade sell* / *Trade buy* (the gold
   split over several items by Fair); swaps and gifts are listed without a price, trades with your own
   characters are transfers and stay out. Trade-window sales count toward your gold, not toward the

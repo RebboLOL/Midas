@@ -325,6 +325,12 @@ local function buildHead(panel)
   head.ren = ui.Button(head, "Rename", 70, 22)
   head.ren:SetPoint("RIGHT", head.del, "LEFT", -6, 0)
   head.ren:SetScript("OnClick", function() P.StartRename() end)
+  head.io = ui.Button(head, "Import / Export", 112, 22)
+  head.io:SetPoint("RIGHT", head.ren, "LEFT", -6, 0)
+  head.io:SetScript("OnClick", function() if P.IOShown() then P.CloseIO() else P.OpenIO() end end)
+  ui.HelpTip(head.io, "Import / Export", {
+    "Shows this list as text, in the format of Auctionator. Copy it, or paste lists over it and press Import.",
+  })
   head.redo = ui.Button(head, "Recompute", 92, 22)
   head.redo:SetPoint("RIGHT", head.check, "LEFT", -6, 0)
   head.redo:SetScript("OnClick", function() core().computeDeals() end)
@@ -377,15 +383,15 @@ end
 local function buildTools(panel)
   tools = CreateFrame("Frame", nil, panel)
   tools:SetHeight(TOOL_H)
-  tools.input = ui.Input(tools, 280, TOOL_H, "Item ID or shift-click an item")
+  tools.input = ui.Input(tools, 280, TOOL_H, "Item name, ID or shift-click")
   tools.input:SetPoint("TOPLEFT", 0, 0)
   local eb = tools.input.edit
   local function add()
     local text = eb:GetText() or ""
     if text:match("^%s*$") then return end
-    local ok, why, list = core().addItem(text)
+    local ok, why, list, id, hits, n = core().addItem(text)
     if ok or why == "have" then eb:SetText("") end
-    tools.note, tools.noteAt = core().addLine(ok, why, text, list), GetTime()
+    tools.note, tools.noteAt = core().addLine(ok, why, text, list, id, hits, n), GetTime()
     P.Refresh()
   end
   eb:HookScript("OnEnterPressed", function(self) add(); self:ClearFocus() end)
@@ -403,6 +409,82 @@ local function buildTools(panel)
       if type(link) == "string" and eb:HasFocus() then eb:Insert(link) end
     end)
   end
+end
+
+-- ===== import and export: a text field in the place of the table =============
+local io
+local function buildIO(panel)
+  io = ui.Surface(panel, "bg1", "border")
+  io:Hide()
+  io.title = label(io, "tiny", "muted", "medium", 12, -9, "THIS LIST AS TEXT")
+  io.hint = label(io, "small", "sub", nil, 12, -26)
+  io.box = ui.Surface(io, "bg0", "border")
+  io.box:SetPoint("TOPLEFT", 12, -46)
+  io.box:SetPoint("BOTTOMRIGHT", -12, 42)
+  io.box:EnableMouse(true)
+  local sf = CreateFrame("ScrollFrame", nil, io.box)
+  sf:SetPoint("TOPLEFT", 6, -6)
+  sf:SetPoint("BOTTOMRIGHT", -6, 6)
+  local probe = ui.Text(io, "small", "text")
+  probe:Hide()
+  local font, size, flags = probe:GetFont()
+  local eb = CreateFrame("EditBox", nil, sf)
+  io.edit, io.scroll = eb, sf
+  eb:SetMultiLine(true)
+  eb:SetAutoFocus(false)
+  eb:SetMaxLetters(0)
+  if font then eb:SetFont(font, size or 11, flags or "") else eb:SetFontObject("GameFontHighlightSmall") end
+  eb:SetTextColor(rgb("text"))
+  eb:SetWidth(600)
+  sf:SetScrollChild(eb)
+  local function scrollTo(v)
+    local top = sf:GetVerticalScrollRange()
+    sf:SetVerticalScroll(max(0, min(type(top) == "number" and top or 0, v)))
+  end
+  sf:EnableMouseWheel(true)
+  sf:SetScript("OnMouseWheel", function(_, delta) scrollTo((sf:GetVerticalScroll() or 0) - delta * 36) end)
+  -- the line with the cursor stays in sight
+  eb:SetScript("OnCursorChanged", function(_, _, y, _, lh)
+    local h, at = sf:GetHeight(), sf:GetVerticalScroll()
+    if type(y) ~= "number" or type(h) ~= "number" or type(at) ~= "number" then return end
+    y = -y
+    if y < at then scrollTo(y) elseif y + (lh or 12) > at + h then scrollTo(y + (lh or 12) - h) end
+  end)
+  eb:SetScript("OnEscapePressed", function(self) self:ClearFocus(); P.CloseIO() end)
+  io.box:SetScript("OnMouseDown", function() eb:SetFocus() end)
+  io.go = ui.Button(io, "Import", 80, 22)
+  io.go:SetPoint("BOTTOMRIGHT", -12, 10)
+  io.go:SetScript("OnClick", function()
+    local line, all = core().import(eb:GetText() or "")
+    tools.note, tools.noteAt = line, GetTime()
+    io.hint:SetText(line)
+    if all then rowOff = 0; P.CloseIO() else P.Refresh() end
+  end)
+  io.close = ui.Button(io, "Close", 70, 22)
+  io.close:SetPoint("RIGHT", io.go, "LEFT", -6, 0)
+  io.close:SetScript("OnClick", function() P.CloseIO() end)
+end
+
+function P.IOShown() return io ~= nil and io:IsShown() end
+
+function P.OpenIO()
+  if not io then return end
+  local text, left = core().export()
+  io.list = L.Active(core().db())
+  io.hint:SetText(left > 0 and (left .. " items without a name yet are left out - open this again in a moment.")
+    or "Ctrl+C copies it. To import, paste lists over it (Auctionator's export, or one item per line) and press Import.")
+  io:Show()
+  P.Refresh()
+  io.edit:SetText(text)
+  io.edit:SetFocus()
+  io.edit:HighlightText()
+end
+
+function P.CloseIO()
+  if not io then return end
+  io.edit:ClearFocus()
+  io:Hide()
+  P.Refresh()
 end
 
 -- ===== the table =============================================================
@@ -620,7 +702,7 @@ local function layoutTable(x, y, w, h, de)
         why = "Nothing in the last scan meets your conditions - Settings > Shopping Lists sets the minimum profit, margin and qualities."
       end
     else
-      why = "This list is empty. Type an item ID or shift-click an item into the field above, or right-click any item in Midas: Add to shopping list."
+      why = "This list is empty. Type a name or an item ID or shift-click an item into the field above, import a list, or right-click any item in Midas: Add to shopping list."
     end
   end
   tbl.empty:SetWidth(w - 24)
@@ -676,6 +758,7 @@ function P.Refresh()
   head.check:SetShown(not de)
   head.del:SetShown(not de)
   head.ren:SetShown(not de)
+  head.io:SetShown(not de)
   head.redo:SetShown(de)
   -- right to left; each button as wide as its label needs
   local btnW
@@ -685,6 +768,7 @@ function P.Refresh()
     btnW = fitButton(head.redo, 92)
   else
     btnW = fitButton(head.check, 92) + 6 + fitButton(head.del, 70) + 6 + fitButton(head.ren, 70)
+      + 6 + fitButton(head.io, 112)
   end
   head.title:SetWidth(max(80, mw - btnW - 12))
   head.title:SetText(de and "Disenchant deals" or L.Active(d).name)
@@ -760,6 +844,16 @@ function P.Refresh()
   -- the rows
   local yt = ty - TOOL_H - GAP
   layoutTable(x0, yt, mw, h + yt - PAD, de)
+  -- the text field belongs to the list it was opened on
+  if io:IsShown() and (de or io.list ~= L.Active(d)) then io.edit:ClearFocus(); io:Hide() end
+  if io:IsShown() then
+    io:ClearAllPoints()
+    io:SetPoint("TOPLEFT", x0, yt)
+    io:SetSize(mw, h + yt - PAD)
+    io.hint:SetWidth(mw - 24)
+    io.edit:SetWidth(mw - 40)
+  end
+  tbl:SetShown(not io:IsShown())
 end
 
 function P.Build(panel, kit)
@@ -769,6 +863,7 @@ function P.Build(panel, kit)
   buildCards(panel)
   buildTools(panel)
   buildTable(panel)
+  buildIO(panel)
 end
 
 function P.OnShow()
@@ -790,5 +885,5 @@ function P.Shown() return shown end
 
 -- the parts the tests reach
 P._parts = function()
-  return { side = side, head = head, cards = cards, tools = tools, tbl = tbl }
+  return { side = side, head = head, cards = cards, tools = tools, tbl = tbl, io = io }
 end

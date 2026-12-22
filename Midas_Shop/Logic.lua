@@ -202,6 +202,140 @@ function L.ListsOf(st, item)
   return out
 end
 
+-- ===== names =================================================================
+-- index = { [lower-case name] = item id }
+-- -> id | nil, matches: the item of that very name, else the only one whose
+--    name holds the text; several = nil and their names (at most five)
+function L.FindName(index, text)
+  text = type(text) == "string" and text:match("^%s*(.-)%s*$"):lower() or ""
+  if text == "" then return nil, {} end
+  if index[text] then return index[text], {} end
+  local hits, n, id = {}, 0, nil
+  if #text >= 3 then
+    for name, v in pairs(index) do
+      if name:find(text, 1, true) then n = n + 1; id = v; hits[#hits + 1] = name end
+    end
+  end
+  if n == 1 then return id, {} end
+  table.sort(hits)
+  for i = #hits, 6, -1 do hits[i] = nil end
+  return nil, hits, n
+end
+
+-- ===== import and export =====================================================
+-- The formats of Auctionator, so lists move between the two:
+--   today:   List name^"Dream Dust"^"Heart of Fire";;;;;;;;;1.5;;#;;20
+--            one list per line; an entry may carry a search with fields split by
+--            ";": the 10th is the most to pay in gold, the 14th the quantity
+--   earlier: *** List name, then one item per line
+-- Lines without either are items of the list `fallback` (nil = no name).
+-- -> { { name, items = { { text, limit, qty } } } }
+local function entryOf(s)
+  s = s:match("^%s*(.-)%s*$")
+  if s == "" then return nil end
+  local e = { text = s }
+  if s:find(";", 1, true) and not s:find("|H", 1, true) then
+    local f = {}
+    for part in (s .. ";"):gmatch("([^;]*);") do f[#f + 1] = part end
+    e.text = f[1]:match("^%s*(.-)%s*$")
+    local gold, qty = tonumber(f[10]), tonumber(f[14])
+    if gold and gold > 0 then e.limit = floor(gold * 10000 + 0.5) end
+    if qty and qty > 0 then e.qty = floor(qty) end
+  end
+  e.text = e.text:match('^"(.*)"$') or e.text
+  if e.text == "" then return nil end      -- a search by category names no item
+  return e
+end
+
+function L.ParseImport(text)
+  local out, cur = {}, nil
+  local function open(name)
+    name = cleanName(name)
+    cur = { name = name ~= "" and name or nil, items = {} }
+    out[#out + 1] = cur
+  end
+  text = type(text) == "string" and text:gsub("\r\n?", "\n") or ""
+  for line in (text .. "\n"):gmatch("([^\n]*)\n") do
+    line = line:match("^%s*(.-)%s*$")
+    if line == "" then
+      -- nothing
+    elseif line:match("^%*") then
+      open(line:gsub("^%*+", ""))
+    elseif line:find("^", 1, true) then
+      local name, rest = line:match("^([^%^]*)%^(.*)$")
+      open(name)
+      for part in (rest .. "^"):gmatch("([^%^]*)%^") do
+        cur.items[#cur.items + 1] = entryOf(part)
+      end
+      cur = nil                            -- the list ends with its line
+    else
+      if not cur then open("") end
+      cur.items[#cur.items + 1] = entryOf(line)
+    end
+  end
+  return out
+end
+
+-- Put parsed lists into the saved ones. A list of that name takes the items in
+-- (nothing on it is lost), a new name makes a new list, no name = the active
+-- one. resolve(text) -> item id or nil.
+-- -> { added, have, lists, missing = { texts }, full = items or lists that had no room }
+function L.Import(st, parsed, resolve)
+  local res = { added = 0, have = 0, lists = 0, missing = {}, full = 0 }
+  local first
+  for _, p in ipairs(parsed) do
+    local at
+    if not p.name then at = st.active end
+    for i, l in ipairs(st.lists) do
+      if p.name and l.name:lower() == p.name:lower() then at = at or i end
+    end
+    local ids, any = {}, false
+    for _, e in ipairs(p.items) do
+      local id = L.ItemID(e.text) or resolve(e.text)
+      if id then ids[#ids + 1] = { id, e }; any = true
+      else res.missing[#res.missing + 1] = e.text end
+    end
+    -- a list of which no item is known is not made
+    if not at and any then
+      local was = st.active
+      if L.NewList(st, p.name) then at = #st.lists end
+      st.active = was
+    end
+    if at then
+      if any then first = first or at; res.lists = res.lists + 1 end
+      for _, v in ipairs(ids) do
+        local ok, why = L.AddItem(st.lists[at], v[1], v[2].limit, v[2].qty)
+        if ok then res.added = res.added + 1
+        elseif why == "have" then res.have = res.have + 1
+        else res.full = res.full + 1 end
+      end
+    else
+      res.full = res.full + #ids
+    end
+  end
+  if first then st.active = first end
+  return res
+end
+
+-- a list in Auctionator's format; nameOf(id) -> its name, nil = not known yet
+-- (then the entry is left out and counted)
+function L.Export(list, nameOf)
+  local out, left = { (list.name:gsub("[%^\n]", " ")) }, 0
+  for _, e in ipairs(list.items) do
+    local name = nameOf(tonumber(e.key))
+    if name then
+      local s = '"' .. name .. '"'
+      if e.limit or e.qty then
+        s = s .. ";;;;;;;;;" .. (e.limit and tostring(e.limit / 10000) or "") .. ";;#;;" .. (e.qty or "")
+      end
+      out[#out + 1] = s
+    else
+      left = left + 1
+    end
+  end
+  return table.concat(out, "^"), left
+end
+
 -- ===== rows of a list ========================================================
 -- priceOf(key) -> { now, fair, at }  (copper, copper, unix time of `now`)
 -- A row: key, limit (the entry's own or Fair), own (true = the entry's own),

@@ -1,5 +1,20 @@
 # Midas – Changelog
 
+## 1.4.10 – 2026-12-22
+- **Live Snipe: more control over buying and selling.**
+  - **No more selling at a loss by accident.** A BREAK EVEN line in every running offer book shows the lowest price that covers what you paid after the auction house cut; dragging SELL FROM names the profit or loss per unit, and SELL names a loss before you press. Settings > Live Snipe can add the vendor price to the book.
+  - **Buy qty.** The most units a snipe buys, counted from Start: set 20 and BUY rests once you have 20, whatever else is within your limit. Empty means no such limit, as before.
+  - **Posts run for the medium duration.** Long was the preset and costs the highest deposit. Yours moves to Medium once; Settings > Live Snipe > Auction duration sets it back.
+  - **Fixed: a post at the normal price above cheaper offers.** When the auction house sent an empty list for a moment, SELL took the market for sold out and asked the item's Fair price. It now looks again several times before it believes an empty market.
+  - **Fixed: a button stuck on Stopped.** Stopping one terminal no longer covers the snipes that still run.
+- **Shopping Lists: by name, and to and from Auctionator.**
+  - **Add by name.** Type an item's name, or a part of it that fits one item only. Midas knows the names of items it has seen in a scan.
+  - **Import / Export.** Paste lists from Auctionator, limits and quantities included, or one item name per line; the same window copies your list out.
+- **Net Worth: sales to a vendor count.** Units you sell to a vendor now show as "Sold to vendor" with the gold they brought, instead of reading as consumed and as a loss; the net P/L in Trades and on Start counts that gold for units you bought. Average sale, sell-through and Fair stay as they are. Counts from this version on.
+- **Fixed: scans by Auctionator that Midas missed.** When the server was slow to answer one full scan, Midas ignored Auctionator's next one 15 minutes later. It is stored now.
+- **Fixed: the get-started tour stays open.** Show me opens the place and turns to the next page instead of closing the tour, and a milestone tip waits until you are done.
+- **Fixed: an error message at item tooltips.** The price chart below an item tooltip no longer stops with "secret number value" while it places its date labels.
+
 ## 1.4.9 – 2026-12-22
 - **Live Snipe: a guard for the buy limit.** A typed buy limit at or above the item's normal price no longer buys anything: the button shows CHECK LIMIT until you lower it. A slip like 4g for 4s cannot buy up the market any more. Limits set by Auto are not affected; Settings > Live Snipe > Buy limit guard switches the check off.
 - **Disenchanting: a bonus for buffs, if you want it.** Settings > Tooltips > Disenchant bonus adds the extra materials a buff like the camp buff of an Arcane Salvager gives on uncommon gear. You set the percent you see on average; tooltip, Crafting and Disenchant deals count with it.
