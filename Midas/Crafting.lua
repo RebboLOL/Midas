@@ -749,6 +749,17 @@ local function deBand(quality, ilvl)
   return nil
 end
 
+-- Settings > "Disenchant bonus" (opt-in, config.deBonus = 1..100 percent):
+-- extra materials a buff adds to disenchanting uncommon gear (WoW Forever: the
+-- camp buff of an Arcane Salvager). The game names no number, so the player
+-- sets what they measured; nil = none.
+function M.DisenchantBonus()
+  local c = M.db and M.db.config
+  local v = c and tonumber(c.deBonus)
+  if not v or v <= 0 then return 0 end
+  return math.min(100, math.floor(v + 0.5))
+end
+
 -- expected disenchant value of one item: nil when it cannot be disenchanted
 -- (or its item info is not loaded yet)
 function M.DisenchantValue(id)
@@ -775,6 +786,13 @@ function M.DisenchantValue(id)
     end
   end
   table.sort(res.results, function(a, b) return a.chance > b.chance end)
+  -- the bonus counts for uncommon gear only; the result rows keep the plain counts
+  local bonus = (quality == 2) and M.DisenchantBonus() or 0
+  if bonus > 0 then
+    res.bonus = bonus
+    res.now = res.now * (1 + bonus / 100)
+    res.fair = res.fair * (1 + bonus / 100)
+  end
   local sNow, sFair = M.SellPrice(id)
   res.sellNow = sNow and sNow * (1 - AH_CUT)
   res.sellFair = sFair and sFair * (1 - AH_CUT)
@@ -1020,6 +1038,7 @@ function M.CraftTipRows(id, mode, header)
   end
   if de then
     local tag = de.complete and "" or "  |cff9a968c(partial)|r"
+    if de.bonus then tag = "  |cff9a968c(+" .. de.bonus .. "%)|r" .. tag end
     rows[#rows + 1] = { "double", "Disenchant  " .. G .. "~" .. money(de.now) .. "|r" .. tag,
       P .. "fair ~" .. money(de.fair) .. "|r", 0.78, 0.76, 0.70, 0.78, 0.76, 0.70 }
     -- Settings > "Disenchant results" (opt-in, config.tooltipDE): one row per

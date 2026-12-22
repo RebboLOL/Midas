@@ -550,7 +550,10 @@ seconds. When other sellers offer it at or below your buy limit, the dock's butt
 while nobody else is below your sell limit and you hold the item in your bags, it turns to **SELL**.
 **Every purchase and every post is one press of yours** on that button – the module never buys or posts
 by itself. A commodity purchase takes two presses (ask for the price, then confirm it). A snipe stops
-when you stop it or close the auction house; a search of your own only makes it wait a moment. With
+when you stop it or close the auction house; a search of your own only makes it wait a moment. A typed
+buy limit at or above the item's normal price buys nothing – the button shows **CHECK LIMIT** until you
+lower it, so a slip like 4g for 4s cannot buy up the market (**Buy limit guard** in Settings > Live
+Snipe, on by default). With
 **Mouse wheel presses the button** (Settings > Live Snipe, off by default) one notch of the wheel is one
 such press while a snipe runs. The module's own searches leave the offer book and the price chart on the
 item you picked.
@@ -738,7 +741,8 @@ it starts off the page, the player puts it on in the tray or in Settings, its ti
 and opens its tab, and an error shows a card inside the tile. Since API version 5 (`Has("modules.pages")`) a module reaches every page of an item and adds its own:
 `ui.OpenItem(item, page)` opens `"chart"`, `"tree"`, `"book"`, `"heat"`, `"trades"` or `"stock"`, `ui.ItemPages(item)` lists the pages Midas has for the item,
 `ui.LinkBar(parent, opts)` is the row of chips the Charts and Crafting tabs show for an item, and `itemPages = { { label, short, color, tip, shown(item), extra(item), run(item) } }`
-puts a chip of the module on every such row and into the item menu. Every callback of a module runs trapped: ten errors stop the module
+puts a chip of the module on every such row and into the item menu. Since Midas 1.4.9 (`ui.API_VERSION` 3) `ui.Book(parent, opts)` is the offer book as a widget:
+`book:SetItem(item)` draws the ladder of the last full scan, `book:SetLevels(levels, item)` levels of the module's own. Every callback of a module runs trapped: ten errors stop the module
 for the session (`/midas modules` lists the modules, `/midas modules reset <id>` starts one
 again), Midas itself keeps running. The call returns `true` or `false` plus a fixed word and the
 field it refers to, and never prints to chat. Every field with its limits is listed at the top of

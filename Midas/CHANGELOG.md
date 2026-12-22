@@ -1,5 +1,10 @@
 # Midas – Changelog
 
+## 1.4.9 – 2026-12-22
+- **Live Snipe: a guard for the buy limit.** A typed buy limit at or above the item's normal price no longer buys anything: the button shows CHECK LIMIT until you lower it. A slip like 4g for 4s cannot buy up the market any more. Limits set by Auto are not affected; Settings > Live Snipe > Buy limit guard switches the check off.
+- **Disenchanting: a bonus for buffs, if you want it.** Settings > Tooltips > Disenchant bonus adds the extra materials a buff like the camp buff of an Arcane Salvager gives on uncommon gear. You set the percent you see on average; tooltip, Crafting and Disenchant deals count with it.
+- **Modules: the offer book as a widget.** A module can now put Midas' offer book into its own tab with `ui.Book`, for an item of the last scan or for price levels of its own.
+
 ## 1.4.8 – 2026-12-22
 - **Live Snipe: the price per piece in the log.** Each purchase and post in the live log now names the price of a single piece next to the sum.
 - **Fixed: two error messages.** The price chart at the item tooltip no longer stops with "secret number value", and Mob value no longer makes the game report a protected function when it switches on.

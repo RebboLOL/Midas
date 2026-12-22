@@ -1523,15 +1523,7 @@ local function ahBookPanel()
     row:SetPoint("TOPLEFT", 10, -60 - (r - 1) * 18)
     row:SetPoint("TOPRIGHT", -10, -60 - (r - 1) * 18)
     row:SetHeight(18)
-    row.price = T.Text(row, T.SIZE.small, "text", T.FONT_MED)
-    row.price:SetPoint("LEFT", 0, 0); row.price:SetWidth(64); row.price:SetJustifyH("RIGHT")
-    row.ghost = row:CreateTexture(nil, "BORDER")
-    row.ghost:SetColorTexture(C.sub[1], C.sub[2], C.sub[3], 0.14)
-    row.bar = row:CreateTexture(nil, "ARTWORK")
-    row.own = row:CreateTexture(nil, "ARTWORK")
-    row.qty = T.Text(row, T.SIZE.small, "text", T.FONT_MED)
-    row.cum = T.Text(row, T.SIZE.small, "sub")
-    row.cum:SetPoint("RIGHT", 0, 0); row.cum:SetWidth(40); row.cum:SetJustifyH("RIGHT")
+    M.BookRowNew(row)
     ahb.rows[r] = row
   end
   local pu = C.purple or C.accent
@@ -1551,6 +1543,192 @@ end
 -- (Inventory.lua), the scan's are floored, so one auction can read 1c apart.
 local function scanLevelAt(byPrice, p)
   return byPrice[p] or byPrice[p - 1]
+end
+
+-- The pieces every drawn book shares (the dock below, MidasAPI.UI.Book) -----
+-- the parts of one row: price | ghost of the supply before it | bar (your own
+-- share in mint) | units | running total
+function M.BookRowNew(row)
+  row.price = T.Text(row, T.SIZE.small, "text", T.FONT_MED)
+  row.price:SetPoint("LEFT", 0, 0); row.price:SetWidth(64); row.price:SetJustifyH("RIGHT")
+  row.ghost = row:CreateTexture(nil, "BORDER")
+  row.ghost:SetColorTexture(C.sub[1], C.sub[2], C.sub[3], 0.14)
+  row.bar = row:CreateTexture(nil, "ARTWORK")
+  row.own = row:CreateTexture(nil, "ARTWORK")
+  row.qty = T.Text(row, T.SIZE.small, "text", T.FONT_MED)
+  row.cum = T.Text(row, T.SIZE.small, "sub")
+  row.cum:SetPoint("RIGHT", 0, 0); row.cum:SetWidth(40); row.cum:SetJustifyH("RIGHT")
+  return row
+end
+
+-- levels -> rows: levels of one displayed price share a row. With an item id
+-- also your own asks per row (every character of this realm+faction). They
+-- sit INSIDE a scanned level only at its exact copper price: a 1c undercut
+-- posted after the scan reads like the level (silver rounding) but is supply
+-- the scan never saw.
+-- -> rows { lbl, price, qty, cum }, own units by lbl, own units in all,
+--    own units posted after the scan
+function M.BookLadder(id, d)
+  local gl = {}
+  for _, l in ipairs(d.levels) do
+    local lbl = M.MoneyPlain(l.price)
+    local g = gl[#gl]
+    if g and g.lbl == lbl then g.qty = g.qty + l.qty; g.cum = l.cum
+    else gl[#gl + 1] = { lbl = lbl, price = l.price, qty = l.qty, cum = l.cum } end
+  end
+  local myByLbl, myQty, myNew = {}, 0, 0
+  if id and M.db and M.db.chars then
+    local lvByPrice = {}
+    for _, l in ipairs(d.levels) do lvByPrice[l.price] = l end
+    for _, ch in pairs(M.db.chars) do
+      local a = ch.auctions and ch.auctions[id]
+      if a and (not M.CharInScope or M.CharInScope(ch)) then
+        myQty = myQty + (a.qty or 0)
+        if a.lv then for p, q in pairs(a.lv) do
+          local l = scanLevelAt(lvByPrice, p)
+          local inScan = l and math.min(q, l.qty) or 0
+          if inScan > 0 then
+            local lbl = M.MoneyPlain(l.price); myByLbl[lbl] = (myByLbl[lbl] or 0) + inScan
+          end
+          myNew = myNew + (q - inScan)
+        end end
+      end
+    end
+  end
+  return gl, myByLbl, myQty, myNew
+end
+
+-- one row e of M.BookLadder into a row of M.BookRowNew: W2 = the width the
+-- bars share, maxCum = the running total at its right end, own = your units
+function M.BookRowPaint(row, e, W2, maxCum, fair, own)
+  row.bar:Hide(); row.own:Hide(); row.ghost:Hide()
+  local mint = C.mint or C.accent
+  local below = fair and e.price < fair
+  local pc = below and C.green or C.text
+  row.price:SetText(e.lbl); row.price:SetTextColor(pc[1], pc[2], pc[3])
+  local prev = e.cum - e.qty
+  local gw = W2 * prev / maxCum
+  row.ghost:ClearAllPoints(); row.ghost:SetPoint("LEFT", 82, 0); row.ghost:SetHeight(10)
+  if prev > 0 then row.ghost:SetWidth(math.max(1, gw)); row.ghost:Show() end
+  own = math.min(own or 0, e.qty)
+  local bw = math.max(3, W2 * e.qty / maxCum)
+  local ownW = (own > 0) and math.min(bw, math.max(2, math.floor(bw * own / e.qty + 0.5))) or 0
+  local otherW = bw - ownW
+  local rgb = below and C.green or (C.teal or C.accent)
+  row.bar:ClearAllPoints(); row.bar:SetPoint("LEFT", 82 + gw, 0); row.bar:SetHeight(10)
+  row.bar:SetColorTexture(rgb[1], rgb[2], rgb[3], below and 0.8 or 0.7)
+  if otherW > 0 then row.bar:SetWidth(otherW); row.bar:Show() end
+  row.own:ClearAllPoints(); row.own:SetPoint("LEFT", 82 + gw + otherW, 0); row.own:SetHeight(10)
+  row.own:SetColorTexture(mint[1], mint[2], mint[3], 0.85)
+  if ownW > 0 then row.own:SetWidth(ownW); row.own:Show() end
+  row.qty:ClearAllPoints()
+  row.qty:SetPoint("LEFT", (ownW > 0) and row.own or row.bar, "RIGHT", 5, 0)
+  row.qty:SetText(e.qty)
+  row.cum:SetText(e.cum)
+end
+
+-- M.BookWidget(parent, o) -> the ladder as a widget of its own (MidasAPI.UI.Book
+-- hands it to modules; its rows stay inside). The caller sizes and places the
+-- frame; as many rows as fit its height are drawn, 18 px each.
+--   o.rows    = at most this many rows (up to 40)
+--   o.fair    = false: no green below Fair, no Fair line
+--   o.note    = false: no text when the item has no ladder
+--   o.onClick = function(level, button), level = { price, qty, cum }
+--   f:SetItem(key)          the ladder of the last full scan; nil empties
+--   f:SetLevels(levels, key) levels of the caller's own { price, qty, cum },
+--                           cheapest first; key (optional) gives Fair
+--   f:Refresh()             draw again (after a scan, after a new size)
+--   all three return rows shown, rows in all
+function M.BookWidget(parent, o)
+  o = o or {}
+  local BOOK_ROW_H, BOOK_ROWS_MAX = 18, 40
+  local f = CreateFrame("Frame", nil, parent)
+  f:SetSize(300, 200)
+  local rows, st = {}, { shown = 0, total = 0 }
+  local pu = C.purple or C.accent
+  local fairLine = f:CreateTexture(nil, "OVERLAY")
+  fairLine:SetColorTexture(pu[1], pu[2], pu[3], 0.9)
+  fairLine:SetHeight(1); fairLine:Hide()
+  local note = T.Text(f, T.SIZE.small, "sub")
+  note:SetPoint("TOPLEFT", 0, -4); note:SetPoint("TOPRIGHT", 0, -4)
+  note:SetJustifyH("LEFT"); note:SetWordWrap(true)
+  local function rowAt(i)
+    local row = rows[i]
+    if row then return row end
+    row = CreateFrame("Frame", nil, f)
+    row:SetPoint("TOPLEFT", 0, -(i - 1) * BOOK_ROW_H)
+    row:SetPoint("TOPRIGHT", 0, -(i - 1) * BOOK_ROW_H)
+    row:SetHeight(BOOK_ROW_H)
+    M.BookRowNew(row)
+    if o.onClick then
+      row.hl = row:CreateTexture(nil, "BACKGROUND")
+      row.hl:SetAllPoints(); row.hl:SetColorTexture(C.text[1], C.text[2], C.text[3], 0.06); row.hl:Hide()
+      row:EnableMouse(true)
+      row:SetScript("OnEnter", function(self) self.hl:Show() end)
+      row:SetScript("OnLeave", function(self) self.hl:Hide() end)
+      row:SetScript("OnMouseUp", function(self, button)
+        local e = self._e
+        if e then o.onClick({ price = e.price, qty = e.qty, cum = e.cum }, button) end
+      end)
+    end
+    rows[i] = row
+    return row
+  end
+  local function paint()
+    for _, row in ipairs(rows) do row:Hide(); row._e = nil end
+    fairLine:Hide(); note:SetText("")
+    st.shown, st.total = 0, 0
+    local d
+    if st.levels then d = { levels = st.levels }
+    elseif st.id and M.GetDepth then d = M.GetDepth(st.id) end
+    if not (d and d.levels[1]) then
+      if st.key and not st.levels and o.note ~= false then note:SetText("No scan data for this item.") end
+      return 0, 0
+    end
+    local fair
+    if st.key and o.fair ~= false and M.Metrics then
+      local m = M.Metrics(M.GetSeries(st.key) or {}, st.key)
+      fair = m and m.fair and m.fair > 0 and m.fair or nil
+    end
+    local gl, mine = M.BookLadder((not st.levels) and st.id or nil, d)
+    local h, w = f:GetHeight(), f:GetWidth()
+    h = (type(h) == "number" and h > 0) and h or 200
+    w = (type(w) == "number" and w > 0) and w or 300
+    local n = math.min(#gl, o.rows or BOOK_ROWS_MAX, BOOK_ROWS_MAX, math.max(1, math.floor(h / BOOK_ROW_H + 0.01)))
+    local maxCum = math.max(1, gl[n].cum)
+    local W2 = math.max(40, w - 82 - 34 - 40)
+    local fairAbove
+    for i = 1, n do
+      local e, row = gl[i], rowAt(i)
+      row._e = e
+      row:Show()
+      M.BookRowPaint(row, e, W2, maxCum, fair, mine[e.lbl])
+      if fair and not fairAbove and e.price >= fair then fairAbove = i end
+    end
+    if fairAbove and fairAbove > 1 then
+      local ly = -(fairAbove - 1) * BOOK_ROW_H
+      fairLine:ClearAllPoints()
+      fairLine:SetPoint("TOPLEFT", 0, ly); fairLine:SetPoint("TOPRIGHT", 0, ly)
+      fairLine:Show()
+    end
+    st.shown, st.total = n, #gl
+    return n, #gl
+  end
+  function f:SetItem(key)
+    st.key = key and tostring(key) or nil
+    st.id = st.key and (tonumber(st.key) or tonumber(st.key:match("^gr?:(%d+)"))) or nil
+    st.levels = nil
+    return paint()
+  end
+  function f:SetLevels(levels, key)
+    st.key = key and tostring(key) or nil
+    st.id = nil
+    st.levels = levels
+    return paint()
+  end
+  function f:Refresh() return paint() end
+  f:SetScript("OnSizeChanged", function() if st.key or st.levels then paint() end end)
+  return f
 end
 
 local function ahBookFill(id)
@@ -1578,37 +1756,7 @@ local function ahBookFill(id)
   f.sub:SetText(string.format("%d listed  \194\183  scanned %s", d.listed or d.units, agoTxt))
   local m = M.Metrics(M.GetSeries(key) or {}, key)
   local fair = m and m.fair and m.fair > 0 and m.fair or nil
-  -- same display-price grouping as the big book
-  local gl = {}
-  for _, l in ipairs(d.levels) do
-    local lbl = M.MoneyPlain(l.price)
-    local g = gl[#gl]
-    if g and g.lbl == lbl then g.qty = g.qty + l.qty; g.cum = l.cum
-    else gl[#gl + 1] = { lbl = lbl, price = l.price, qty = l.qty, cum = l.cum } end
-  end
-  -- your own asks per displayed price (every character of this realm+faction).
-  -- They sit INSIDE a scanned level only at its exact copper price: a 1c
-  -- undercut posted after the scan reads like the level (silver rounding)
-  -- but is supply the scan never saw
-  local lvByPrice = {}
-  for _, l in ipairs(d.levels) do lvByPrice[l.price] = l end
-  local myByLbl, myQty, myNew = {}, 0, 0
-  if M.db and M.db.chars then
-    for _, ch in pairs(M.db.chars) do
-      local a = ch.auctions and ch.auctions[id]
-      if a and (not M.CharInScope or M.CharInScope(ch)) then
-        myQty = myQty + (a.qty or 0)
-        if a.lv then for p, q in pairs(a.lv) do
-          local l = scanLevelAt(lvByPrice, p)
-          local inScan = l and math.min(q, l.qty) or 0
-          if inScan > 0 then
-            local lbl = M.MoneyPlain(l.price); myByLbl[lbl] = (myByLbl[lbl] or 0) + inScan
-          end
-          myNew = myNew + (q - inScan)
-        end end
-      end
-    end
-  end
+  local gl, myByLbl, myQty, myNew = M.BookLadder(id, d)
   local availH = (f:GetHeight() or 400) - 60 - 40
   local n = math.min(#gl, AHB_ROWS, math.max(4, math.floor(availH / 18)))
   local maxCum = math.max(1, gl[n].cum)
@@ -1618,28 +1766,7 @@ local function ahBookFill(id)
   for i = 1, n do
     local e, row = gl[i], f.rows[i]
     row:Show()
-    local below = fair and e.price < fair
-    local pc = below and C.green or C.text
-    row.price:SetText(e.lbl); row.price:SetTextColor(pc[1], pc[2], pc[3])
-    local prev = e.cum - e.qty
-    local gw = W2 * prev / maxCum
-    row.ghost:ClearAllPoints(); row.ghost:SetPoint("LEFT", 82, 0); row.ghost:SetHeight(10)
-    if prev > 0 then row.ghost:SetWidth(math.max(1, gw)); row.ghost:Show() end
-    local own = math.min(myByLbl[e.lbl] or 0, e.qty)
-    local bw = math.max(3, W2 * e.qty / maxCum)
-    local ownW = (own > 0) and math.min(bw, math.max(2, math.floor(bw * own / e.qty + 0.5))) or 0
-    local otherW = bw - ownW
-    local rgb = below and C.green or (C.teal or C.accent)
-    row.bar:ClearAllPoints(); row.bar:SetPoint("LEFT", 82 + gw, 0); row.bar:SetHeight(10)
-    row.bar:SetColorTexture(rgb[1], rgb[2], rgb[3], below and 0.8 or 0.7)
-    if otherW > 0 then row.bar:SetWidth(otherW); row.bar:Show() end
-    row.own:ClearAllPoints(); row.own:SetPoint("LEFT", 82 + gw + otherW, 0); row.own:SetHeight(10)
-    row.own:SetColorTexture(mint[1], mint[2], mint[3], 0.85)
-    if ownW > 0 then row.own:SetWidth(ownW); row.own:Show() end
-    row.qty:ClearAllPoints()
-    row.qty:SetPoint("LEFT", (ownW > 0) and row.own or row.bar, "RIGHT", 5, 0)
-    row.qty:SetText(e.qty)
-    row.cum:SetText(e.cum)
+    M.BookRowPaint(row, e, W2, maxCum, fair, myByLbl[e.lbl])
     if fair and not fairAbove and e.price >= fair then fairAbove = i end
   end
   -- one thin FAIR line on the edge between below- and above-fair rows

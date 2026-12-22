@@ -223,6 +223,12 @@ local OPTS = {
     set = function(on) cfg().tooltipDE = on and true or nil end,
     desc = "Under the Disenchant line of gear: every possible result with its odds and count, and what one costs at the auction house now. Needs the craft cost lines.",
     tags = { "disenchant", "de", "disenchant results", "dust", "essence", "shard", "enchanting", "materials", "odds" } },
+  { id = "deBonus", g = "tip", sec = "Extra lines", title = "Disenchant bonus", kind = "slider", min = 0, max = 100, def = 0, badge = "NEW",
+    get = function() return (M.DisenchantBonus and M.DisenchantBonus()) or 0 end,
+    set = function(v) cfg().deBonus = (v and v > 0) and v or nil; redraw() end,
+    fmt = function(v) return (v > 0) and ("+" .. v .. "%") or "none" end, minL = "none", maxL = "+100%",
+    desc = "Extra materials you get from disenchanting uncommon gear under a buff, like the camp buff of an Arcane Salvager. The game names no number: set what you see on average. Raises the disenchant value everywhere - tooltip, Crafting and Disenchant deals, there with the next Recompute.",
+    tags = { "disenchant", "de", "disenchant bonus", "campfire", "camp", "camping", "buff", "arcane salvager", "salvager", "extra materials", "enchanting", "yield" } },
   { id = "stackLine", g = "tip", sec = "Extra lines", title = "Stack price", kind = "seg", def = "OFF", badge = "NEW",
     opts = { { key = "OFF", label = "Off" }, { key = "ALWAYS", label = "Always" }, { key = "SHIFT", label = "Shift" }, { key = "CTRL", label = "Ctrl" }, { key = "ALT", label = "Alt" } },
     get = function()

@@ -108,7 +108,7 @@ end
 -- MidasSnipeDB is loaded after this file has run: read it in callbacks only
 -- enabled: the module ships switched off (Settings > Live Snipe switches it on)
 local DEF = { enabled = false, interval = 3, duration = 3, sound = true, budget = 0, baitPct = 40, auto = true, wheel = false,
-              autoPct = 30, autoBase = "market", autoSell = "wall" }
+              autoPct = 30, autoBase = "market", autoSell = "wall", guard = true }
 local function db()
   if type(MidasSnipeDB) ~= "table" then MidasSnipeDB = {} end
   local d = MidasSnipeDB
@@ -543,9 +543,27 @@ local function evaluate(r, answer)
   if r.phase ~= "scan" and r.phase ~= "ready" then return end
   local have, loc = bagStock(r.id)
   local kind = have > 0 and sellKind(r.id, loc) or nil
+  local fair = fairOf(r.id)
+  -- The guard: a typed buy limit at or above the item's normal price is a slip
+  -- (4g for 4s) and buys nothing - no plan is made, so no button arms for it.
+  -- Limits on Auto come from the market and need none.
+  local buyMax, over = r.buyMax, nil
+  if buyMax > 0 and not r.auto and db().guard ~= false then
+    over = L.BuyGuard(L.Levels(r.rows, r.commodity), buyMax, fair, A.MIN_UNITS)
+    if over then buyMax = 0 end
+  end
+  r.over = over
+  if not over then
+    r.overSaid = nil
+  elseif r.overSaid ~= r.buyMax then
+    r.overSaid = r.buyMax
+    say(string.format("the buy limit %s for %s is at or above its normal price (%s). Nothing is bought - lower the limit. "
+      .. "(Settings > Live Snipe > Buy limit guard switches this check off.)",
+      L.Money(r.buyMax), itemName(r.id), L.Money(over)))
+  end
   local plan = L.Decide({
-    commodity = r.commodity, rows = r.rows, buyMax = r.buyMax, sellMin = r.sellMin,
-    funds = funds(), have = have, canSell = kind ~= nil, fair = fairOf(r.id),
+    commodity = r.commodity, rows = r.rows, buyMax = buyMax, sellMin = r.sellMin,
+    funds = funds(), have = have, canSell = kind ~= nil, fair = fair,
     lot = A.lot(r.id),
   })
   if plan.kind == "sell" then
@@ -2013,6 +2031,9 @@ local function waitLine(r)
     if now() < quietUntil then return "waiting - your own search goes first" end
     return "waiting for the auction house ..."
   end
+  if r.over then
+    return "buy limit " .. L.Money(r.buyMax) .. " is too high - nothing is bought\nnormal price " .. L.Money(r.over) .. ": lower the limit"
+  end
   if r.noSell then return "selling this kind of item is not supported yet" end
   if r.plan and r.plan.short then return "an offer is within the limit, but money or budget is short" end
   if r.plan and r.plan.listed then
@@ -2046,7 +2067,10 @@ local function face(r, id)
   elseif ph == "ready" and p and p.kind == "sell" then
     return "sell", "SELL " .. p.qty, L.Money(p.price) .. " each"
   end
-  return "wait", "WATCHING", waitLine(r)
+  local small = waitLine(r)
+  -- the guard holds a typed buy limit back: the big line says so
+  if r.over and small:find("^buy limit ") then return "wait", "CHECK LIMIT", small end
+  return "wait", "WATCHING", small
 end
 
 local function drawDock()
@@ -2470,6 +2494,15 @@ local ok, err, field = MidasAPI.RegisterModule({
           syncWheel()
           redraw()
         end },
+      { id = "guard", kind = "switch", title = "Buy limit guard", def = true,
+        desc = "A typed buy limit at or above the item's normal price buys nothing: the button shows CHECK LIMIT instead of BUY until the limit is lowered. So a slip - 4g typed for 4s - cannot buy the whole market. The normal price is the market level, the price half of the units listed are at or below (with only a few units listed: the dearest of them); a limit up to the Fair price of Midas always counts. Limits set by Auto are not checked. Off: every typed limit counts as it stands.",
+        tags = { "guard", "safety", "typo", "buy limit", "too high", "protect" },
+        get = function() return db().guard ~= false end,
+        set = function(v)
+          db().guard = v and true or false
+          reweigh()
+          redraw()
+        end },
       { id = "autopct", kind = "slider", title = "Auto: buy this far below normal", def = 30, min = 5, max = 80,
         desc = "For items on Auto (the Auto button on the dock and on every terminal): Buy to lies this far below the item's normal price, and follows it while the snipe runs.",
         tags = { "auto", "automatic", "limit", "percent", "below fair" },
@@ -2483,7 +2516,7 @@ local ok, err, field = MidasAPI.RegisterModule({
         get = function() return db().autoBase == "fair" and "fair" or "market" end,
         set = function(v) db().autoBase = (v == "fair") and "fair" or "market"; A.again() end },
       { id = "autosell", kind = "seg", title = "Auto: sell at", def = "wall",
-        desc = "Where Auto puts Sell from. Sell wall: one copper under the first price that holds a large share of the units listed; the post waits until the cheaper units in front of it are gone. Cheapest regular: one copper under the cheapest offer above the buy limit. Off: Auto sets a buy limit only. It never asks less than what you paid plus the auction house cut.",
+        desc = "Where Auto puts Sell from. Sell wall: one copper under the first price above the buy limit that holds at least a tenth of the units listed; the post waits until the cheaper units in front of it are gone. Cheapest regular: one copper under the cheapest offer above the buy limit. Off: Auto sets a buy limit only. It never asks less than what you paid plus the auction house cut.",
         tags = { "auto", "sell wall", "undercut", "sell limit" },
         opts = { { key = "wall", label = "Sell wall" }, { key = "low", label = "Cheapest regular" }, { key = "off", label = "Off" } },
         get = function() local v = db().autoSell; return (v == "low" or v == "off") and v or "wall" end,
@@ -2516,12 +2549,15 @@ local ok, err, field = MidasAPI.RegisterModule({
         .. "A snipe stops when you close the auction house or press Stop; a search of your own only makes the snipes wait a moment. "
         .. "The dock shows the item you opened last, and switches to the item whose button arms. "
         .. "With both limits set, the sell limit must be above the buy limit. "
+        .. "A typed buy limit at or above the item's normal price buys nothing: the button shows CHECK LIMIT until the limit is lowered. "
+        .. "That is the Buy limit guard of Settings, there so that a slip like 4g for 4s does not buy the whole market. "
         .. "Post qty is how many units one press on SELL posts; empty posts everything in your bags. "
         .. "With a number set, the next lot is offered only when your last post is sold. "
         .. "Budget is the most a run may spend; 0 means your gold is the only limit. "
         .. "The Live Snipe tab of the Midas window shows every running item as a terminal and adds up what your presses bought and posted.",
       tags = { "snipe", "undercut", "buy limit", "sell limit" },
-      go = { { "Switch it on", { setting = "enabled" } }, { "Mouse wheel", { setting = "wheel" } } } },
+      go = { { "Switch it on", { setting = "enabled" } }, { "Mouse wheel", { setting = "wheel" } },
+             { "Buy limit guard", { setting = "guard" } } } },
     { id = "terminals", title = "Live Snipe terminals",
       body = "The Live Snipe tab of the Midas window is a board of terminals: one tile per item, each with its own buy limit, sell limit, "
         .. "the cheapest offers of the auction house and a sign of what its snipe is about to do. "
@@ -2542,12 +2578,14 @@ local ok, err, field = MidasAPI.RegisterModule({
         .. "writes both into the fields and keeps them moving with the market. "
         .. "The normal price is the market level - the price half of the listed units are at or below, so a few cheap units do not move it - or the Fair price of Midas. "
         .. "It follows a market that moved over about a minute: a sudden cheap offer is a chance to buy first and the new normal only later. "
-        .. "Sell from aims one copper under the first sell wall, a price that holds a large share of the units, or one copper under the cheapest regular offer; "
+        .. "Sell from aims one copper under the first sell wall: going up from Buy to, the first price that holds at least a tenth of all units listed. "
+        .. "With no such wall in the list it aims one copper under the cheapest offer above Buy to; "
         .. "it never asks less than the buy limit plus the auction house cut. "
+        .. "Out of the box Buy to lies 30 % below the normal price and Sell from goes by the sell wall; both can be changed in Settings > Live Snipe. "
         .. "SELL arms only when nobody else stands below Sell from: the cheaper offers in front are bought up first. "
         .. "An item on Auto starts without typed limits. Typing a limit switches Auto off for that item, and the limits stay where Auto left them. "
         .. "Auto sets limits and nothing else: every purchase and every post is still your press, and the budget counts as always.",
-      tags = { "auto", "automatic", "trailing", "sell wall", "below fair", "percent" },
+      tags = { "auto", "automatic", "trailing", "sell wall", "below fair", "percent", "default", "sell from", "calculate" },
       go = { { "How far below", { setting = "autopct" } }, { "Normal price", { setting = "autobase" } }, { "Sell at", { setting = "autosell" } } } },
     { id = "finder", title = "Snipe Opportunity Finder",
       body = "The Opportunity Finder button on the Live Snipe dock looks for bait: a few units of a common, stacking item "

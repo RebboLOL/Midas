@@ -431,7 +431,7 @@ local function annotate(tooltip, itemID)
   local craft = cfg and cfg.tooltipCraft
   local coins = cfg and cfg.coinIcons
   local vendor = cfg and cfg.tooltipVendor
-  local deRes = cfg and cfg.tooltipDE
+  local deRes = cfg and (tostring(cfg.tooltipDE) .. ":" .. tostring(cfg.deBonus))
   local memo = M._mCache and M._mCache.items
   local hit = memo and memo[tostring(itemID)]
   local stackN, bags = stackCount(tooltip, itemID)

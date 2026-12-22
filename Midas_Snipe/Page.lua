@@ -102,6 +102,7 @@ local SHORT = {
   { "^selling this kind of item is not supported yet", "cannot sell this kind" },
   { "^an offer is within the limit, but money or budget is short", "money or budget short" },
   { "^holding (%d+) %- others are below your sell limit", "hold %1, others below limit" },
+  { "^buy limit (.-) is too high.*", "buy limit %1 too high" },
 }
 local MISSED = "^missed %- "
 local function short(s)
@@ -132,6 +133,8 @@ local function paintTile(t)
     big, key = "MISSED", "red"
     note = note:gsub(MISSED, "")
   end
+  -- the guard holds the buy limit back: nothing is bought until it is lowered
+  if mode == "wait" and big == "CHECK LIMIT" then key = "red" end
   t.action.big:SetTextColor(core.color(key))
   t.action.big:SetText(big)
   local bw = t.action.big:GetStringWidth()

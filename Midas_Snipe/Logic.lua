@@ -49,6 +49,34 @@ function L.Check(buyMax, sellMin)
   return true
 end
 
+-- The guard of a typed buy limit. A snipe buys what stands below the market; a
+-- limit at or above the market's level - 4g typed for 4s - would buy the
+-- market itself, as far as the gold goes. Such a limit buys nothing.
+--   levels: the item's list as a price ladder (L.Levels), fair: its Fair price
+--   minUnits: a market with fewer units of others names no level of its own
+-- A limit up to Fair always stands: a market that dipped below Fair may be
+-- bought. Above Fair (or with no Fair known) it has to stay below the market's
+-- level, the price half of the listed units of other sellers are at or below.
+-- A market of a few units has no such level: there the limit has to stay
+-- below the dearest offer listed, so it never takes everything there is.
+-- -> the normal price the limit runs into, or nil (the limit stands)
+function L.BuyGuard(levels, buyMax, fair, minUnits)
+  buyMax = tonumber(buyMax) or 0
+  if buyMax <= 0 then return nil end
+  fair = (type(fair) == "number" and fair > 0) and fair or nil
+  if fair and buyMax <= fair then return nil end
+  local level, total, sorted = L.LadderRef(levels or {})
+  if not level then return nil end
+  local cap = level
+  if total < (tonumber(minUnits) or 10) then
+    for _, l in ipairs(sorted) do
+      if type(l.price) == "number" and l.price > cap and (l.qty or 0) - (l.own or 0) > 0 then cap = l.price end
+    end
+  end
+  if buyMax < cap then return nil end
+  return max(cap, fair or 0)
+end
+
 -- ===== buying ================================================================
 -- Every unit of other sellers at or below the limit, as far as the money goes.
 -- The list comes cheapest first: the first row above the limit ends it.

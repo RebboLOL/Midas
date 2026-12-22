@@ -200,7 +200,9 @@
 --       v5: modules.pages (RegisterModule: itemPages, a module's own chips on the
 --           link bars of an item; with the window MidasAPI.UI.API_VERSION = 2:
 --           OpenItem, ItemPages, LinkBar);
---           disenchant (GetDisenchantValue, since Midas 1.4.7)
+--           disenchant (GetDisenchantValue, since Midas 1.4.7);
+--           since Midas 1.4.9 with the window MidasAPI.UI.API_VERSION = 3: Book
+--           (the offer book as a widget)
 --
 --   MidasAPI.RegisterModule(desc) -> true | false, err, field
 --     A module of another addon: its own tab, a tile on the Start page,

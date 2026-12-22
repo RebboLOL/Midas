@@ -1791,7 +1791,7 @@ local function showing(i)
   return (M.frame and M.frame:IsShown() and M.curTab == i) and true or false
 end
 
-local UI = { API_VERSION = 2 }
+local UI = { API_VERSION = 3 }
 
 -- the pages of an item by their public names (Nav.lua M.LINK_DEST: "stock" is
 -- "holding" there)
@@ -2088,6 +2088,60 @@ function UI.LinkBar(parent, opts)
   end
   set(bar, nil)
   return bar
+end
+
+-- the offer book as a widget (API_VERSION 3): the ladder Midas draws in its
+-- own book, for an item of the last full scan or for levels of the module
+function UI.Book(parent, opts)
+  if not isFrame(parent) then bad("Book", 1, "a frame") end
+  if opts ~= nil and type(opts) ~= "table" then bad("Book", 2, "a table or nil") end
+  local o, ref = {}, {}
+  if opts then
+    local rows = rawget(opts, "rows")
+    if rows ~= nil and not (type(rows) == "number" and rows % 1 == 0 and rows >= 1 and rows <= 40) then
+      bad("Book", 2, "a table with rows = a whole number from 1 to 40")
+    end
+    o.rows = rows
+    for _, k in ipairs({ "fair", "note" }) do
+      local v = rawget(opts, k)
+      if v ~= nil and type(v) ~= "boolean" then bad("Book", 2, "a table with " .. k .. " = true or false") end
+      o[k] = v
+    end
+    local onClick = rawget(opts, "onClick")
+    if onClick ~= nil and type(onClick) ~= "function" then bad("Book", 2, "a table with onClick = a function") end
+    o.onClick = own(onClick, ref)
+  end
+  if not M.BookWidget then return nil end
+  local book = M.BookWidget(parent, o)
+  ref.w = book
+  local setItem, setLevels = book.SetItem, book.SetLevels
+  function book:SetItem(item)
+    local key
+    if item ~= nil then key = itemKey("Book:SetItem", item) end
+    return setItem(self, key)
+  end
+  function book:SetLevels(levels, item)
+    local want = "a list of at most 200 { price = copper, qty = units }"
+    if type(levels) ~= "table" then bad("Book:SetLevels", 1, want) end
+    local list = {}
+    for i = 1, 201 do
+      local l = rawget(levels, i)
+      if l == nil then break end
+      local p, q = type(l) == "table" and rawget(l, "price"), type(l) == "table" and rawget(l, "qty")
+      if i > 200 or not (type(p) == "number" and p == p and p >= 1 and p <= 1e12
+          and type(q) == "number" and q == q and q >= 1 and q <= 1e9) then
+        bad("Book:SetLevels", 1, want)
+      end
+      list[i] = { price = math.floor(p), qty = math.floor(q) }
+    end
+    table.sort(list, function(a, b) return a.price < b.price end)
+    local cum = 0
+    for _, l in ipairs(list) do cum = cum + l.qty; l.cum = cum end
+    local key
+    if item ~= nil then key = itemKey("Book:SetLevels", item) end
+    return setLevels(self, list, key)
+  end
+  return book
 end
 
 function UI.RequestRefresh()
