@@ -114,7 +114,6 @@ local function setItem(id, noHist)
     ct.hist[#ct.hist + 1] = ct.id
     ct.fwd = {}
   end
-  if ct.id ~= id then ct.craftProgress = nil end
   ct.id = id
   ct.home = true              -- a new item opens with the item in view
   ct.tblOff = 0               -- and its table from the top
@@ -1223,10 +1222,41 @@ local function setQty(v, typing)
   if v < 1 then v = 1 elseif v > QTY_MAX then v = QTY_MAX end
   local changed = (v ~= qtyN())
   ct.qty = v
-  if changed then ct.craftProgress = nil end
-  if not typing and ct.qtyEdit then ct.qtyEdit:SetText(tostring(v)) end
-  if changed and ct.view == "table" and ct.redrawTable then ct.redrawTable() end   -- the rows count for it too
-  if changed and ct.footCC and fillFoot then fillFoot(ct.footRoot, ct.footCC) end
+  if changed then
+    ct.completed = {}
+    if ct.top and ct.top:IsVisible() then ct.refreshActions(true) end
+  end
+  if ct.qtyEdit and not (typing and ct.qtyEdit:HasFocus()) then ct.qtyEdit:SetText(tostring(v)) end
+  if ct.topQty and not (typing and ct.topQty:HasFocus()) then ct.topQty:SetText(tostring(v)) end
+  if changed and ct.id and ct.view == "table" and ct.redrawTable then ct.redrawTable() end   -- the rows count for it too
+  if changed and ct.id and ct.footCC and fillFoot then fillFoot(ct.footRoot, ct.footCC) end
+end
+
+local function quantityBox(parent)
+  local qb = T.Surface(parent, "bg0", "border")
+  qb:SetSize(36, 17)
+  local qe = CreateFrame("EditBox", nil, qb)
+  qe:SetPoint("TOPLEFT", 3, 0); qe:SetPoint("BOTTOMRIGHT", -3, 0)
+  T.RegFont(qe, T.FONT_MED, T.SIZE.small); qe:SetTextColor(T.Unpack(C.text))
+  qe:SetJustifyH("CENTER"); qe:SetAutoFocus(false)
+  qe:SetNumeric(true); qe:SetMaxLetters(4)
+  qe:SetText(tostring(qtyN()))
+  qe:EnableMouseWheel(true)
+  qe:SetScript("OnTextChanged", function(self, user)
+    local t = self:GetText() or ""
+    if user and t ~= "" then setQty(t, true) end
+  end)
+  qe:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
+  qe:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+  qe:SetScript("OnEditFocusGained", function(self)
+    qb:SetBackdropBorderColor(T.Unpack(C.accent)); self:HighlightText()
+  end)
+  qe:SetScript("OnEditFocusLost", function(self)
+    qb:SetBackdropBorderColor(T.Unpack(C.border)); self:HighlightText(0, 0)
+    setQty(self:GetText())                       -- an empty or 0 box goes back to 1
+  end)
+  qe:SetScript("OnMouseWheel", function(_, d) setQty(qtyN() + d) end)
+  return qb, qe
 end
 
 -- the footer's frames (built once from BuildCrafting)
@@ -1256,29 +1286,8 @@ local function buildFoot(parent)
   vs:SetColorTexture(C.border[1], C.border[2], C.border[3], 0.6)
   vs:SetWidth(1); vs:SetPoint("TOPLEFT", GRID_X - 12, -2); vs:SetHeight(52)
   -- how many items: type a number or turn the mouse wheel
-  local qb = T.Surface(g, "bg0", "border")
-  qb:SetSize(36, 17); qb:SetPoint("TOPLEFT", GRID_X - 3, -2)
-  local qe = CreateFrame("EditBox", nil, qb)
-  qe:SetPoint("TOPLEFT", 3, 0); qe:SetPoint("BOTTOMRIGHT", -3, 0)
-  T.RegFont(qe, T.FONT_MED, T.SIZE.small); qe:SetTextColor(T.Unpack(C.text))
-  qe:SetJustifyH("CENTER"); qe:SetAutoFocus(false)
-  qe:SetNumeric(true); qe:SetMaxLetters(4)
-  qe:SetText("1")
-  qe:EnableMouseWheel(true)
-  qe:SetScript("OnTextChanged", function(self, user)
-    local t = self:GetText() or ""
-    if user and t ~= "" then setQty(t, true) end
-  end)
-  qe:SetScript("OnEnterPressed", function(self) self:ClearFocus() end)
-  qe:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
-  qe:SetScript("OnEditFocusGained", function(self)
-    qb:SetBackdropBorderColor(T.Unpack(C.accent)); self:HighlightText()
-  end)
-  qe:SetScript("OnEditFocusLost", function(self)
-    qb:SetBackdropBorderColor(T.Unpack(C.border)); self:HighlightText(0, 0)
-    setQty(self:GetText())                       -- an empty or 0 box goes back to 1
-  end)
-  qe:SetScript("OnMouseWheel", function(_, d) setQty(qtyN() + d) end)
+  local qb, qe = quantityBox(g)
+  qb:SetPoint("TOPLEFT", GRID_X - 3, -2)
   ct.qtyBox, ct.qtyEdit = qb, qe
   ct.qtyLab = T.Text(g, T.SIZE.tiny, "muted", T.FONT_SEMI)
   ct.qtyLab:SetPoint("LEFT", qb, "RIGHT", 5, 0); ct.qtyLab:SetText("ITEM")
@@ -1573,7 +1582,7 @@ end
 -- sorts the list by it, highest first (config.craftSort, nil = by profit).
 -- A column that does not fit next to a readable item name stays out, and the
 -- Columns list marks it.
-local TOP_ROWH = 34
+local TOP_ROWH, TBL_CRAFT_W = 34, 94
 local TOP_ITEM_W, TOP_ITEM_MIN = 250, 170
 local TOP_COLS = {
   { key = "prof", head = "PROFESSION", w = 120, align = "LEFT", on = true,
@@ -1596,6 +1605,8 @@ local TOP_COLS = {
     tip = { "Sells", "Your own sales of the item per day, once you have sold it a few times." } },
   { key = "payoff", head = "PAYOFF", w = 110, sort = true, by = "recipe payoff",
     tip = { "Recipe payoff", "How many crafts it takes until their profit after the 5% AH cut pays for the recipe item (Recipe, Pattern, Plans ...), with your Make or buy setting. Below: what the recipe costs, or \"known\" when one of your characters knows it. Grey = some material has no price. - = no recipe item with a price (trainer recipes, not scanned yet)." } },
+  { key = "craft", head = "CRAFT", w = TBL_CRAFT_W + 8, align = "CENTER",
+    tip = { "Craft", "Craft from your bags. Prep makes a missing ingredient first. Set the target quantity beside Columns." } },
 }
 
 -- "Known recipes": Top crafts and the profession list show only what one of
@@ -1642,7 +1653,7 @@ local function topLayout(W)
   for i = #cols, 1, -1 do
     if W - sum >= TOP_ITEM_MIN then break end
     local c = cols[i]
-    if c.key ~= sk then
+    if c.key ~= sk and c.key ~= "craft" then
       table.remove(cols, i)
       sum = sum - c.w
       dropped[c.key] = true
@@ -1651,9 +1662,10 @@ local function topLayout(W)
   local L = { itemW = max(TOP_ITEM_MIN, min(TOP_ITEM_W, W - sum)), cols = cols, x = {}, dropped = dropped }
   local x, sig = L.itemW, { tostring(L.itemW) }
   for _, c in ipairs(cols) do
+    if c.key == "craft" then x = max(x, W - c.w) end
     L.x[c.key] = x
     x = x + c.w
-    sig[#sig + 1] = c.key
+    sig[#sig + 1] = c.key == "craft" and ("craft@" .. x) or c.key
   end
   L.sig = table.concat(sig, ",")
   return L
@@ -1741,12 +1753,17 @@ local function topRow(i)
     r.name:SetPoint("LEFT", r, "LEFT", 30, 0); r.name:SetJustifyH("LEFT")
     r.cells = {}
     for _, def in ipairs(TOP_COLS) do
-      local a = T.Text(r, T.SIZE.small, "text", T.FONT_MED)
-      local b = T.Text(r, T.SIZE.tiny, nil, T.FONT_MED)
-      a:SetWidth(def.w); a:SetJustifyH(def.align or "RIGHT")
-      b:SetWidth(def.w); b:SetJustifyH(def.align or "RIGHT")
-      b:SetTextColor(T.Unpack(C.purple))
-      r.cells[def.key] = { a = a, b = b }
+      if def.key == "craft" then
+        r.isTopCraft = true
+        ct.addCraftButton(r)
+      else
+        local a = T.Text(r, T.SIZE.small, "text", T.FONT_MED)
+        local b = T.Text(r, T.SIZE.tiny, nil, T.FONT_MED)
+        a:SetWidth(def.w); a:SetJustifyH(def.align or "RIGHT")
+        b:SetWidth(def.w); b:SetJustifyH(def.align or "RIGHT")
+        b:SetTextColor(T.Unpack(C.purple))
+        r.cells[def.key] = { a = a, b = b }
+      end
     end
     r:SetScript("OnEnter", function(self) self.hl:Show(); if self.id and M.ShowItemTip then M.ShowItemTip(tostring(self.id)) end end)
     r:SetScript("OnLeave", function(self) self.hl:Hide(); GameTooltip:Hide() end)
@@ -1764,7 +1781,11 @@ local function placeRow(r, L)
   r.name:SetWidth(L.itemW - 30)
   for _, def in ipairs(TOP_COLS) do
     local cell, x = r.cells[def.key], L.x[def.key]
-    if x then
+    if def.key == "craft" then
+      r.craft:SetShown(x ~= nil)
+      r.craft:ClearAllPoints()
+      if x then r.craft:SetPoint("LEFT", r, "LEFT", x + 4, 0) end
+    elseif x then
       cell.a:ClearAllPoints(); cell.a:SetPoint("TOPLEFT", r, "TOPLEFT", x, -3)
       cell.b:ClearAllPoints(); cell.b:SetPoint("TOPLEFT", r, "TOPLEFT", x, -17)
       cell.a:Show(); cell.b:Show()
@@ -1876,6 +1897,21 @@ local function topList(known, sk)
   return f
 end
 
+local function planRuns(root, rows)
+  -- Round at every level: a partial batch still needs a whole set of reagents.
+  -- Keep the price columns on their original per-unit basis.
+  local function walk(nd, needed)
+    if rows then rows[#rows + 1] = nd end
+    if needed and nd.rec and (nd.root or nd.made) then
+      nd.runs = ceil(needed / nd.rec.yield)
+    end
+    for i, child in ipairs(nd.children or {}) do
+      walk(child, nd.runs and nd.runs * nd.rec.mats[i].n)
+    end
+  end
+  walk(root, qtyN())
+end
+
 local function drawTop()
   local H = ct.top:GetHeight() or 380
   local known = knownOnly()
@@ -1883,6 +1919,11 @@ local function drawTop()
   local list = topList(known, sk)
   local L = topLayout(ct.top:GetWidth())
   ct.topLay = L
+  ct.topQtyBox:SetShown(L.x.craft ~= nil)
+  ct.topQtyLabel:SetShown(L.x.craft ~= nil)
+  ct.topCount:ClearAllPoints()
+  ct.topCount:SetPoint("LEFT", L.x.craft and ct.topQtyLabel or ct.colBtn, "RIGHT", 8, 0)
+  ct.topCount:SetPoint("RIGHT", ct.top, "RIGHT", 0, 0)
   placeHeads(L, sk)
   local n = max(1, floor((H - 26 - 24) / TOP_ROWH))
   ct.topOff = max(0, min(ct.topOff, #list - n))
@@ -1895,9 +1936,17 @@ local function drawTop()
     r:SetPoint("RIGHT", ct.top, "RIGHT", 0, 0)
     placeRow(r, L)
     r.id = e.id
+    r.node, r.action = nil, nil
+    if L.x.craft then
+      r.node = buildTree(e.id, {}, MAX_NODES, forceOf(e.id))
+      planRuns(r.node)
+      ct.updateRunLabel(r)
+    end
     r.ic:SetTexture(iconOf(e.id))
     r.name:SetText(nameOf(e.id)); r.name:SetTextColor(qcolor(e.id))
-    for _, def in ipairs(L.cols) do fillTopCell(r.cells[def.key], def.key, e) end
+    for _, def in ipairs(L.cols) do
+      if r.cells[def.key] then fillTopCell(r.cells[def.key], def.key, e) end
+    end
   end
   if #list == 0 then
     if not known then
@@ -2057,7 +2106,7 @@ end
 -- the right your own choice for the material: Make or Buy. "Tree | Table" in
 -- the field's top right corner switches the view (config.craftView).
 local TBL_ROWH, TBL_HEAD, TBL_GAP = 30, 22, 8
-local TBL_CHOICE_W, TBL_CRAFT_W = 108, 94
+local TBL_CHOICE_W = 108
 local TBL_COLS = {
   { key = "bags", head = "BAGS", w = 44, stock = true, tip = { "Bags", "Quantity carried by this character." } },
   { key = "bank", head = "BANK", w = 44, stock = true, tip = { "Bank",
@@ -2074,7 +2123,7 @@ local TBL_COLS = {
     "Make or Buy for this material. Your choice wins over Make or buy and Buy unknown and counts for this item's tree, table and footer; Top crafts and the tooltips keep the cheapest way.",
     "Click the way the calculation takes anyway to drop your choice." } },
   { key = "craft", head = "CRAFT", w = TBL_CRAFT_W, tip = { "Craft this step",
-    "Start just this recipe. The button shows the number of crafts needed for the quantity below, rounded up to whole batches." } },
+    "Craft this recipe only, using bag materials. The second number is the target item quantity below." } },
 }
 
 -- the scroll range: every step plus the TOTAL row under the last one
@@ -2199,31 +2248,80 @@ end
 do
   local api = C_TradeSkillUI
   local events = CreateFrame("Frame")
-  local function refresh()
-    for _, row in ipairs(ct.tblRowsF or {}) do
-      if row:IsVisible() and row.node and row.node.runs then ct.updateRunLabel(row) end
+  ct.completed = {}
+  function ct.refreshActions(replan)
+    local function refresh(rows)
+      for _, row in ipairs(rows or {}) do
+        if row:IsVisible() and row.node and (row.node.root or row.node.runs) then
+          if replan and row.node.root then planRuns(row.node) end
+          ct.updateRunLabel(row)
+        end
+      end
     end
+    refresh(ct.topRows)
+    refresh(ct.tblRowsF)
   end
-  function ct.remaining(node)
-    local p = ct.craftProgress
-    if p and node.runs == p.total and node.path == p.path and node.rec and node.rec.spell == p.spell then
-      return p.total - p.done
+
+  -- Pick a single executable step. Intermediate demand is the shortfall
+  -- after bag stock, rounded up at each recipe yield. Never queue a follow-up.
+  local function nextStep(node, needed, prep)
+    local count = C_Item and C_Item.GetItemCount or GetItemCount
+    local available = needed
+    for i, mat in ipairs(node.rec.mats) do
+      local carried = count and count(mat.id, false) or 0
+      available = min(available, floor(carried / mat.n))
+      local child = node.children and node.children[i]
+      local missing = needed * mat.n - carried
+      if prep and missing > 0 and child and child.made and child.rec then
+        local step, runs = nextStep(child, ceil(missing / child.rec.yield), true)
+        if runs > 0 then return step, runs end
+      end
     end
-    return node.runs
+    return node, available
   end
+
   function ct.updateRunLabel(row)
-    row.runs = ct.remaining(row.node)
-    row.craft.text:SetText("Craft " .. row.runs)
-    row.craftTip[1] = nameOf(row.node.id) .. "  ·  " .. row.runs .. (row.runs == 1 and " craft" or " crafts")
+    local node = row.node
+    local p = ct.craftProgress
+    local busy = p and not p.paused
+    local active = busy and (p.path == node.path or p.spell == node.rec.spell
+      or (node.root and p.root == node.id))
+    local label = row.craft.text
+    local text
+    row.action, row.runs, row.available = nil, 0, 0
+    if active then
+      text = "Making " .. p.casts .. "/" .. p.requested
+      row.craftTip[1] = nameOf(p.id) .. "  -  " .. p.casts .. " of " .. p.requested .. " completed"
+    else
+      local remaining = node.runs - (ct.completed[node.path] or 0)
+      local action, runs = nextStep(node, max(0, remaining), row.isTopCraft)
+      row.action, row.available = action, runs
+      if not busy then row.runs = runs end
+      local ratio = runs .. "/" .. qtyN()
+      text = (action ~= node and "Prep " or "Craft ") .. ratio
+      row.craftTip[1] = nameOf(action.id) .. "  -  " .. runs .. " crafts available"
+    end
+    if row.isTopCraft then
+      row.craft:SetShown(active or (row.action and row.available > 0) or false)
+    end
+    row.craft:SetEnabled(row.runs > 0)
+    row.craft:SetAlpha((active or row.runs > 0) and 1 or 0.45)
+    label:SetText(text)
+    if label:GetStringWidth() > TBL_CRAFT_W - 6 then label:SetText(text:match("%S+$")) end
+  end
+
+  local function pause(p)
+    p.paused = true
+    ct.refreshActions()
   end
   function ct.trackBatch(node, runs)
-    local p = { path = node.path, spell = node.rec.spell, total = node.runs,
-      done = node.runs - runs, requested = runs, casts = 0 }
+    local p = { path = node.path, id = node.id, root = tonumber(node.path:match("^%d+")),
+      spell = node.rec.spell, requested = runs, casts = 0, progress = ct.completed,
+      total = node.runs }
     ct.craftProgress = p
-    refresh()
-    -- If no cast ever starts, don't count an unrelated later craft.
+    ct.refreshActions()
     C_Timer.After(5, function()
-      if ct.craftProgress == p and not p.started and p.casts == 0 then p.paused = true end
+      if ct.craftProgress == p and not p.started and p.casts == 0 then pause(p) end
     end)
   end
   if M.MODERN_AH and api then
@@ -2238,34 +2336,32 @@ do
         end)
       end
     end
-    events:RegisterUnitEvent("UNIT_SPELLCAST_START", "player")
-    events:RegisterUnitEvent("UNIT_SPELLCAST_SUCCEEDED", "player")
-    events:RegisterUnitEvent("UNIT_SPELLCAST_INTERRUPTED", "player")
-    events:RegisterEvent("TRADE_SKILL_CLOSE")
-    events:SetScript("OnEvent", function(_, event, unit, guid, spell)
-      local p = ct.craftProgress
-      if not p or p.paused then return end
-      if event == "TRADE_SKILL_CLOSE" then
-        p.stop = p.stop or "profession closed"
-        return
-      end
-      if (issecretvalue and issecretvalue(spell)) or spell ~= p.spell then return end
-      if event == "UNIT_SPELLCAST_START" then p.started = true; return end
-      p.started = false
-      if event == "UNIT_SPELLCAST_INTERRUPTED" then p.paused = true; return end
-      p.done, p.casts = p.done + 1, p.casts + 1
-      if p.done >= p.total then ct.craftProgress = nil end
-      refresh()
-      if p.casts == 1 and p.requested > 1 then
-        C_Timer.After(1, function()
-          if ct.craftProgress ~= p or p.started or p.casts ~= 1 or p.paused then return end
-          p.paused = true
-          M.Print("Craft batch: requested " .. p.requested .. ", completed 1. "
-            .. (p.stop or "No repeat stop detected") .. ". Click Craft to resume.")
-        end)
-      end
-    end)
   end
+  for _, event in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED",
+                           "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED" }) do
+    events:RegisterUnitEvent(event, "player")
+  end
+  events:SetScript("OnEvent", function(_, event, unit, guid, spell)
+    local p = ct.craftProgress
+    if not p or p.paused or (issecretvalue and issecretvalue(spell)) or spell ~= p.spell then return end
+    if event == "UNIT_SPELLCAST_START" then p.started = true; return end
+    p.started = false
+    if event ~= "UNIT_SPELLCAST_SUCCEEDED" then pause(p); return end
+    p.casts = p.casts + 1
+    local done = (p.progress[p.path] or 0) + 1
+    if done >= p.total then p.progress[p.path] = nil else p.progress[p.path] = done end
+    if p.casts >= p.requested then ct.craftProgress = nil end
+    ct.refreshActions()
+    if p.casts < p.requested then
+      local confirmed = p.casts
+      C_Timer.After(1, function()
+        if ct.craftProgress ~= p or p.started or p.casts ~= confirmed or p.paused then return end
+        pause(p)
+        M.Print("Craft batch: requested " .. p.requested .. ", completed " .. confirmed .. ". "
+          .. (p.stop or "No repeat stop detected") .. ". Click Craft to resume.")
+      end)
+    end
+  end)
 end
 
 -- Prepare on press, submit on release. Never craft from a deferred callback.
@@ -2312,8 +2408,10 @@ local function craftBatch(node, runs)
     if info.numAvailable and info.numAvailable < runs then
       return M.Print("Materials available for " .. info.numAvailable .. " of " .. runs .. " crafts. Check your bags or lower the quantity.")
     end
-    if M.MODERN_AH then ct.trackBatch(node, runs) end
+    -- Tracking refreshes every row and disables the clicked button. Submit
+    -- directly from the release before changing button state or starting timers.
     api.CraftRecipe(rec.spell, runs)
+    if M.MODERN_AH then ct.trackBatch(node, runs) end
     return
   end
   -- Classic uses an index that changes when the profession list is filtered.
@@ -2334,6 +2432,32 @@ local function craftBatch(node, runs)
   M.Print(hint)
 end
 
+function ct.addCraftButton(r)
+  r.craft = T.Button(r, "", TBL_CRAFT_W, 21)
+  r.craft:RegisterForClicks("LeftButtonDown", "LeftButtonUp")
+  r.craft:SetScript("OnClick", function(self, _, down)
+    if down then
+      self.request = nil
+      local edit = r.isTopCraft and ct.topQty or ct.qtyEdit
+      if edit then edit:ClearFocus() end
+      local rec, runs = r.action and r.action.rec, r.runs
+      if rec and runs and runs > 0 and prepareProfession(rec) then
+        self.request = { spell = rec.spell, runs = runs }
+      end
+      return
+    end
+    -- Profession events can redraw the table and recycle this row mid-click.
+    local request, rec = self.request, r.action and r.action.rec
+    self.request = nil
+    if request and rec and rec.spell == request.spell and r.runs == request.runs then
+      craftBatch(r.action, request.runs)
+    end
+  end)
+  r.craftTip = { "", r.isTopCraft and "Runs available in bags / target items. Prep makes a missing ingredient first. Click again after each recipe finishes."
+    or "Crafts this recipe only. The numbers show available runs / target items." }
+  if T.HelpTip then T.HelpTip(r.craft, "Craft this step", r.craftTip, "ANCHOR_TOP") end
+end
+
 local function tblRow(i)
   local r = ct.tblRowsF[i]
   if r then r:Show(); return r end
@@ -2345,27 +2469,7 @@ local function tblRow(i)
   r.ic = r:CreateTexture(nil, "ARTWORK"); r.ic:SetSize(18, 18); r.ic:SetTexCoord(0.07, 0.93, 0.07, 0.93)
   r.name = T.Text(r, T.SIZE.small, "text", T.FONT_MED); r.name:SetJustifyH("LEFT")
   r.qty = T.Text(r, T.SIZE.tiny, "muted", T.FONT_MED); r.qty:SetJustifyH("LEFT")
-  r.craft = T.Button(r, "", TBL_CRAFT_W, 21)
-  r.craft:RegisterForClicks("LeftButtonDown", "LeftButtonUp")
-  r.craft:SetScript("OnClick", function(self, _, down)
-    if down then
-      self.request = nil
-      if ct.qtyEdit then ct.qtyEdit:ClearFocus() end
-      local rec, runs = r.node and r.node.rec, r.runs
-      if rec and runs and prepareProfession(rec) then
-        self.request = { spell = rec.spell, runs = runs }
-      end
-      return
-    end
-    -- Profession events can redraw the table and recycle this row mid-click.
-    local request, rec = self.request, r.node and r.node.rec
-    self.request = nil
-    if request and rec and rec.spell == request.spell and r.runs == request.runs then
-      craftBatch(r.node, request.runs)
-    end
-  end)
-  r.craftTip = { "", "Crafts this row only. Items already in your bags or bank are not deducted." }
-  if T.HelpTip then T.HelpTip(r.craft, "Craft this step", r.craftTip, "ANCHOR_TOP") end
+  ct.addCraftButton(r)
   r.cells = {}
   for _, c in ipairs(TBL_COLS) do
     if c.stock then
@@ -2446,7 +2550,7 @@ local function fillTblRow(r, nd, q, x, itemW)
   fillStock(r)
   r.bags:ClearAllPoints(); r.bags:SetPoint("LEFT", r, "LEFT", x.bags, 0)
   r.bank:ClearAllPoints(); r.bank:SetPoint("LEFT", r, "LEFT", x.bank, 0)
-  r.runs = nil
+  r.runs, r.action = nil, nil
   r.craft:SetShown(nd.runs ~= nil)
   if nd.runs then
     r.craft:ClearAllPoints(); r.craft:SetPoint("LEFT", r, "LEFT", x.craft, 0)
@@ -2598,18 +2702,7 @@ local function drawTable()
   ct.cc = cc
   ct.kset = knownSet()
   local rows = {}
-  -- Round at every level: a partial batch still needs a whole set of reagents.
-  -- Keep the price columns on their original per-unit basis.
-  local function walk(nd, needed)
-    rows[#rows + 1] = nd
-    if needed and nd.rec and (nd.root or nd.made) then
-      nd.runs = ceil(needed / nd.rec.yield)
-    end
-    for i, child in ipairs(nd.children or {}) do
-      walk(child, nd.runs and nd.runs * nd.rec.mats[i].n)
-    end
-  end
-  walk(root, qtyN())
+  planRuns(root, rows)
   ct.tblRows = rows
   -- columns from the right edge, the item takes what is left
   local inner = W - BAR - 6
@@ -2675,9 +2768,12 @@ local function buildTable(field)
   t:Hide()
   ct.tbl, ct.tblRowsF = t, {}
   local function refreshStock()
+    ct.refreshActions()
     if not t:IsVisible() then return end
     for _, row in ipairs(ct.tblRowsF) do
-      if row:IsShown() and row.node then fillStock(row) end
+      if row:IsShown() and row.node then
+        fillStock(row)
+      end
     end
   end
   t:RegisterEvent("BAG_UPDATE_DELAYED")
@@ -2948,6 +3044,12 @@ function M.BuildCrafting(panel)
   local ih = T.Text(ct.top, T.SIZE.tiny, "muted", T.FONT_SEMI)
   ih:SetPoint("TOPLEFT", 30, -6); ih:SetWidth(TOP_ITEM_W - 30); ih:SetJustifyH("LEFT"); ih:SetText("ITEM")
   ct.topHeads.item = ih
+  local box, edit = quantityBox(ct.top)
+  ct.topQty, ct.topQtyBox = edit, box
+  box:SetPoint("BOTTOMLEFT", 98, 0)
+  local target = T.Text(ct.top, T.SIZE.tiny, "muted", T.FONT_SEMI)
+  ct.topQtyLabel = target
+  target:SetPoint("LEFT", box, "RIGHT", 5, 0); target:SetText("ITEMS")
   for _, def in ipairs(TOP_COLS) do
     local h = CreateFrame("Button", nil, ct.top)
     h:SetSize(def.w, 14)
@@ -3015,7 +3117,7 @@ function M.BuildCrafting(panel)
     end)
   end
   ct.topCount = T.Text(ct.top, T.SIZE.tiny, "muted", T.FONT_MED)
-  ct.topCount:SetPoint("BOTTOMRIGHT", 0, 2); ct.topCount:SetJustifyH("RIGHT")
+  ct.topCount:SetWordWrap(false); ct.topCount:SetJustifyH("RIGHT")
   ct.topEmpty = T.Text(ct.top, T.SIZE.body, "muted")
   ct.topEmpty:SetPoint("TOP", 0, -80)
   ct.topEmpty:SetText("No craft with market data yet - scan the AH to price materials and products.")
