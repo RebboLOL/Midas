@@ -2356,7 +2356,12 @@ do
     if ct.craftProgress ~= p or p.paused then return end
     local now = GetTime()
     if readCast(p) then
-      p.lastSeen = now
+      p.lastSeen, p.missingSince = now, nil
+    elseif p.startTime and now < p.startTime + p.duration - 0.1 then
+      -- Some clients drop the live cast without an INTERRUPTED event.
+      -- Confirm on a second poll, away from the normal end of a repeat.
+      if p.missingSince then pause(p); return end
+      p.missingSince = now
     elseif now - p.lastSeen >= max(5, (p.duration or 0) + 1) then
       pause(p)
       return
@@ -2373,7 +2378,7 @@ do
     ct.refreshActions()
   end
   for _, event in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_DELAYED", "UNIT_SPELLCAST_SUCCEEDED",
-                           "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED" }) do
+                           "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_STOP" }) do
     events:RegisterUnitEvent(event, "player")
   end
   events:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "player")
@@ -2384,7 +2389,19 @@ do
       if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then pause(p) end
       return
     end
-    p.lastSeen = GetTime()
+    if event == "UNIT_SPELLCAST_STOP" then
+      -- STOP can arrive just before or after SUCCEEDED. Never end a batch
+      -- for a completed cast or for a repeat that has already started.
+      local start, completed = p.startTime, p.casts
+      if start then
+        C_Timer.After(0.1, function()
+          if ct.craftProgress ~= p or p.paused or p.casts ~= completed or p.startTime ~= start then return end
+          if not readCast(p) then pause(p) end
+        end)
+      end
+      return
+    end
+    p.lastSeen, p.missingSince = GetTime(), nil
     if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_DELAYED" then
       readCast(p)
       return
@@ -2506,7 +2523,7 @@ function ct.offerSwitch(row)
       if InCombatLockdown() then return end
       local r = self.row
       if not r or not r.node or not r.craft:IsVisible() or not r.craft:IsMouseOver() or
-         r.node.path ~= self.path or (self.request and GetTime() - self.request.at > 3) or
+         r.node.path ~= self.path or (self.request and not IsMouseButtonDown("LeftButton")) or
          (not self.request and not canInterrupt(r, self.batch)) then
         releaseSwitch(self)
       end
@@ -2519,7 +2536,7 @@ function ct.offerSwitch(row)
       local r, batch = self.row, self.batch
       if not r or not r.node or r.node.path ~= self.path or not canInterrupt(r, batch) then return end
       self.request = { cancel = r.craft.batch == batch, step = r.action, runs = r.runs,
-                       at = GetTime(), path = r.node.path }
+                       path = r.node.path }
       self:SetAttribute("type1", "macro")
       if C_TradeSkillUI.StopRecipeRepeat then C_TradeSkillUI.StopRecipeRepeat() end
     end)
@@ -2528,19 +2545,24 @@ function ct.offerSwitch(row)
       local request, r = self.request, self.row
       if down then
         self:SetAttribute("type1", nil)
-        if not request or (not request.cancel and not prepareProfession(request.step.rec)) then releaseSwitch(self) end
+        if not request or not self.batch or self.batch ~= ct.craftProgress then
+          releaseSwitch(self)
+          return
+        end
+        -- The secure stop runs on press. Retire the old batch immediately,
+        -- even when the pointer leaves and the release never reaches us.
+        self.batch.paused = true
+        if request.cancel then releaseSwitch(self) end
+        ct.refreshActions()
+        if not request.cancel and not prepareProfession(request.step.rec) then releaseSwitch(self) end
         return
       end
       if not request or not self.batch or self.batch ~= ct.craftProgress then
         releaseSwitch(self)
         return
       end
-      -- Retire the interrupted batch before hiding the overlay. Hiding can
-      -- immediately fire OnEnter on the underlying button and re-arm it.
-      self.batch.paused = true
       releaseSwitch(self)
-      ct.refreshActions()
-      if request.cancel or not r or not r.node or r.node.path ~= request.path or not r.craft:IsVisible() then return end
+      if not r or not r.node or r.node.path ~= request.path or not r.craft:IsVisible() then return end
       -- The interrupt may already have turned Craft back into Prep. Honor
       -- the recipe the player pressed, subject to craftBatch's availability check.
       craftBatch(request.step, request.runs, request.path)
