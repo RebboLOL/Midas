@@ -2326,10 +2326,20 @@ do
     if row.isTopCraft then
       row.craft:SetShown(active or row.runs > 0)
     end
+    local newlyActive = active and row.craft.batch ~= p
     row.craft.batch = active and p or nil
     row.craft:SetScript("OnUpdate", active and drawCast or nil)
     if active then drawCast(row.craft) else row.craft.fill:Hide() end
-    row.craft:SetEnabled(row.runs > 0)
+    row.craft:SetEnabled(active or row.runs > 0)
+    if newlyActive and row.craft:IsMouseOver() then
+      -- Starting a batch doesn't fire OnEnter if the pointer stays put.
+      C_Timer.After(0, function()
+        if row.craft.batch ~= p or p.paused or not row.craft:IsVisible() then return end
+        local foci = GetMouseFoci and GetMouseFoci()
+        local focus = foci and foci[1] or (GetMouseFocus and GetMouseFocus())
+        if focus == row.craft then ct.offerSwitch(row) end
+      end)
+    end
     row.craft:SetAlpha((active or row.runs > 0) and 1 or 0.45)
     label:SetText(text)
     if label:GetStringWidth() > TBL_CRAFT_W - 6 then label:SetText(text:match("%S+$")) end
@@ -2460,7 +2470,7 @@ local function craftBatch(node, runs, source)
 end
 
 -- /stopcasting needs a secure hardware click. Keep one independent button
--- over the hovered replacement recipe so the table itself stays unprotected.
+-- over the hovered cancel or replacement action so the table stays unprotected.
 local switchButton
 local function releaseSwitch(b)
   b.row, b.path, b.batch, b.request = nil, nil, nil, nil
@@ -2469,9 +2479,14 @@ local function releaseSwitch(b)
   b:Hide()
 end
 
-local function offerSwitch(row)
+local function canInterrupt(row, batch)
+  return batch and batch == ct.craftProgress and not batch.paused and
+    (row.craft.batch == batch or (row.action and row.runs > 0 and row.action.rec.spell ~= batch.spell))
+end
+
+function ct.offerSwitch(row)
   local p = ct.craftProgress
-  if not p or p.paused or not row.action or row.runs <= 0 or InCombatLockdown() then return end
+  if not canInterrupt(row, p) or InCombatLockdown() then return end
   local source = row.craft
   if not switchButton then
     local b = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate")
@@ -2492,7 +2507,7 @@ local function offerSwitch(row)
       local r = self.row
       if not r or not r.node or not r.craft:IsVisible() or not r.craft:IsMouseOver() or
          r.node.path ~= self.path or (self.request and GetTime() - self.request.at > 3) or
-         (not self.request and (self.batch ~= ct.craftProgress or self.batch.paused or not r.action or r.runs <= 0)) then
+         (not self.request and not canInterrupt(r, self.batch)) then
         releaseSwitch(self)
       end
     end)
@@ -2502,10 +2517,9 @@ local function offerSwitch(row)
       if not down then return end
       self.request = nil
       local r, batch = self.row, self.batch
-      if not r or not batch or batch ~= ct.craftProgress or batch.paused or not r.node or r.node.path ~= self.path or not r.action or r.runs <= 0 then return end
-      local step = r.action
-      if step.rec.spell == batch.spell then return end
-      self.request = { step = step, runs = r.runs, at = GetTime(), path = r.node.path }
+      if not r or not r.node or r.node.path ~= self.path or not canInterrupt(r, batch) then return end
+      self.request = { cancel = r.craft.batch == batch, step = r.action, runs = r.runs,
+                       at = GetTime(), path = r.node.path }
       self:SetAttribute("type1", "macro")
       if C_TradeSkillUI.StopRecipeRepeat then C_TradeSkillUI.StopRecipeRepeat() end
     end)
@@ -2514,15 +2528,19 @@ local function offerSwitch(row)
       local request, r = self.request, self.row
       if down then
         self:SetAttribute("type1", nil)
-        if not request or not prepareProfession(request.step.rec) then releaseSwitch(self) end
+        if not request or (not request.cancel and not prepareProfession(request.step.rec)) then releaseSwitch(self) end
+        return
+      end
+      if not request or not self.batch or self.batch ~= ct.craftProgress then
+        releaseSwitch(self)
         return
       end
       -- Retire the interrupted batch before hiding the overlay. Hiding can
       -- immediately fire OnEnter on the underlying button and re-arm it.
-      if self.batch and self.batch == ct.craftProgress then self.batch.paused = true end
+      self.batch.paused = true
       releaseSwitch(self)
       ct.refreshActions()
-      if not request or not r or not r.node or r.node.path ~= request.path or not r.craft:IsVisible() then return end
+      if request.cancel or not r or not r.node or r.node.path ~= request.path or not r.craft:IsVisible() then return end
       -- The interrupt may already have turned Craft back into Prep. Honor
       -- the recipe the player pressed, subject to craftBatch's availability check.
       craftBatch(request.step, request.runs, request.path)
@@ -2569,7 +2587,7 @@ function ct.addCraftButton(r)
   r.craftTip = { "", r.isTopCraft and "Runs available in bags / target items. Prep makes a missing ingredient first. Click again after each recipe finishes."
     or "Crafts this recipe only. The numbers show available runs / target items." }
   if T.HelpTip then T.HelpTip(r.craft, "Craft this step", r.craftTip, "ANCHOR_TOP") end
-  r.craft:HookScript("OnEnter", function() offerSwitch(r) end)
+  r.craft:HookScript("OnEnter", function() ct.offerSwitch(r) end)
 end
 
 local function tblRow(i)
