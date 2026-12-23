@@ -470,6 +470,19 @@ local OPTS = {
     set = function(on) if M.SetCraftingOn then M.SetCraftingOn(on) end end,
     desc = "Prices every recipe from your scans: the Crafting tab, the Crafted line in charts and the craft lines in tooltips.",
     tags = { "crafting", "professions", "recipes", "tech tree", "make or buy", "craft profit", "disable crafting", "performance" } },
+  { id = "craftForget", g = "feat", sec = "Modules", title = "Known recipes", kind = "button", btn = "Forget", confirm = true, badge = "NEW",
+    act = function()
+      if M.CraftForget then M.CraftForget() end
+      M.Print("known recipes forgotten - open each profession window once on every character")
+    end,
+    status = function()
+      local n, k = 0, 0
+      if M.CraftKnownCount then n, k = M.CraftKnownCount() end
+      if n == 0 then return "Nothing recorded yet." end
+      return string.format("%d recipe%s of %d character%s on record.", n, n == 1 and "" or "s", k, k == 1 and "" or "s")
+    end,
+    desc = "Forgets which recipes your characters know, on every realm. Midas learns them again when you open each character's own profession windows.",
+    tags = { "crafting", "recipes", "known recipes", "professions", "reset recipes", "forget", "clear", "relearn", "wrong recipes", "linked profession" } },
   { id = "ledger", g = "feat", sec = "Modules", title = "Ledger recording", kind = "switch", def = true, badge = "BETA",
     get = function() return cfg().ledgerOff ~= true end,
     set = function(on) cfg().ledgerOff = (not on) and true or nil end,

@@ -884,41 +884,106 @@ local function readCraft(c)
   return got
 end
 
+-- The window on screen is not this character's own: a profession linked in
+-- chat, a guild's list, a crafting NPC. It reports its recipes as learned like
+-- your own (Discord Kalgrim 23.12.2026: linked plans counted as known).
+local function foreignWindow()
+  local T = C_TradeSkillUI
+  local function yes(fn)
+    if type(fn) ~= "function" then return false end
+    local ok, v = pcall(fn)
+    return ok and v and true or false
+  end
+  return yes(IsTradeSkillLinked)
+    or (T and (yes(T.IsTradeSkillLinked) or yes(T.IsTradeSkillGuild)
+      or yes(T.IsTradeSkillGuildMember) or yes(T.IsNPCCrafting))) or false
+end
+
 local function readModern(c)
   local T = C_TradeSkillUI
   if not (T and T.GetAllRecipeIDs and T.GetRecipeInfo) then return 0 end
+  -- between two professions the list is neither the old nor the new one; the
+  -- next TRADE_SKILL_LIST_UPDATE reads it
+  if T.IsTradeSkillReady and not T.IsTradeSkillReady() then return 0 end
+  if T.IsDataSourceChanging and T.IsDataSourceChanging() then return 0 end
   local ok, ids = pcall(T.GetAllRecipeIDs)
   if not ok or type(ids) ~= "table" then return 0 end
-  local got = 0
+  local got, no = 0, {}
+  -- a product another profession makes too (Gold Bar: Mining and Alchemy): this list cannot tell
+  local function shared(rec)
+    for _, r in ipairs(M.Recipes().byItem[rec.item] or {}) do
+      if r.prof ~= rec.prof then return true end
+    end
+    return false
+  end
   for _, rid in ipairs(ids) do
     local info = T.GetRecipeInfo(rid)
     local rec = M.Recipes().bySpell[rid]
-    if info and info.learned and rec then c.items[rec.item] = true; got = got + 1
-    elseif info and info.learned and M.Recipes().enchBySpell[rid] then c.ench[rid] = true; got = got + 1 end
+    if info and info.learned and rec then c.items[rec.item] = true; no[rec.item] = false; got = got + 1
+    elseif info and info.learned and M.Recipes().enchBySpell[rid] then c.ench[rid] = true; got = got + 1
+    elseif info and info.learned == false then
+      if rec then
+        if no[rec.item] == nil and not shared(rec) then no[rec.item] = true end   -- another recipe may make the same item
+      else c.ench[rid] = nil end
+    end
+  end
+  -- this list names the unlearned recipes too: what an earlier version took
+  -- over from somebody's linked window goes again
+  if got > 0 then
+    for id, gone in pairs(no) do
+      if gone then c.items[id] = nil end
+    end
   end
   return got
 end
 
 function M.CraftLearn(kind)
+  if kind ~= "craft" and foreignWindow() then return 0, false end
   local first = not (M.db and M.db.crafts and next(M.db.crafts) ~= nil)   -- no profession window read yet
   local c = charStore()
   if not c then return 0 end
-  local function size()
-    local n = 0
-    for _ in pairs(c.items) do n = n + 1 end
-    for _ in pairs(c.ench) do n = n + 1 end
-    return n
+  local function copy(t)
+    local o = {}
+    for k in pairs(t) do o[k] = true end
+    return o
   end
-  local before = size()
+  local function differs(a, b)
+    for k in pairs(a) do if not b[k] then return true end end
+    for k in pairs(b) do if not a[k] then return true end end
+    return false
+  end
+  local items, ench = copy(c.items), copy(c.ench)
   local ok, got = pcall(function()
     if kind == "craft" then return readCraft(c) end
     if GetNumTradeSkills then return readLegacy(c) end
     return readModern(c)
   end)
-  -- a new recipe, or the first record at all (red cards and "Buy unknown" start with it)
-  local grew = size() ~= before or first
+  -- a recipe more or less, or the first record at all (red cards and "Buy unknown" start with it)
+  local grew = differs(items, c.items) or differs(ench, c.ench) or first
   if grew then knownGen = knownGen + 1 end   -- "Buy unknown" recalculates
   return ok and got or 0, grew
+end
+
+-- Settings > "Known recipes": forget the recipes of every character; each
+-- profession window opened from now on is read again
+function M.CraftForget()
+  if not M.db then return end
+  M.db.crafts = {}
+  knownGen = knownGen + 1
+  M.CraftCacheReset()
+  M.Fire("RECIPES_CHANGED")
+end
+
+-- how many recipes are on record, and for how many characters (all realms)
+function M.CraftKnownCount()
+  local n, chars = 0, 0
+  for _, c in pairs((M.db and M.db.crafts) or {}) do
+    local k = 0
+    for _ in pairs(c.items or {}) do k = k + 1 end
+    for _ in pairs(c.ench or {}) do k = k + 1 end
+    if k > 0 then n, chars = n + k, chars + 1 end
+  end
+  return n, chars
 end
 
 -- A character's recipes count for the auction house you are at: same realm and
@@ -979,11 +1044,18 @@ do
                        "TRADE_SKILL_LIST_UPDATE" }) do
     M.SafeRegister(ev, e)
   end
+  -- the modern client: a window closed again is not read any more, what the
+  -- client answers then may still be the linked list (Classic keeps two windows,
+  -- there a close can belong to the other one)
+  if not GetNumTradeSkills then M.SafeRegister(ev, "TRADE_SKILL_CLOSE") end
   local pending
   ev:SetScript("OnEvent", function(_, event)
+    if event == "TRADE_SKILL_CLOSE" then pending = nil; return end
     if pending then return end
-    pending = true
+    local mine = {}
+    pending = mine
     C_Timer.After(0.5, function()
+      if pending ~= mine then return end
       pending = nil
       local _, grew = M.CraftLearn((event == "CRAFT_SHOW" or event == "CRAFT_UPDATE") and "craft" or "trade")
       -- an open Crafting tab shows the new recipes at once (red cards, costs)

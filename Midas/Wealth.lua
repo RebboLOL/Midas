@@ -420,6 +420,67 @@ function M.CharAssets(ck)
   }
 end
 
+-- What is held, item by item, with the place and the holder of every unit - for
+-- the item list of the Net Worth tab. ck = one character, or M.ALL_CHARS for
+-- every counted character of this realm + faction. place = "bags" / "bank" /
+-- "mail" narrows it to that place (auctions sit in none of them); nil = all.
+-- Valued like CharAssets. Returns items, auctions (each { id, qty, value, cls,
+-- owners = { { ck, name, qty, bags, bank, mail, ah } } }, most units first) and
+-- the value of both lists together.
+M.ALL_CHARS = "*"
+local PLACES = { "bags", "bank", "mail" }
+function M.HeldItems(ck, place)
+  local items, auctions, total = {}, {}, 0
+  local chars = M.db and M.db.chars
+  if not chars then return items, auctions, total end
+  local byItem, byAuction = {}, {}
+  local function add(map, list, id, key, name, field, qty, value)
+    local e = map[id]
+    if not e then
+      e = { id = id, qty = 0, value = 0, cls = M.AssetClass(id), owners = {}, by = {} }
+      map[id] = e; list[#list + 1] = e
+    end
+    local o = e.by[key]
+    if not o then o = { ck = key, name = name, qty = 0 }; e.by[key] = o; e.owners[#e.owners + 1] = o end
+    o[field] = (o[field] or 0) + qty
+    o.qty = o.qty + qty
+    e.qty, e.value, total = e.qty + qty, e.value + value, total + value
+  end
+  local function addChar(key, c)
+    local name = c.name or key:match("^(.-)%-") or key
+    for _, p in ipairs(PLACES) do
+      if type(c[p]) == "table" and (not place or place == p) then
+        for id, q in pairs(c[p]) do
+          local val = M.ItemValue(id) * q
+          if val > 0 then add(byItem, items, id, key, name, p, q, val) end
+        end
+      end
+    end
+    if not place then
+      for _, a in ipairs(M.CharAssets(key).auctions) do
+        add(byAuction, auctions, a.id, key, name, "ah", a.qty, a.value)
+      end
+    end
+  end
+  if ck == M.ALL_CHARS then
+    for key, c in pairs(chars) do
+      if not c.dead and M.CharInScope(c) then addChar(key, c) end
+    end
+  elseif chars[ck] then
+    addChar(ck, chars[ck])
+  end
+  for _, list in ipairs({ items, auctions }) do
+    for _, e in ipairs(list) do
+      e.by = nil
+      table.sort(e.owners, function(a, b)
+        if a.qty ~= b.qty then return a.qty > b.qty end
+        return a.ck < b.ck
+      end)
+    end
+  end
+  return items, auctions, total
+end
+
 -- Account-wide net worth, with per-class item lists for the breakdown tooltips.
 function M.NetWorth()
   if not M.db then return nil end

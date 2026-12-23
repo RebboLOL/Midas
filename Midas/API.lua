@@ -108,6 +108,20 @@
 --       chance 0..1, lo/hi = how many, now/fair = copper per unit (nil = no price); the odds
 --       are the known table of the game mechanic, approximate. nil when the item cannot be
 --       disenchanted or the client has not loaded its item info yet (ask again later)
+--   MidasAPI.GetTradeLog(item?, days?) -> array | nil    YOUR sales and purchases of this market,
+--                                        oldest first (Has("tradelog")):
+--       { item, kind, count, gross, fee, net, src, day, time }
+--       item = one item, an array of items or nil (all); `days` keeps the last N calendar
+--       days; kind, src and the money as in TRADE_RECORDED, plus kind "vendor" = sold to a
+--       merchant (one row per day and item); day = when the mail arrived, time = its start
+--       (epoch). Midas keeps about 75 days (vendor sales 400).
+--   MidasAPI.GetOwned(item)           -> table | nil     units your characters of this market
+--                                        hold (Has("owned")); plain item ids only:
+--       { total, listed, transit, sold, soldGold, mailTime }
+--       total = bags, bank, mail, own auctions and transit; listed = the own auctions of it;
+--       transit = left the auction list, its mail not read yet; sold = sold, the gold still on
+--       its way (not in total), soldGold = that gold before the cut; mailTime = when this
+--       character's mailbox was last read (epoch, nil = never): later purchases are not in total
 --   MidasAPI.GetServerHistory(item, days?) -> array | nil  the server's daily prices
 --                                        (midasmarket.app, Midas Companion), this market,
 --                                        ascending {day, time, low, qty}; `days` caps to the
@@ -201,6 +215,7 @@
 --           link bars of an item; with the window MidasAPI.UI.API_VERSION = 2:
 --           OpenItem, ItemPages, LinkBar);
 --           disenchant (GetDisenchantValue, since Midas 1.4.7);
+--           tradelog, owned (GetTradeLog, GetOwned, since Midas 1.4.11);
 --           since Midas 1.4.9 with the window MidasAPI.UI.API_VERSION = 3: Book
 --           (the offer book as a widget)
 --
@@ -382,6 +397,7 @@ local FEATURES = {
   tiles = true,
   ["modules.pages"] = true,
   disenchant = true,
+  tradelog = true, owned = true,
 }
 
 -- Background searches ----------------------------------------------------------
@@ -631,6 +647,84 @@ function API.GetTradeStats(item)
     local ok, s = pcall(M.Sellability, tk or key)
     if ok and s then out.sellability, out.sellRate = s.label, s.rate end
   end
+  return out
+end
+
+-- one item, an array of items or nil (all) -> set of item ids, nil = all; false = unusable
+local function idSet(item)
+  if item == nil then return nil end
+  local set = {}
+  for _, it in ipairs(type(item) == "table" and item or { item }) do
+    local key = keyOf(it)
+    local id = key and (tonumber(key) or tonumber(key:match("^gr?:(%d+)")))
+    if id then set[id] = true end
+  end
+  return next(set) ~= nil and set or false
+end
+
+function API.GetTradeLog(item, days)
+  if not (M.db and M.RealmKey and M.GetScanDay) then return nil end
+  local set = idSet(item)
+  if set == false then return nil end
+  local realm, out = M.RealmKey(), {}
+  local from = tonumber(days) and M.GetScanDay() - math.floor(tonumber(days)) + 1 or -math.huge
+  local t = M.db.trade
+  if type(t) ~= "table" then return out end
+  local function add(id, day, e)
+    e.item, e.day, e.time = id and tostring(id) or nil, day, day * 86400 + M.C.SCAN_DAY_0
+    out[#out + 1] = e
+  end
+  for _, e in ipairs(t.log or {}) do
+    if e.realm == realm and e.day and e.day >= from then
+      -- a sale mail names its item only: the id comes from the names Midas knows
+      local id = e.id
+      if not id and e.name then
+        id = (t.nameIndex and t.nameIndex[e.name:lower()]) or (M.NameToID and M.NameToID(e.name)) or nil
+      end
+      if not set or (id and set[id]) then
+        add(id, e.day, { kind = e.kind, count = e.count or 0, gross = e.gross or 0, fee = e.fee or 0,
+                         net = e.net or 0, src = e.src })
+      end
+    end
+  end
+  local vend = type(t.vend) == "table" and t.vend[realm]
+  for day, items in pairs(type(vend) == "table" and vend or {}) do
+    if day >= from then
+      for id, r in pairs(items) do
+        if (not set or set[id]) and (r.q or 0) > 0 and (r.g or 0) > 0 then
+          add(id, day, { kind = "vendor", count = r.q, gross = r.g, fee = 0, net = r.g, src = "vendor" })
+        end
+      end
+    end
+  end
+  for i, e in ipairs(out) do e.n = i end      -- table.sort is not stable
+  table.sort(out, function(a, b)
+    if a.day ~= b.day then return a.day < b.day end
+    return a.n < b.n
+  end)
+  for _, e in ipairs(out) do e.n = nil end
+  return out
+end
+
+function API.GetOwned(item)
+  local key = keyV2(item)
+  local id = key and tonumber(key)
+  if not (id and M.OwnedQty and M.db.chars) then return nil end
+  local out = { total = M.OwnedQty(id), listed = 0, transit = 0, sold = 0, soldGold = 0 }
+  for _, c in pairs(M.db.chars) do
+    if not c.dead and (not M.CharInScope or M.CharInScope(c)) then
+      local a = c.auctions and c.auctions[id]
+      if a then out.listed = out.listed + (a.qty or 0) end
+      local p = c.pending and c.pending[id]
+      if p then out.transit = out.transit + math.max(0, (p.qty or 0) - (p.inMail or 0)) end
+      for _, s in ipairs({ c.sold and c.sold[id] or false, c.soldMail and c.soldMail[id] or false }) do
+        if s then out.sold, out.soldGold = out.sold + (s.qty or 0), out.soldGold + (s.gold or 0) end
+      end
+    end
+  end
+  out.total = out.total + out.transit
+  local me = M.CharKey and M.db.chars[M.CharKey()]
+  out.mailTime = me and me.mailTs or nil
   return out
 end
 

@@ -125,7 +125,7 @@ local function capture()
       if w.itemWorth and w.itemWorth:IsShown() then
         s.sub, s.key, s.qty, s.src = "holding", w.itemWorth.key, w.itemWorth.qty, w.itemWorth.srcLabel
       elseif w.itemView and w.itemView:IsShown() then
-        s.sub, s.ck, s.cls = "char", w.itemView.charKey, w.itemView.clsFilter
+        s.sub, s.ck, s.cls, s.place = "char", w.itemView.charKey, w.itemView.clsFilter, w.itemView.place
       elseif w.classView and w.classView:IsShown() then
         s.sub, s.cls, s.day = "class", w.classView.cls, w.classView.day
       elseif w.dayView and w.dayView:IsShown() then
@@ -151,11 +151,12 @@ end
 local function same(a, b)
   if not (a and b) then return false end
   return a.tab == b.tab and a.key == b.key and a.sub == b.sub and a.ck == b.ck
-    and a.cls == b.cls and a.view == b.view and a.search == b.search
+    and a.cls == b.cls and a.place == b.place and a.view == b.view and a.search == b.search
     and a.prof == b.prof and sameState(a.state, b.state)
 end
 
 local function charName(ck)
+  if ck == M.ALL_CHARS then return "All characters" end
   local c = ck and M.db and M.db.chars and M.db.chars[ck]
   return (c and c.name) or (ck and (ck:match("^(.-)%-") or ck)) or "?"
 end
@@ -205,7 +206,7 @@ local function restore(s)
   elseif s.tab == TAB["Net Worth"] then
     M.SelectTab(s.tab)
     if s.sub == "holding" and s.key and M.ShowItemWorth then M.ShowItemWorth(s.key, s.qty or 0, s.src)
-    elseif s.sub == "char" and s.ck and M.ShowCharItems then M.ShowCharItems(s.ck, s.cls)
+    elseif s.sub == "char" and s.ck and M.ShowCharItems then M.ShowCharItems(s.ck, s.cls, s.place)
     elseif s.sub == "class" and s.cls and M.ShowWorthClass then M.ShowWorthClass(s.cls, s.day)
     elseif s.sub == "day" and s.day and M.ShowWorthDay then M.ShowWorthDay(s.day)
     elseif s.sub == "movers" and M.ShowMovers then M.ShowMovers(s.day) end

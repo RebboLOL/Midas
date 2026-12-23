@@ -37,6 +37,44 @@ function L.Money(copper)
   return table.concat(out, " ")
 end
 
+-- ===== items by name =========================================================
+-- an item id from what the player gives: 1529, "1529", an item link, "item:1529"
+function L.ItemID(v)
+  local id = tonumber(v)
+  if not id and type(v) == "string" then id = tonumber(v:match("item:(%d+)")) end
+  return (id and id > 0 and id % 1 == 0) and id or nil
+end
+
+-- The items whose name holds the text, the best match first: the very name,
+-- then names that start with it, then a word that does, then any place; the
+-- shorter name first (Silk Cloth before Abyssal Cloth Handwraps).
+--   index: { { id, name, low = name in lower case } }, most: rows wanted
+-- -> the matches (at most `most`), how many there are in all
+function L.FindItems(index, text, most)
+  text = tostring(text or ""):match("^%s*(.-)%s*$"):lower()
+  if #text < 2 then return {}, 0 end
+  local hits = {}
+  for _, e in ipairs(index) do
+    local at = e.low:find(text, 1, true)
+    if at then
+      local rank = 4
+      if e.low == text then rank = 1
+      elseif at == 1 then rank = 2
+      elseif e.low:find(" " .. text, 1, true) then rank = 3 end
+      hits[#hits + 1] = { id = e.id, name = e.name, low = e.low, rank = rank }
+    end
+  end
+  table.sort(hits, function(a, b)
+    if a.rank ~= b.rank then return a.rank < b.rank end
+    if #a.low ~= #b.low then return #a.low < #b.low end
+    if a.low ~= b.low then return a.low < b.low end
+    return a.id < b.id
+  end)
+  local n = #hits
+  for i = n, (most or 8) + 1, -1 do hits[i] = nil end
+  return hits, n
+end
+
 -- ===== limits ================================================================
 -- A snipe needs a buy limit or a sell limit; with both, the sell limit lies
 -- above the buy limit - otherwise the module would buy what it just posted.
@@ -81,8 +119,20 @@ end
 -- Every unit of other sellers at or below the limit, as far as the money goes.
 -- The list comes cheapest first: the first row above the limit ends it.
 -- most: the units the snipe may still buy (nil = no such limit)
-function L.PlanCommodityBuy(rows, buyMax, funds, most)
+-- least: fewer units than this within the limit are left alone (nil = none
+--        are too few) -> nil and the units that stand there
+function L.PlanCommodityBuy(rows, buyMax, funds, most, least)
   if not (buyMax and buyMax > 0) then return nil end
+  if least and least > 1 then
+    -- what stands there counts, not what the money or Buy qty would take of it
+    local there = 0
+    for _, r in ipairs(rows) do
+      local p = r.price
+      if type(p) ~= "number" or p <= 0 or p > buyMax then break end
+      there = there + max(0, (r.qty or 0) - (r.own or 0))
+    end
+    if there < least then return nil, there > 0 and there or nil end
+  end
   local qty, total, top = 0, 0, nil
   for _, r in ipairs(rows) do
     local p = r.price
@@ -145,12 +195,14 @@ end
 -- That holds for typed limits and for automatic ones alike: what stands
 -- cheaper in front has to be bought up first.
 -- lot: the units one post may hold at most (nil = everything in the bags).
-function L.PlanSell(low, sellMin, have, fair, lot)
+-- match: ask the same price as the cheapest other offer instead of undercutting
+-- it (stacked goods: the newest of the offers at one price is sold first).
+function L.PlanSell(low, sellMin, have, fair, lot, match)
   if not (sellMin and sellMin > 0 and have and have > 0) then return nil end
   local price
   if low then
     if low < sellMin then return nil end
-    price = max(sellMin, low - 1)
+    price = max(sellMin, match and low or low - 1)
   else
     price = max(sellMin, floor(tonumber(fair) or 0))
   end
@@ -302,8 +354,8 @@ end
 
 -- ===== automatic limits ======================================================
 -- The limits of an item on Auto come from its market instead of from typing:
--- the buy limit lies a share below the normal price, the sell limit at the
--- price the market sells at. Both follow the market as it moves.
+-- the buy limit lies a share below the normal price - or below the sell wall,
+-- where that is lower - and the sell limit at the price the market sells at. Both follow the market as it moves.
 --
 -- the rows of a list as a price ladder: { price, qty, own } per unit price,
 -- cheapest first. A row of an item list counts as one unit, as it does for
@@ -333,24 +385,29 @@ function L.Levels(rows, commodity)
   return merged
 end
 
-L.AUTO_WALL = 0.10      -- a sell wall: one price holding this share of the units listed
-L.AUTO_WALL_MIN = 5     -- and at least this many units
+-- a sell wall: the price at which the offers above the buy limit add up to this
+-- share of the units listed. Added up, not per price: a deep market spreads its
+-- units over many prices, and none of them would be a wall of its own
+L.AUTO_WALL = 0.03
+L.AUTO_WALL_MIN = 5     -- and to at least this many units
 
 -- levels: L.Levels of the item's list.
 -- o = { pct, base, sell, fair, ref, dt, trail, minUnits }
 --   pct      how far below the normal price the buy limit lies (percent)
 --   base     "market": the market's level, the price half of the listed units
 --            are at or below (a few cheap units do not move it); "fair": Fair
---   sell     "wall": one copper under the first price that holds a large share
---            of the units; "low": one copper under the cheapest regular offer;
+--   sell     "wall": one copper under the price at which the offers above the
+--            buy limit add up to L.AUTO_WALL of the units; "low": one copper under the cheapest regular offer;
 --            "off": no sell limit
 --   fair     the item's Fair price, if known
 --   ref      the normal price the limits stood on so far (nil = first look)
+--   match    the sell limit is the price itself, not one copper under it
 --   dt/trail seconds since then, and the seconds the limits take to follow a
 --            market that moved: a jump of the market is a chance first
 --   minUnits a market with fewer units of others names no level of its own
 --            (Fair serves, or the price kept so far)
--- -> { ref, from, buy, sell, past, wall, regular, level, listed }
+-- -> { ref, from, buy, sell, past, wall, regular, level, listed, capped }
+--    capped = the buy limit goes by the sell wall, not by the normal price
 --    from = "market" | "fair" | nil (nothing to go by yet: no limits)
 --    past = the sell limit is the wall (the post still waits until the
 --           cheaper offers in front of it are gone)
@@ -377,22 +434,39 @@ function L.AutoLimits(levels, o)
   if not ref then return out end
   local buy = floor(ref * (100 - pct) / 100)
   if buy <= 0 then return out end
-  out.buy = buy
   -- the offers above the buy limit: the cheapest of them, and the first wall
   local need = max(L.AUTO_WALL_MIN, total * L.AUTO_WALL)
-  local regular, wall
-  for _, l in ipairs(sorted) do
-    local n = foreignUnits(l)
-    if n > 0 and l.price > buy then
-      regular = regular or l.price
-      if n >= need then wall = l.price; break end
+  local function above(limit)
+    local regular, stacked = nil, 0
+    for _, l in ipairs(sorted) do
+      local n = foreignUnits(l)
+      if n > 0 and l.price > limit then
+        regular = regular or l.price
+        stacked = stacked + n
+        if stacked >= need then return regular, l.price end
+      end
     end
+    return regular, nil
   end
+  local regular, wall = above(buy)
+  -- the share comes off what the units sell for: with dear offers behind the
+  -- wall the normal price lies far above it, and a limit below that price alone
+  -- would leave hardly anything between buying and selling. A lower limit can
+  -- bring a lower wall into view, so both are looked at until they agree (the
+  -- limit only ever falls)
+  while wall do
+    local b = floor(wall * (100 - pct) / 100)
+    if b >= buy then break end
+    if b <= 0 then return out end
+    buy, out.capped = b, true
+    regular, wall = above(buy)
+  end
+  out.buy = buy
   out.regular, out.wall = regular, wall
   if o.sell == "off" then return out end
   local target = (o.sell ~= "low" and wall) or regular
   -- an empty market sells at the normal price
-  local sell = target and (target - 1) or floor(ref)
+  local sell = target and (o.match and target or target - 1) or floor(ref)
   -- never at a loss: what is left of the price after the cut is above the buy limit
   local least = floor((buy + 1) / (1 - L.CUT)) + 1
   if sell < least then sell = least end
@@ -401,10 +475,23 @@ function L.AutoLimits(levels, o)
   return out
 end
 
+-- Auto goes by the market, so its limits climb with a price that spikes. How far
+-- a price stands above Fair, in percent, once it is `from` times Fair or more
+-- (nil = it is not, or no Fair is known).
+L.WARN_MARKET = 1.25    -- the market as a whole
+L.WARN_BUY = 1.1        -- the price of a purchase
+function L.AboveFair(price, fair, from)
+  if type(price) ~= "number" or type(fair) ~= "number" or fair <= 0 then return nil end
+  if price < fair * (from or 1) then return nil end
+  return floor((price / fair - 1) * 100 + 0.5)
+end
+
 -- ===== the decision ==========================================================
--- c = { commodity, rows, buyMax, sellMin, funds, have, canSell, fair, lot, most, unsure }
+-- c = { commodity, rows, buyMax, sellMin, funds, have, canSell, fair, lot, most, least, unsure, match }
 --   most: the units the snipe may still buy (nil = no such limit); at 0 it buys
 --        nothing more: wait.full
+--   least: a commodity purchase needs at least this many units within the
+--        limit; fewer are bait and left alone: wait.small = units there
 --   lot: units per post (nil = everything). With a lot, the next one waits
 --        until the player's own offer is sold: wait.listed = units still up.
 -- -> { kind = "buy" | "sell" | "wait", ... }; buying comes first.
@@ -412,18 +499,18 @@ function L.Decide(c)
   local rows = c.rows or {}
   local most = tonumber(c.most)
   local full = most ~= nil and most < 1
-  local buy
+  local buy, small
   if full then
     buy = nil
   elseif c.commodity then
-    buy = L.PlanCommodityBuy(rows, c.buyMax, c.funds, most)
+    buy, small = L.PlanCommodityBuy(rows, c.buyMax, c.funds, most, tonumber(c.least))
   else
     buy = L.PlanItemBuy(rows, c.buyMax, c.funds)
   end
   if buy then return buy end
   local low = L.LowestForeign(rows, c.commodity)
   if c.canSell then
-    local sell = L.PlanSell(low, c.sellMin, c.have, c.fair, c.lot)
+    local sell = L.PlanSell(low, c.sellMin, c.have, c.fair, c.lot, c.match)
     -- no other offer in the list: an answer without rows is mostly one the game
     -- has not filled yet, so nothing is posted by it until it is confirmed
     if sell and not low and c.unsure then return { kind = "wait", unsure = true } end
@@ -437,6 +524,7 @@ function L.Decide(c)
   local wait = { kind = "wait", low = low }
   -- an offer within the buy limit that the money (or the budget) does not cover
   if full then wait.full = true
+  elseif small then wait.small = small
   elseif (c.buyMax or 0) > 0 and low and low <= c.buyMax then wait.short = true end
   return wait
 end
@@ -468,7 +556,65 @@ end
 -- store.log: the newest entries { t, id, k, q, c } - time, item, "b" bought or
 --   "p" posted, units, copper paid or asked - at most `cap` of them
 -- store.sum: per item the sums of all time { bq, bt, pq, pt, last }
+-- store.days: the same per day, days[day][id] = { bq, bt, pq, pt }: the log
+--   forgets after `cap` entries, a week or three months need all of them
+-- store.sales: what Midas' trade record says was sold, sales[day][id] = { q, n }
+--   (units, gold after the cut); kept here because that record ends after 75 days
+
+-- Midas' day index: days since 2020-01-01, local time
+L.DAY0 = (type(time) == "function" and time({ year = 2020, month = 1, day = 1, hour = 0 })) or 1577836800
+function L.DayOf(t) return floor((t - L.DAY0) / 86400) end
+L.BORN = 2536                 -- 2026-12-11, the module's first day
+
+local function dayCell(store, day, id)
+  local d = store.days[day]
+  if not d then d = {}; store.days[day] = d end
+  local c = d[id]
+  if not c then c = { bq = 0, bt = 0, pq = 0, pt = 0 }; d[id] = c end
+  return c
+end
+
+-- The days of a record from before they were kept: out of the log, and what the
+-- log has forgotten goes to the module's first day.
+function L.Ledger(store)
+  if type(store.days) == "table" then return store.days end
+  store.days = {}
+  local seen, first = {}, L.BORN + 1
+  for _, e in ipairs(store.log or {}) do
+    if type(e) == "table" and e.id and e.t then
+      local day = L.DayOf(e.t)
+      first = min(first, day)
+      local s = seen[e.id]
+      if not s then s = { bq = 0, bt = 0, pq = 0, pt = 0 }; seen[e.id] = s end
+      local q, t = "pq", "pt"
+      if e.k == "b" then q, t = "bq", "bt" end
+      for _, c in ipairs({ s, dayCell(store, day, e.id) }) do
+        c[q], c[t] = c[q] + (e.q or 0), c[t] + (e.c or 0)
+      end
+    end
+  end
+  for id, s in pairs(store.sum or {}) do
+    if type(s) == "table" then
+      local k = seen[id] or { bq = 0, bt = 0, pq = 0, pt = 0 }
+      local bq, pq = (s.bq or 0) - k.bq, (s.pq or 0) - k.pq
+      if bq > 0 or pq > 0 then
+        local c = dayCell(store, first - 1, id)
+        if bq > 0 then c.bq, c.bt = c.bq + bq, c.bt + max(0, (s.bt or 0) - k.bt) end
+        if pq > 0 then c.pq, c.pt = c.pq + pq, c.pt + max(0, (s.pt or 0) - k.pt) end
+      end
+    end
+  end
+  return store.days
+end
+
 function L.Record(store, e, cap)
+  L.Ledger(store)
+  local cell = dayCell(store, L.DayOf(e.t), e.id)
+  if e.k == "b" then
+    cell.bq, cell.bt = cell.bq + e.q, cell.bt + e.c
+  else
+    cell.pq, cell.pt = cell.pq + e.q, cell.pt + e.c
+  end
   local log, sum = store.log, store.sum
   log[#log + 1] = e
   while #log > (cap or 400) do table.remove(log, 1) end
@@ -502,6 +648,108 @@ function L.Totals(log, since)
     end
   end
   return t
+end
+
+-- the days from `from` on -> { bq, bt, pq, pt }
+function L.Since(store, from)
+  local t = { bq = 0, bt = 0, pq = 0, pt = 0 }
+  for day, items in pairs(L.Ledger(store)) do
+    if day >= from then
+      for _, c in pairs(items) do
+        addUp(t, "b", c.bq or 0, c.bt or 0)
+        addUp(t, "p", c.pq or 0, c.pt or 0)
+      end
+    end
+  end
+  return t
+end
+
+-- Midas' trade record from day `from` on replaces what was kept of these days
+-- (it may have learnt an item's name or a buyback since); older days stay.
+function L.TakeSales(store, entries, from)
+  if type(store.sales) ~= "table" then store.sales = {} end
+  local sales = store.sales
+  for day in pairs(sales) do
+    if day >= from then sales[day] = nil end
+  end
+  for _, e in ipairs(entries or {}) do
+    local id = tonumber(e.item)
+    if id and e.day >= from and (e.kind == "sold" or e.kind == "vendor") and (e.count or 0) > 0 then
+      local d = sales[e.day]
+      if not d then d = {}; sales[e.day] = d end
+      local s = d[id]
+      if not s then s = { q = 0, n = 0 }; d[id] = s end
+      s.q, s.n = s.q + e.count, s.n + (e.net or 0)
+    end
+  end
+end
+
+-- What became of the units bought from day `from` on (nil = all of them).
+-- A sale takes the oldest units bought until that day; only so many units of
+-- it count as were bought here. Of the rest, as many as the player has count
+-- as held (the newest ones), at the price now after the cut; what is neither
+-- sold nor there (used, given away) stays out of the profit with its cost.
+-- info(id) -> { own, sold, soldGold, price }: units held, units sold whose gold
+--   is on its way and that gold before the cut, the price of a unit (nil = none
+--   known: held units count at what they cost)
+-- -> totals and per item { bq, bt, sq, sn, hq, hv, uq, uc, profit }
+function L.Profit(store, from, info)
+  local lots = {}
+  for day, items in pairs(L.Ledger(store)) do
+    for id, c in pairs(items) do
+      if (c.bq or 0) > 0 then
+        local l = lots[id]
+        if not l then l = {}; lots[id] = l end
+        l[#l + 1] = { day = day, q = c.bq, c = c.bt or 0, left = c.bq, sq = 0, sn = 0, hq = 0 }
+      end
+    end
+  end
+  local days = {}
+  for day in pairs(store.sales or {}) do days[#days + 1] = day end
+  table.sort(days)
+  local function sell(l, q, each, day)
+    for _, lot in ipairs(l) do
+      if q <= 0 or (day and lot.day > day) then break end
+      local n = min(q, lot.left)
+      q, lot.left, lot.sq, lot.sn = q - n, lot.left - n, lot.sq + n, lot.sn + n * each
+    end
+  end
+  local function empty() return { bq = 0, bt = 0, sq = 0, sn = 0, hq = 0, hv = 0, uq = 0, uc = 0 } end
+  local function close(r)
+    for _, k in ipairs({ "sn", "hv", "uc" }) do r[k] = floor(r[k] + 0.5) end
+    r.profit = r.sn + r.hv - (r.bt - r.uc)
+  end
+  local all, per = empty(), {}
+  for id, l in pairs(lots) do
+    table.sort(l, function(a, b) return a.day < b.day end)
+    for _, day in ipairs(days) do
+      local s = store.sales[day][id]
+      if s and (s.q or 0) > 0 then sell(l, s.q, (s.n or 0) / s.q, day) end
+    end
+    local i = info and info(id) or {}
+    if (i.sold or 0) > 0 then sell(l, i.sold, (i.soldGold or 0) * (1 - L.CUT) / i.sold) end
+    local own = i.own or 0
+    local r = empty()
+    for k = #l, 1, -1 do
+      local lot = l[k]
+      local n = min(own, lot.left)
+      own = own - n
+      if not from or lot.day >= from then
+        local cost, gone = lot.c / lot.q, lot.left - n
+        r.bq, r.bt = r.bq + lot.q, r.bt + lot.c
+        r.sq, r.sn = r.sq + lot.sq, r.sn + lot.sn
+        r.hq, r.hv = r.hq + n, r.hv + n * (i.price and i.price * (1 - L.CUT) or cost)
+        r.uq, r.uc = r.uq + gone, r.uc + gone * cost
+      end
+    end
+    if r.bq > 0 then
+      close(r)
+      per[id] = r
+      for k in pairs(all) do all[k] = all[k] + r[k] end
+    end
+  end
+  close(all)
+  return all, per
 end
 
 function L.AllTime(sum)

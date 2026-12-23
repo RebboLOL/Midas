@@ -883,6 +883,137 @@ local function minSpan(lo, hi, unit)
   return mid - need / 2, mid + need / 2
 end
 
+-- ===== Short dips stay out of the price line =================================
+-- A day's low is the MIN over every scan of the day, so one bait offer (a few
+-- units far below the market, gone within seconds) pulled the line down to it.
+-- For the picture only - the archive, Fair, alerts, sync and the API keep the
+-- real numbers:
+--   * the rule: a price below the market / FAIR_TRIM, the market = the median
+--     of up to three rows before it AND of up to three rows after it. A price
+--     that falls and stays down passes the second half and is drawn.
+--   * a row far above the level around it (a buyout, one dear ask) is no
+--     market either: the normal price between two such spikes is no dip.
+--   * at most DIP_RUN rows in a row; a longer low is a market, not a bait.
+--   * the first and the newest row always stay: the line ends on the price the
+--     headers show.
+local DIP_RUN, DIP_SIDE = 2, 3
+
+local function dipMedian(t)
+  local n = #t
+  if n == 0 then return nil end
+  table.sort(t)
+  if n % 2 == 1 then return t[(n + 1) / 2] end
+  return (t[n / 2] + t[n / 2 + 1]) / 2
+end
+
+-- the market on one side (step -1 / +1) of row i: the median of the nearest
+-- DIP_SIDE rows within `reach`, without the rows in `skip` and without those
+-- above FAIR_TRIM x the median of all rows within reach. nil without any.
+local function sideLevel(list, i, step, reach, skip)
+  local t0, all = list[i].t, { list[i].v }
+  for dir = -1, 1, 2 do
+    local k = i + dir
+    while list[k] and math.abs(list[k].t - t0) <= reach do
+      all[#all + 1] = list[k].v
+      k = k + dir
+    end
+  end
+  table.sort(all)
+  local cap = all[math.floor((#all + 1) / 2)] * (M.C.FAIR_TRIM or 1.5)
+  local t, k = {}, i + step
+  while list[k] and #t < DIP_SIDE and math.abs(list[k].t - t0) <= reach do
+    if list[k].v <= cap and not (skip and skip[k]) then t[#t + 1] = list[k].v end
+    k = k + step
+  end
+  return dipMedian(t)
+end
+
+-- list: ascending { t, v }, neighbours count up to `reach` (same unit as t)
+-- away. Returns { [i] = the market level around a dip }, nil without dips.
+local function findDips(list, reach)
+  local f, n = M.C.FAIR_TRIM or 1.5, #list
+  local dips
+  local i = 2
+  while i < n do
+    local b, j = sideLevel(list, i, -1, reach, dips), i - 1
+    if b then while j < n and list[j + 1].v * f < b do j = j + 1 end end
+    if j >= i then
+      local a = (j < n and j - i < DIP_RUN) and sideLevel(list, j, 1, reach) or nil
+      local all = a ~= nil
+      for k = i, j do if all and list[k].v * f >= a then all = false end end
+      if all then
+        dips = dips or {}
+        for k = i, j do dips[k] = math.min(a, b) end
+      end
+      i = j + 1
+    else
+      i = i + 1
+    end
+  end
+  return dips
+end
+
+-- The daily lows as the charts draw them: byDay[day] = price, and
+-- dipOf[day] = the real low of a day whose dip was left out. Such a day shows
+-- its last scan when that one was back at the market, else (one scan only, an
+-- imported row) the straight line between its neighbours.
+local DAY_REACH = 7
+function M.ChartLows(series)
+  local rows, byDay, dipOf = {}, {}, {}
+  for day, v in pairs(series) do
+    if v.low then
+      byDay[day] = v.low
+      rows[#rows + 1] = { t = day, v = v.low, cur = v.cur }
+    end
+  end
+  table.sort(rows, function(a, b) return a.t < b.t end)
+  local n, f = #rows, M.C.FAIR_TRIM or 1.5
+  if n < 3 then return byDay, dipOf end
+  -- pass 1: the settled price of each day - its last scan where the low lies
+  -- far under it - so several bait days in a row do not vouch for each other
+  local settled = {}
+  for i, r in ipairs(rows) do
+    settled[i] = { t = r.t, v = (r.cur and r.v * f < r.cur) and r.cur or r.v }
+  end
+  local gone = findDips(settled, DAY_REACH) or {}
+  -- pass 2: each day's low against the settled days around it
+  local open = {}
+  for i = 2, n - 1 do
+    local r, ref = rows[i], gone[i]
+    if not ref and settled[i].v ~= r.v then
+      local b, a = sideLevel(settled, i, -1, DAY_REACH, gone), sideLevel(settled, i, 1, DAY_REACH, gone)
+      if a and b and r.v * f < math.min(a, b) then ref = math.min(a, b) end
+    end
+    if ref then
+      dipOf[r.t] = r.v
+      if r.cur and r.cur * f >= ref and r.cur <= ref * f then byDay[r.t] = r.cur
+      else open[i] = true end
+    end
+  end
+  for i in pairs(open) do
+    local a, b = i - 1, i + 1
+    while open[a] do a = a - 1 end
+    while open[b] do b = b + 1 end
+    local va, vb = byDay[rows[a].t], byDay[rows[b].t]
+    byDay[rows[i].t] = math.floor(va + (vb - va) * (rows[i].t - rows[a].t) / (rows[b].t - rows[a].t) + 0.5)
+  end
+  return byDay, dipOf
+end
+
+-- the same rule on an intraday list (ascending by ts), after M.IntraTrim: that
+-- one only knows neighbours within 6 h. Returns the list without the dips.
+local SCAN_REACH = 3 * 86400
+function M.ChartScans(list)
+  if not list or #list < 3 then return list end
+  local pts = {}
+  for i, e in ipairs(list) do pts[i] = { t = e.ts, v = e.low } end
+  local dips = findDips(pts, SCAN_REACH)
+  if not dips then return list end
+  local out = {}
+  for i, e in ipairs(list) do if not dips[i] then out[#out + 1] = e end end
+  return out
+end
+
 -- Floor MA shared by the market and the holding chart: a trailing simple MA of
 -- the daily lows over `period` calendar days, computed over the item's WHOLE
 -- history (the series), not over the days the timeframe shows: the first day
@@ -890,8 +1021,10 @@ end
 -- timeframe draws the same values. The period follows the length of the
 -- history (capped at 20, at least 4, shorter on a young history so it still
 -- shows) - never the timeframe. It starts once a full window of history exists.
+-- It averages the lows the price line draws (M.ChartLows, short dips left out).
 -- Returns byDay[day] = ma (copper) and the ascending list of those days.
 local function FloorMA(series)
+  local lows = M.ChartLows(series)
   local days = {}
   for day, v in pairs(series) do
     if v.low and v.low > 0 then days[#days + 1] = day end
@@ -907,7 +1040,7 @@ local function FloorMA(series)
       local s, c = 0, 0
       for j = i, 1, -1 do
         if d - days[j] >= period then break end
-        s = s + series[days[j]].low; c = c + 1
+        s = s + lows[days[j]]; c = c + 1
       end
       byDay[d] = s / c; list[#list + 1] = d
     end
@@ -958,7 +1091,14 @@ function M.RenderAllTime(canvas, key)
   local series = M.GetSeries(key)
   if not series then return end
   local arr = {}
-  for day, v in pairs(series) do arr[#arr + 1] = { day = day, low = v.low, cur = v.cur, qty = v.qty or 0 } end
+  -- the lows without short dips (M.ChartLows); the spike repair works on the
+  -- stored prices and shows them as they are
+  local lows, dipOf
+  if not canvas._cutDays then lows, dipOf = M.ChartLows(series) end
+  for day, v in pairs(series) do
+    arr[#arr + 1] = { day = day, low = lows and lows[day] or v.low, cur = v.cur, qty = v.qty or 0,
+                      dip = dipOf and dipOf[day] }
+  end
   table.sort(arr, function(a, b) return a.day < b.day end)
   -- big charts follow the global timeframe, preview cards their own setting;
   -- a canvas can pin its own range ("7"/"30"/"90"/"all" - the tooltip chart)
@@ -1033,6 +1173,7 @@ function M.RenderAllTime(canvas, key)
         end
       end
       all = M.IntraTrim(all)
+      if not canvas._cutDays then all = M.ChartScans(all) end
       -- the newest day ends on the price the headers show (Logic.lua: a newer
       -- live price, else the row's current price) when that one is newer than
       -- the day's last server point: it joins as an own point at its time
@@ -1425,6 +1566,10 @@ function M.RenderAllTime(canvas, key)
     local reads = { { kind = "price", y = priceY,
       l1 = M.DayLabelW(d) .. when .. "  \194\183  " .. M.MoneyPlain(price),
       l2 = lp and lp.srv and SRV_NOTE or nil } }
+    -- a short dip the line leaves out keeps its number in the read-out
+    if arr[i].dip and i < n and not reads[1].l2 then
+      reads[1].l2 = "short dip to " .. M.MoneyPlain(arr[i].dip) .. "  \194\183  not drawn"
+    end
     local fv = fairByDay[d]
     if fv then
       local fGold = fv / 10000
@@ -2254,8 +2399,9 @@ function M.RenderHoldingChart(canvas, key, qty)
     return
   end
   local arr = {}
+  local lows, dipOf = M.ChartLows(series)   -- short dips left out, like the market chart
   for day, v in pairs(series) do
-    if v.low then arr[#arr + 1] = { day = day, low = v.low } end
+    if v.low then arr[#arr + 1] = { day = day, low = lows[day], dip = dipOf[day] } end
   end
   table.sort(arr, function(x, y) return x.day < y.day end)
   -- daily chart: 1D shows yesterday -> today
@@ -2449,7 +2595,8 @@ function M.RenderHoldingChart(canvas, key, qty)
     local reads = {
       { kind = "price", y = vy, l1 = M.DayLabel(p2.day) .. "  \194\183  " .. M.MoneyPlain(p2.v),
         l2 = "x" .. (p2.q or 0) .. "  @  " .. M.MoneyPlain(p2.unit) },
-      { kind = "hprice", y = py, l1 = "Price  " .. M.MoneyPlain(p2.low) },
+      { kind = "hprice", y = py, l1 = "Price  " .. M.MoneyPlain(p2.low),
+        l2 = p2.dip and ("short dip to " .. M.MoneyPlain(p2.dip) .. "  \194\183  not drawn") or nil },
       { kind = "qty", y = bottom + ph * 0.25 * ((p2.q or 0) / math.max(qMax, 1)), l1 = "Qty  x" .. (p2.q or 0) },
     }
     local a = tagg[p2.day]

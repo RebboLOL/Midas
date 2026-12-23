@@ -485,6 +485,15 @@ local function quickStart(keys, standalone, opts)
     q.jobs[#q.jobs + 1] = { kind = "name", id = r.id, name = r.name }
     q.total = q.total + 1
   end
+  -- the item whose offer book is open: its list too, the browse answer has only
+  -- the cheapest price (Live.lua turns the list into the live book)
+  for _, id in ipairs(opts.book and plain or {}) do
+    if id == opts.book then
+      q.jobs[#q.jobs + 1] = { kind = "item", id = id }
+      q.total = q.total + 1
+      break
+    end
+  end
   quick = q
   if standalone then
     M.scanning = true
@@ -558,6 +567,7 @@ end
 -- tab's order; duplicates go, gear is counted and left out, at most WATCH_MAX.
 -- opts.label = progress bar label, opts.what = plural for the summary line,
 -- opts.single = one item ("Refresh item"), opts.none = line for an empty list.
+-- opts.book = the item of keys whose whole list is asked for as well (offer book).
 -- opts.quiet = a request of another addon: a refusal prints nothing and comes
 -- back as the second value ("unsupported", "closed", "busy", "empty").
 function M.ItemsScan(keys, opts)
@@ -593,7 +603,8 @@ function M.ItemsScan(keys, opts)
     return false
   end
   local started = quickStart(out, true, { watch = true, gear = gear, pets = pets, label = opts.label or "Items",
-                                          what = opts.what or "items", single = opts.single, quiet = quiet })
+                                          what = opts.what or "items", single = opts.single, quiet = quiet,
+                                          book = tonumber(opts.book) })
   if quiet and not started then return false, "empty" end
   return started
 end

@@ -1,5 +1,27 @@
 # Midas – Changelog
 
+## 1.4.11 – 2026-12-23
+- **Live Snipe: new terminals by name, and a hotkey.**
+  - **Add items by name.** Type a part of a name into the field above the terminals and pick the item; an ID, a shift-click or a dropped item works too, also with the auction house closed.
+  - **Min qty: leave the bait.** On terminals wide enough to show it, such as those on the full screen, Min qty sets the fewest units worth a press. A single cheap unit then no longer keeps the button busy while the large lot behind it comes and goes.
+  - **Your own order.** Drag a terminal by its item's name onto another one to put it there; the order is saved.
+  - **The strip with the button shows more.** Beside the button stand the item it serves, with its lowest price and the units in your bags (on the full screen its two limits as well), and the armed items that wait. Click one of those to turn the button to it.
+  - **Profit over a day, a week, three months.** The Results view adds up what became of the units you bought in 1D, 1W, 1M, 3M or all time: what they cost, what they sold for after the auction house cut, and what you still hold at Fair. Sales count once you have opened your mailbox. Its item list names the units sold and still held next to those bought.
+  - **A hotkey for the button.** Settings > Live Snipe > Hotkey for the button takes a key of your choice, with Shift, Ctrl or Alt if you like, or an extra mouse button. While a snipe runs, one press of it is one press on BUY, CONFIRM or SELL; after that, and in combat, the key has its usual job back.
+  - **Back from the mailbox in one click.** Settings > Live Snipe > Play button at the minimap adds a play arrow for the time the auction house is closed, in cities where you have opened it before. Next to an auctioneer it turns green: one click opens the auction house and the Live Snipe tab and starts the snipes that ran when you left. It remembers whether you use the full screen.
+  - **Auto: Sell from stays near the front of the market.** The sell wall is now where the offers above Buy to add up to 3 % of all units listed. Before, a single price had to hold 10 %, so an item listed at many prices got a limit far behind thousands of cheaper units.
+  - **Auto: Buy to keeps its distance.** Buy to now lies your share below the normal price or the sell wall, whichever is lower. Before, dear offers at the back of the list could lift it to just under Sell from.
+  - **Auto: a warning in a price spike.** When the market stands 25 % or more above Fair, the terminal and a chat line say so, and a BUY that costs 10 % or more above Fair turns the button orange and names the percentage.
+  - **Posts no longer undercut.** Goods that stack now post at the price of the cheapest other offer, and Auto puts Sell from on the sell wall itself. Settings > Live Snipe > Post at the same price switches back to one copper less.
+  - **Fixed: BREAK EVEN counted purchases still in the mail.** A few cheap units waiting in your mailbox could pull the line below what the units in your bags cost. It now goes by the purchases that have arrived.
+  - **Fixed: the item tooltip in the middle of the screen.** In the Live Snipe tab it now opens at the item's icon and shows the Midas lines and the price chart, as everywhere else.
+  - **Fixed: overlapping text in the terminals.** The rows of the offer book now grow with Settings > Text size.
+- **Net Worth: every item in one list.** "all items" on the Net Worth tab lists what all your characters on this realm and faction hold, with who holds it. Filter it by character, asset class, or bags, bank and mail; the place filter also works for a single character.
+- **Crafting: fixed a bug where recipes from other players' linked profession windows count as known.** Open your own profession windows once and WoW Forever clears the wrong ones; Settings > Features > Known recipes > Forget starts over for all characters.
+- **Charts: short dips no longer bend the price line.** A single cheap offer that is gone by the next scan, often bait, used to pull a whole day down. The line now stays at the market price; hover the day to read the dip. A price that falls and stays down is drawn as before.
+- **Fixed: the offer book at the auction house stood still between full scans.** On WoW Forever it now follows the list the auction house shows for the item, on the Buy and the Sell tab, and says "live" in its header. The refresh button next to Midas Scan asks for that list too.
+- **Modules: your trades and your stock of an item.** `MidasAPI.GetTradeLog` lists your sales and purchases, `MidasAPI.GetOwned` counts what your characters hold, have listed or have sold.
+
 ## 1.4.10 – 2026-12-22
 - **Live Snipe: more control over buying and selling.**
   - **No more selling at a loss by accident.** A BREAK EVEN line in every running offer book shows the lowest price that covers what you paid after the auction house cut; dragging SELL FROM names the profit or loss per unit, and SELL names a loss before you press. Settings > Live Snipe can add the vendor price to the book.

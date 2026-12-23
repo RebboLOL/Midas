@@ -1564,6 +1564,51 @@ function M.GetDepth(itemID)
   return { ts = d.ts, levels = levels, units = cum, auctions = flat[1], listed = listed or cum }
 end
 
+-- The ladder the open AH list shows right now (modern client, Live.lua), one per
+-- item, this session only: nothing of it is saved, shared or handed to modules
+-- (M.GetDepth and the API stay the newest full scan). byPrice = { [unit] = units },
+-- listed = units the list holds, full = false when the AH has more than it sent.
+local liveBook = {}   -- [realmKey][itemID] = { ts, levels, units, auctions, listed, more, live }
+function M.NoteLiveBook(itemID, byPrice, listed, full)
+  if not M.db or M.ScanFromNeutralAH() then return false end
+  local id = tonumber(itemID)
+  if not id or type(byPrice) ~= "table" then return false end
+  local units = {}
+  for p, q in pairs(byPrice) do
+    local u = unitPrice(math.floor(p))
+    units[u] = (units[u] or 0) + q
+  end
+  local prices = {}
+  for p in pairs(units) do prices[#prices + 1] = p end
+  if #prices == 0 then return false end
+  table.sort(prices)
+  local levels, cum = {}, 0
+  for i = 1, math.min(#prices, DEPTH_LEVELS) do
+    local p = prices[i]
+    cum = cum + units[p]
+    -- the list names no auction counts: 0 = not known
+    levels[i] = { price = p, qty = units[p], auctions = 0, cum = cum }
+  end
+  local rk = M.RealmKey()
+  local lb = liveBook[rk]; if not lb then lb = {}; liveBook[rk] = lb end
+  lb[id] = { ts = time(), levels = levels, units = cum, auctions = 0,
+             listed = math.max(listed or 0, cum), more = not full, live = true }
+  M.Fire("BOOK_LIVE", id)
+  return true
+end
+
+-- The book to show: the ladder of the open AH list when it is newer than the
+-- last full scan's (.live = true), else M.GetDepth.
+function M.GetBook(itemID)
+  local d = M.GetDepth(itemID)
+  local lb = liveBook[M.RealmKey()]
+  local l = lb and lb[tonumber(itemID) or 0]
+  if not l then return d end
+  local b = bookOf()
+  if b and (b.ts or 0) > l.ts then return d end
+  return l
+end
+
 -- A buyout the player just made thins the stored ladder immediately - the
 -- snapshot itself is only replaced by the next full scan. Returns true when
 -- the bought price level was found and reduced (then the open books refresh).

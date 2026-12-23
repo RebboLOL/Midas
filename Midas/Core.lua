@@ -1,6 +1,6 @@
 -- Midas – Core: namespace, constants, helpers, events, slash, init
 local ADDON, M = ...
-M.version = "1.4.10"
+M.version = "1.4.11"
 -- Folders of this Midas that may share the namespace. A folder gets M only
 -- with the same version stamp: an old Midas_UI next to a new base stays off
 -- instead of half-working. Asking again gives M again. A module folder (true
@@ -178,7 +178,8 @@ end
 -- the analysis?"): M.SetWants registers an answer, any yes counts.
 -- Events: DB_READY (M.db is set, before the login steps build anything),
 -- LOGIN (fresh) (last step of the login; fresh = new install),
--- DATA_CHANGED (scope, now), ITEM_INFO (id), AH_SHOW, AH_CLOSED,
+-- DATA_CHANGED (scope, now), BOOK_LIVE (id) (the open AH list brought a newer
+-- offer book, Data.lua M.NoteLiveBook), ITEM_INFO (id), AH_SHOW, AH_CLOSED,
 -- SCAN_STATE (active), SCAN_PROGRESS (frac, label), SCAN_WATCH (on),
 -- SCAN_COMMITTED (kind, day, items, newDay), WEALTH_CHANGED (reset),
 -- LEDGER_FLOW (kind, cat, d, id, unit), CONFIG_CHANGED (key), RECIPES_CHANGED,

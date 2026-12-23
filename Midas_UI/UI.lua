@@ -1743,17 +1743,19 @@ local function ahBookFill(id)
     row.price:SetText(""); row.qty:SetText(""); row.cum:SetText("")
   end
   f.fairLine:Hide(); f.note:SetText(""); f.foot1:SetText(""); f.foot2:SetText("")
-  local d = M.GetDepth and M.GetDepth(id)
+  local d = M.GetBook and M.GetBook(id)   -- the open AH list when it is newer than the scan
   if not d or not d.levels[1] then
     f.sub:SetText("no scan data")
     f.note:SetText("Not in your newest full scan. Run Midas Scan to fill the book.")
     return
   end
   local ago = math.max(0, time() - (d.ts or 0))
-  local agoTxt = (ago < 3600) and string.format("%d min ago", math.floor(ago / 60))
+  local agoTxt = (d.live and ago < 60) and "just now"
+    or (ago < 3600) and string.format("%d min ago", math.floor(ago / 60))
     or (ago < 86400) and string.format("%.1f h ago", ago / 3600)
     or string.format("%d d ago", math.floor(ago / 86400))
-  f.sub:SetText(string.format("%d listed  \194\183  scanned %s", d.listed or d.units, agoTxt))
+  f.sub:SetText(string.format("%d%s listed  \194\183  %s %s", d.listed or d.units, d.more and "+" or "",
+    d.live and "live" or "scanned", agoTxt))
   local m = M.Metrics(M.GetSeries(key) or {}, key)
   local fair = m and m.fair and m.fair > 0 and m.fair or nil
   local gl, myByLbl, myQty, myNew = M.BookLadder(id, d)
@@ -1782,7 +1784,7 @@ local function ahBookFill(id)
   f.foot1:SetText(table.concat(ft, "   \194\183   "))
   if myQty > 0 then
     local t = "your asks \195\151" .. myQty .. "  (mint share)"
-    if myNew > 0 then t = t .. "  \194\183  \195\151" .. myNew .. " posted after the scan" end
+    if myNew > 0 and not d.live then t = t .. "  \194\183  \195\151" .. myNew .. " posted after the scan" end
     f.foot2:SetText(t)
     f.foot2:SetTextColor(mint[1], mint[2], mint[3])
   elseif #gl > n then
@@ -1805,6 +1807,15 @@ local function ahBookPlace()
   f:SetWidth(320)
   f:SetPoint("TOPLEFT", AH, "TOPRIGHT", -2, -12)
   f:SetPoint("BOTTOMLEFT", AH, "BOTTOMRIGHT", -2, 12)
+end
+
+-- the AH sent a newer list of the item a book shows: draw it at once
+if M.On then
+  M.On("BOOK_LIVE", function(id)
+    if ahb and ahb:IsShown() and ahb._id == id then ahBookFill(id) end
+    local dv = M.depthView
+    if dv and dv:IsVisible() and dv.key and M.BaseID and M.BaseID(dv.key) == id and M.FillDepth then M.FillDepth() end
+  end)
 end
 
 function M.ShowAHBook(id)
@@ -2336,7 +2347,7 @@ end
 -- something to show for the item at this AH (realm + faction): a ladder in the
 -- newest full scan for the book, a price history for the chart
 local function bookHasData(id)
-  local ok, d = pcall(function() return M.GetDepth and M.GetDepth(id) end)
+  local ok, d = pcall(function() return M.GetBook and M.GetBook(id) end)
   return ok and type(d) == "table" and type(d.levels) == "table" and d.levels[1] ~= nil
 end
 local function chartHasData(id)
@@ -2876,7 +2887,8 @@ function M.AHRefresh()
     return false
   end
   M._ahRefreshRun = true   -- before the first search leaves: the feeders look at it
-  local started = M.ItemsScan(keys, { label = "Refresh", what = "items on view", single = (#keys == 1) })
+  local started = M.ItemsScan(keys, { label = "Refresh", what = "items on view", single = (#keys == 1),
+    book = M.AHDockItem and M.AHDockItem() })
   if not started then
     M._ahRefreshRun = nil
     ahRepaint()   -- a refusal said why in the chat; the stored numbers still redraw
@@ -5270,6 +5282,19 @@ function M.BuildWealth(panel)
       "The full account-wide breakdown of the change over the selected timeframe: every item's quantity and market effect, realized trading, gold - down to an honest rest." }, "ANCHOR_CURSOR")
   end
   w.whatMoved = wm
+  -- every item of every character in one list
+  local wa = CreateFrame("Button", nil, panel)
+  local waf = T.Text(wa, T.SIZE.small, "accent", T.FONT_MED)
+  waf:SetPoint("LEFT", 0, 0); waf:SetText("all items \226\128\186")
+  wa:SetSize(100, 16); wa:SetPoint("TOPLEFT", 800, -21)   -- below "what moved?", above the range segment
+  wa:SetScript("OnEnter", function() waf:SetTextColor(T.Unpack(C.text)) end)
+  wa:SetScript("OnLeave", function() waf:SetTextColor(T.Unpack(C.accent)) end)
+  wa:SetScript("OnClick", function() HideTip(); M.ShowCharItems(M.ALL_CHARS) end)
+  if T.HelpTip then
+    T.HelpTip(wa, "All items", {
+      "Everything your characters on this realm and faction hold, in one list: bags, bank, mail and auctions, with who holds it. Filter it by character, by place and by asset class." }, "ANCHOR_CURSOR")
+  end
+  w.allItems = wa
   -- the delta + decomposition lines open the breakdown too (350 wide: must
   -- never cover the movers rows next to them)
   local db = CreateFrame("Button", nil, panel)
@@ -5421,6 +5446,8 @@ function M.BuildWealth(panel)
   -- Clicking a character covers the tab with a full list of everything that
   -- character owns (bags+bank+mail merged; active auctions tagged "AH"), valued
   -- like Net Worth and sorted by value. Click a row for its chart, Back returns.
+  -- charKey M.ALL_CHARS = the same list over every counted character, with the
+  -- holder on each row; place = "bags" / "bank" / "mail" narrows either one.
   local iv = CreateFrame("Frame", nil, panel)
   iv:SetAllPoints()
   iv:SetFrameLevel(panel:GetFrameLevel() + 30)
@@ -5439,7 +5466,7 @@ function M.BuildWealth(panel)
   -- move this character to the graveyard (HC deaths) or bring it back; the
   -- label follows the character's state (set in FillCharItems)
   local ivGrave = T.Button(iv, "Move to graveyard\226\128\166", 160, 22)
-  ivGrave:SetPoint("TOPRIGHT", ivBack, "TOPLEFT", -8, 0)
+  ivGrave:SetPoint("TOPRIGHT", ivBack, "TOPLEFT", -186, 0)   -- left of the character pill
   ivGrave:SetScript("OnClick", function()
     if not iv.charKey then return end
     local c = M.db and M.db.chars and M.db.chars[iv.charKey]
@@ -5458,6 +5485,81 @@ function M.BuildWealth(panel)
       "Hardcore (Hardcore realms, or \"Hardcore characters\" in Settings): the list is the graveyard of your fallen characters, and logging in ALIVE on one revives it automatically - a ghost login leaves it resting." })
   end
 
+  -- whose items: a pill with the current choice, a click lists the characters
+  local ivWho = T.Button(iv, "All characters", 170, 22)
+  ivWho:SetPoint("TOPRIGHT", ivBack, "TOPLEFT", -8, 0)
+  ivWho.text:SetWidth(158); ivWho.text:SetWordWrap(false)
+  iv.whoBtn = ivWho
+  local ivPick = CreateFrame("Frame", nil, iv, "BackdropTemplate")
+  ivPick:SetFrameLevel(iv:GetFrameLevel() + 20)
+  ivPick:SetPoint("TOPRIGHT", ivWho, "BOTTOMRIGHT", 0, -2)
+  ivPick:SetBackdrop(T.FLAT)
+  ivPick:SetBackdropColor(C.bg1[1], C.bg1[2], C.bg1[3], 0.98)
+  ivPick:SetBackdropBorderColor(T.Unpack(C.borderlt))
+  ivPick:EnableMouse(true)
+  ivPick.rows = {}
+  ivPick:Hide()
+  iv.picker = ivPick
+  local PICK_W, PICK_H, PICK_N = 210, 18, 18   -- a column holds 18 names, more open a second one
+  local function pickRow(i)
+    local r = ivPick.rows[i]
+    if r then return r end
+    r = CreateFrame("Button", nil, ivPick)
+    r:SetSize(PICK_W - 8, PICK_H)
+    r:SetPoint("TOPLEFT", 4 + math.floor((i - 1) / PICK_N) * PICK_W, -4 - ((i - 1) % PICK_N) * PICK_H)
+    local hl = r:CreateTexture(nil, "HIGHLIGHT"); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.06)
+    r.name = T.Text(r, T.SIZE.small, "text", T.FONT_MED)
+    r.name:SetPoint("LEFT", 6, 0); r.name:SetWidth(108); r.name:SetJustifyH("LEFT")
+    r.val = T.Text(r, T.SIZE.small, "sub")
+    r.val:SetPoint("RIGHT", -6, 0); r.val:SetWidth(80); r.val:SetJustifyH("RIGHT")
+    r:SetScript("OnClick", function(self)
+      ivPick:Hide()
+      iv.charKey = self.ck
+      iv.toTop()
+      M.FillCharItems()
+    end)
+    ivPick.rows[i] = r
+    return r
+  end
+  local function openPicker()
+    local nw = M.NetWorth(); if not nw then return end
+    local list = {}
+    for _, info in pairs(nw.chars) do
+      if info.seen or info.total > 0 then list[#list + 1] = info end
+    end
+    table.sort(list, function(a, b)
+      if a.total ~= b.total then return a.total > b.total end
+      return a.key < b.key
+    end)
+    table.insert(list, 1, { key = M.ALL_CHARS, name = "All characters", total = nw.total })
+    for i, info in ipairs(list) do
+      local r = pickRow(i)
+      r.ck = info.key
+      r.name:SetText(info.name); colorize(r.name, info.key == iv.charKey and C.accent or C.text)
+      r.val:SetText(M.MoneyPlain(info.total))
+      r:Show()
+    end
+    for i = #list + 1, #ivPick.rows do ivPick.rows[i]:Hide() end
+    ivPick:SetSize(math.ceil(#list / PICK_N) * PICK_W, math.min(#list, PICK_N) * PICK_H + 8)
+    ivPick.away = 0
+    ivPick:Show()
+  end
+  ivWho:SetScript("OnClick", function()
+    if ivPick:IsShown() then ivPick:Hide() else openPicker() end
+  end)
+  -- closes when the cursor stays away, like the item menu
+  ivPick:SetScript("OnUpdate", function(self, el)
+    if self:IsMouseOver(28, -12, -12, 12) then self.away = 0
+    else
+      self.away = (self.away or 0) + (el or 0)
+      if self.away > 1.5 then self:Hide() end
+    end
+  end)
+  iv:SetScript("OnHide", function() ivPick:Hide() end)
+  if T.HelpTip then
+    T.HelpTip(ivWho, "Whose items", { "Pick one character, or all characters of this realm and faction in one list." })
+  end
+
   -- asset-allocation chips: filter the item list by class ("All" + the classes).
   -- This is the "character -> asset allocation -> items" hop of the drill-down.
   iv.chips = {}
@@ -5473,6 +5575,8 @@ function M.BuildWealth(panel)
       b.fs, b.cls = fs, (name ~= "All") and name or nil
       b:SetScript("OnClick", function(self)
         iv.clsFilter = self.cls
+        if self.cls == "Auctions" then iv.place = nil end   -- auctions are in no bag
+        iv.toTop()
         if M.FillCharItems then M.FillCharItems() end
       end)
       b:SetScript("OnEnter", function(self) self.fs:SetTextColor(T.Unpack(C.text)) end)
@@ -5481,15 +5585,48 @@ function M.BuildWealth(panel)
         self.fs:SetTextColor(T.Unpack(active and C.accent or C.sub))
       end)
       if T.HelpTip then
-        T.HelpTip(b, name, { b.cls and ("Filter this character's items to the " .. name .. " class.")
-                                    or "Show all of this character's items." })
+        T.HelpTip(b, name, { b.cls and ("Filter the items to the " .. name .. " class.")
+                                    or "Show the items of every class." })
       end
       iv.chips[#iv.chips + 1] = b
+      cx = cx + b:GetWidth() + 10
+    end
+    -- where the items are: a second click on the lit one shows every place again
+    iv.placeChips = {}
+    cx = cx + 24
+    for _, d in ipairs({ { "bags", "Bags" }, { "bank", "Bank" }, { "mail", "Mail" } }) do
+      local b = CreateFrame("Button", nil, iv)
+      local fs = T.Text(b, T.SIZE.small, "sub", T.FONT_MED)
+      fs:SetPoint("LEFT", 0, 0); fs:SetText(d[2])
+      b:SetSize(fs:GetStringWidth() + 14, 16)
+      b:SetPoint("TOPLEFT", cx, -44)
+      b.fs, b.place, b.label = fs, d[1], d[2]
+      b:SetScript("OnClick", function(self)
+        iv.place = (iv.place ~= self.place) and self.place or nil
+        if iv.place and iv.clsFilter == "Auctions" then iv.clsFilter = nil end
+        iv.toTop()
+        M.FillCharItems()
+      end)
+      b:SetScript("OnEnter", function(self) self.fs:SetTextColor(T.Unpack(C.text)) end)
+      b:SetScript("OnLeave", function(self)
+        self.fs:SetTextColor(T.Unpack((iv.place == self.place) and C.accent or C.sub))
+      end)
+      if T.HelpTip then
+        T.HelpTip(b, d[2], { "Show only what is in the " .. d[1] .. ". Click again for every place.",
+          (d[1] ~= "bags") and "As of the last time you opened it on that character." or nil })
+      end
+      iv.placeChips[#iv.placeChips + 1] = b
       cx = cx + b:GetWidth() + 10
     end
     T.OnFontScale(function()
       local x = 2
       for _, c in ipairs(iv.chips) do
+        c:SetWidth(c.fs:GetStringWidth() + 14)
+        c:SetPoint("TOPLEFT", x, -44)
+        x = x + c:GetWidth() + 10
+      end
+      x = x + 24
+      for _, c in ipairs(iv.placeChips) do
         c:SetWidth(c.fs:GetStringWidth() + 14)
         c:SetPoint("TOPLEFT", x, -44)
         x = x + c:GetWidth() + 10
@@ -5513,7 +5650,7 @@ function M.BuildWealth(panel)
     { name = "Value", w = 116, just = "RIGHT" },
     { name = "Share", w = 56,  just = "RIGHT" },
     { name = "Mkt \206\148", w = 96, just = "RIGHT",
-      help = "How the market moved under this character's CURRENT holdings over the selected timeframe (quantity x price change). Per-character quantity history isn't recorded - the quantity effect lives in the account-wide 'what moved?' view." },
+      help = "How the market moved under the CURRENT holdings listed here over the selected timeframe (quantity x price change). Per-character quantity history isn't recorded - the quantity effect lives in the account-wide 'what moved?' view." },
   }
   -- header + list hang off this anchor; FillCharItems grows the chart into
   -- the extra room, slides the anchor down and adds rows for what is left
@@ -5534,6 +5671,11 @@ function M.BuildWealth(panel)
       hx = hx + d.w + 6
     end
   end
+  -- the list over all characters names the holder in the right part of the Item column
+  local IV_WHO_X, IV_WHO_W = 196, 104
+  iv.whoHead = cell(iv, IV_WHO_X, 0, IV_WHO_W, "LEFT", T.SIZE.tiny, "muted", T.FONT_MED)
+  iv.whoHead:ClearAllPoints(); iv.whoHead:SetPoint("TOPLEFT", ivLow, "TOPLEFT", IV_WHO_X, 0)
+  iv.whoHead:SetText("HELD BY")
   local IV_ROWS, IV_ROWH = 12, 18
   local ivScroll = CreateFrame("ScrollFrame", "MidasCharItemsScroll", iv, "FauxScrollFrameTemplate")
   ivScroll:SetPoint("TOPLEFT", ivLow, "TOPLEFT", 0, -16)
@@ -5545,10 +5687,33 @@ function M.BuildWealth(panel)
   ivScroll:EnableMouseWheel(true); ivScroll:SetScript("OnMouseWheel", ivWheel)
   ivScroll:SetScript("OnVerticalScroll", function(self, offset)
     FauxScrollFrame_OnVerticalScroll(self, offset, IV_ROWH, function()
-      if M.FillCharItems then M.FillCharItems() end
+      if iv.fillRows then iv.fillRows() end   -- the list itself has not changed
     end)
   end)
   T.StyleScrollbar("MidasCharItemsScroll")
+  function iv.toTop()
+    local sb = _G["MidasCharItemsScrollScrollBar"]
+    if sb then sb:SetValue(0) end
+  end
+  -- the item tooltip, plus who holds how many units in which place
+  local function ivTip(btn)
+    if not btn.key then return end
+    ShowItemTip(btn.key)
+    if not btn.owners then return end
+    GameTooltip:AddLine(" ")
+    for i, o in ipairs(btn.owners) do
+      if i > 12 then
+        GameTooltip:AddLine(string.format("+%d more", #btn.owners - 12), C.muted[1], C.muted[2], C.muted[3])
+        break
+      end
+      local at = {}
+      for _, d in ipairs({ { "bags", "Bags" }, { "bank", "Bank" }, { "mail", "Mail" }, { "ah", "AH" } }) do
+        if (o[d[1]] or 0) > 0 then at[#at + 1] = d[2] .. " x" .. o[d[1]] end
+      end
+      addKV(o.name, table.concat(at, "  \194\183  "))
+    end
+    GameTooltip:Show()
+  end
   local ivRows = {}
   local function mkIvRow(r)
     local btn = CreateFrame("Button", nil, iv)
@@ -5560,7 +5725,8 @@ function M.BuildWealth(panel)
     for i, d in ipairs(IV_COLS) do fs[i] = cell(btn, cx, -3, d.w, d.just, T.SIZE.body); cx = cx + d.w + 6 end
     btn.fs = fs
     btn:EnableMouseWheel(true); btn:SetScript("OnMouseWheel", ivWheel)
-    btn:SetScript("OnEnter", function() if btn.key then ShowItemTip(btn.key) end end)
+    btn.who = cell(btn, IV_WHO_X, -3, IV_WHO_W, "LEFT", T.SIZE.body, "sub")
+    btn:SetScript("OnEnter", ivTip)
     btn:SetScript("OnLeave", HideTip)
     btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     btn:SetScript("OnClick", function(_, mouse)
@@ -5573,7 +5739,9 @@ function M.BuildWealth(panel)
       if M.ModSearchDown(mouse) then
         M.ItemShiftAction(btn.key)
       elseif M.ShowItemWorth then
-        HideTip(); M.ShowItemWorth(btn.key, btn.qty or 0, "this character")
+        HideTip()
+        if iv.charKey == M.ALL_CHARS then M.ShowItemWorth(btn.key, M.OwnedQty(btn.key))
+        else M.ShowItemWorth(btn.key, btn.qty or 0, "this character") end
       end
     end)
     ivRows[r] = btn
@@ -5584,7 +5752,14 @@ function M.BuildWealth(panel)
 
   function M.FillCharItems()
     local ck = iv.charKey; if not ck then return end
-    local a = M.CharAssets(ck); if not a then return end
+    local all = (ck == M.ALL_CHARS)
+    local a
+    if all then
+      a = M.NetWorth(); if not a then return end
+      a.name = "All characters"
+    else
+      a = M.CharAssets(ck); if not a then return end
+    end
     -- taller window: chart grows, the item list slides down and shows more rows
     local ex = extraH(M.panels and M.panels[TAB["Net Worth"]])
     local grow = math.min(math.floor(ex * 0.45), 240)
@@ -5592,10 +5767,21 @@ function M.BuildWealth(panel)
     ivLow:SetPoint("TOPLEFT", 0, -(186 + grow))
     local vis = availRows(M.panels and M.panels[TAB["Net Worth"]], 186 + grow + 24, IV_ROWH, 6)
     for r = #ivRows + 1, vis do mkIvRow(r) end
-    if iv.chart and M.RenderNetWorthChart then M.RenderNetWorthChart(iv.chart, ck) end
+    if iv.chart and M.RenderNetWorthChart then M.RenderNetWorthChart(iv.chart, (not all) and ck or nil) end
     local filter = iv.clsFilter
     local cdead = M.db and M.db.chars and M.db.chars[ck] and M.db.chars[ck].dead
+    local place = iv.place
+    local items, auctions, listed = M.HeldItems(ck, place)
+    local placeName
+    for _, chip in ipairs(iv.placeChips) do
+      if chip.place == place then placeName = chip.label end
+      chip.fs:SetTextColor(T.Unpack((chip.place == place) and C.accent or C.sub))
+    end
+    iv.whoBtn.text:SetText((a.name or "?") .. "  \226\128\186")
+    iv.whoHead:SetShown(all)
+    if iv.graveBtn then iv.graveBtn:SetShown(not all) end
     iv.title:SetText((a.name or "?") .. (filter and ("   \194\183   " .. filter) or "")
+      .. (placeName and ("   \194\183   " .. placeName) or "")
       .. (cdead and ("   \194\183   " .. M.GraveWords().tag) or ""))
     if iv.graveBtn and iv.graveBtn.text then
       iv.graveBtn.text:SetText(cdead and M.GraveWords().restore or M.GraveWords().move)
@@ -5608,28 +5794,50 @@ function M.BuildWealth(panel)
     iv._refDay = at2 and at2.refDay or nil
     local chg = ""
     if at2 and M.CharDeltaSince then
-      local dd = M.CharDeltaSince(ck, a.total, at2.refDay)
+      local dd
+      if all then
+        local snap = at2.refDay and M.NWHist()[at2.refDay]
+        dd = snap and snap.t and (a.total - snap.t) or nil
+      else
+        dd = M.CharDeltaSince(ck, a.total, at2.refDay)
+      end
       if dd then
         chg = string.format("   \194\183   since %s  %s", M.DayLabel(at2.refDay), fmtDelta(dd))
       end
     end
+    -- one place picked: what lies there matters more than the change
+    if placeName then chg = string.format("   \194\183   %s %s", placeName, M.MoneyPlain(listed)) end
     iv.sub:SetText(string.format("Total %s   \194\183   Gold %s   \194\183   Items %s   \194\183   On auctions %s%s",
       M.MoneyPlain(a.total), M.MoneyPlain(a.money), M.MoneyPlain(a.itemsTotal), M.MoneyPlain(a.auctionsTotal), chg))
     for _, chip in ipairs(iv.chips or {}) do
       chip.fs:SetTextColor(T.Unpack((iv.clsFilter == chip.cls) and C.accent or C.sub))
     end
     local list = {}
-    for _, e in ipairs(a.items) do
+    for _, e in ipairs(items) do
       if not filter or (filter ~= "Auctions" and (e.cls or "Other") == filter) then
-        list[#list + 1] = { id = e.id, qty = e.qty, value = e.value }
+        list[#list + 1] = e
       end
     end
-    for _, e in ipairs(a.auctions) do
+    for _, e in ipairs(auctions) do
       if not filter or filter == "Auctions" then
-        list[#list + 1] = { id = e.id, qty = e.qty, value = e.value, ah = true }
+        e.ah = true
+        list[#list + 1] = e
       end
     end
-    table.sort(list, function(x, y) return x.value > y.value end)
+    table.sort(list, function(x, y)
+      if x.value ~= y.value then return x.value > y.value end
+      if x.id ~= y.id then return tostring(x.id) < tostring(y.id) end
+      return (not x.ah) and y.ah or false
+    end)
+    iv.list, iv.vis, iv.total, iv.pmap = list, vis, a.total, pmap
+    iv.fillRows()
+  end
+
+  -- the visible rows from the list FillCharItems built (scrolling comes here)
+  function iv.fillRows()
+    local list, vis, pmap = iv.list, iv.vis, iv.pmap
+    if not list then return end
+    local all = (iv.charKey == M.ALL_CHARS)
     local total = #list
     FauxScrollFrame_Update(ivScroll, total, vis, IV_ROWH)
     local offset = math.min(FauxScrollFrame_GetOffset(ivScroll), math.max(0, total - vis))
@@ -5641,13 +5849,17 @@ function M.BuildWealth(panel)
         btn.key = key
         btn.qty = e.qty
         btn.zb:SetShown((r % 2) == 0)
+        btn.owners = e.owners
         local q = M.ItemQualityColor(key)
+        btn.fs[1]:SetWidth(all and (IV_WHO_X - 8) or IV_COLS[1].w)
         btn.fs[1]:SetText(M.ItemName(key)); btn.fs[1]:SetTextColor(q.r, q.g, q.b)
+        local more = #e.owners - 1
+        btn.who:SetText(all and (e.owners[1].name .. (more > 0 and (" +" .. more) or "")) or "")
         btn.fs[2]:SetText(e.ah and "AH" or ""); colorize(btn.fs[2], C.purple)
         btn.fs[3]:SetText((e.qty and e.qty > 0) and ("x" .. e.qty) or "\226\128\147"); colorize(btn.fs[3], C.sub)
         btn.fs[4]:SetText((e.qty and e.qty > 0) and M.MoneyPlain(e.value / e.qty) or "\226\128\147"); colorize(btn.fs[4], C.sub)
         btn.fs[5]:SetText(M.MoneyPlain(e.value)); colorize(btn.fs[5], C.text)
-        btn.fs[6]:SetText((a.total > 0) and string.format("%.0f%%", e.value / a.total * 100) or ""); colorize(btn.fs[6], C.muted)
+        btn.fs[6]:SetText((iv.total > 0) and string.format("%.0f%%", e.value / iv.total * 100) or ""); colorize(btn.fs[6], C.muted)
         -- market effect on this character's CURRENT stack over the window.
         -- AH rows: e.value is SellChance-discounted, price the units directly.
         local dm
@@ -5659,24 +5871,30 @@ function M.BuildWealth(panel)
         btn.fs[7]:SetText(fmtDelta(dm)); colorize(btn.fs[7], deltaColor(dm))
         btn:Show()
       else
-        btn.key = nil; btn.qty = nil; btn:Hide()
+        btn.key = nil; btn.qty = nil; btn.owners = nil; btn:Hide()
       end
     end
     if total == 0 then
       local btn = ivRows[1]
       btn.zb:Hide(); btn.key = nil
       for i = 1, #IV_COLS do btn.fs[i]:SetText("") end
-      btn.fs[1]:SetText("no items cached for this character yet \226\128\148 log in with it once")
+      btn.who:SetText("")
+      btn.fs[1]:SetWidth(700)
+      btn.fs[1]:SetText((iv.place == "bank" and "nothing here \226\128\148 the bank is read while you have it open")
+        or (iv.place == "mail" and "nothing here \226\128\148 the mail is read while the mailbox is open")
+        or ((iv.place or iv.clsFilter) and "nothing here")
+        or (all and "no items cached yet \226\128\148 log in with each character once")
+        or "no items cached for this character yet \226\128\148 log in with it once")
       colorize(btn.fs[1], C.muted)
       btn:Show()
     end
   end
 
-  function M.ShowCharItems(ck, clsFilter)
+  function M.ShowCharItems(ck, clsFilter, place)
     iv.charKey = ck
     iv.clsFilter = clsFilter
-    local sb = _G["MidasCharItemsScrollScrollBar"]
-    if sb then sb:SetValue(0) end
+    iv.place = place
+    iv.toTop()
     M.FillCharItems()
     M.NWNavPush(iv)
   end
@@ -7339,7 +7557,8 @@ function M.BuildCharts(panel)
     hv.kick:SetText("BUY EVERYTHING UP TO" .. (info.name and ("  \194\183  " .. info.name) or ""))
     hv.price:SetText(info.lbl)
     if info.rgb then hv.price:SetTextColor(info.rgb[1], info.rgb[2], info.rgb[3]) else colorize(hv.price, C.text) end
-    hv.sub:SetText(string.format("%d units  \194\183  %d auctions", info.units or 0, info.auctions or 0))
+    hv.sub:SetText((info.auctions or 0) > 0 and string.format("%d units  \194\183  %d auctions", info.units or 0, info.auctions)
+      or string.format("%d units", info.units or 0))
     local avg = (info.units or 0) > 0 and info.cost / info.units or nil
     local rows = {
       { "Total cost", (info.cost or 0) > 0 and M.MoneyPlain(info.cost) or "-" },
@@ -7384,17 +7603,18 @@ function M.BuildCharts(panel)
     for _, cells in ipairs(dv.mk) do for _, v in ipairs(cells) do v:SetText("") end end
     dv.floor:SetText(""); dv.chip:SetText(""); dv.say1:SetText(""); dv.say2:SetText(""); dv.note:SetText("")
     local id = M.BaseID and M.BaseID(key)
-    local d = id and M.GetDepth and M.GetDepth(id)
+    local d = id and M.GetBook and M.GetBook(id)
     if not d or not d.levels[1] then
       dv.sub:SetText("OFFER BOOK   \194\183   " .. M.RealmKey())
       dv.say1:SetText("Not listed in your newest full scan. Scan the auction house to see who sells at which price.")
       return
     end
     local ago = math.max(0, time() - (d.ts or 0))
-    local agoTxt = (ago < 3600) and string.format("%d min ago", math.floor(ago / 60))
+    local agoTxt = (d.live and ago < 60) and "just now"
+      or (ago < 3600) and string.format("%d min ago", math.floor(ago / 60))
       or (ago < 86400) and string.format("%.1f h ago", ago / 3600)
       or string.format("%d d ago", math.floor(ago / 86400))
-    dv.sub:SetText("OFFER BOOK   \194\183   " .. M.RealmKey() .. "   \194\183   scanned " .. agoTxt)
+    dv.sub:SetText("OFFER BOOK   \194\183   " .. M.RealmKey() .. "   \194\183   " .. (d.live and "live " or "scanned ") .. agoTxt)
     local m = M.Metrics(M.GetSeries(key) or {}, key)
     local fair = m and m.fair and m.fair > 0 and m.fair or nil
     local lv = d.levels
@@ -7626,7 +7846,7 @@ function M.BuildCharts(panel)
         end
         costCum = costCum + e.cost; aucCum = aucCum + e.auctions
         row.info = { lbl = e.lbl, price = e.price, units = e.cum + extra, cost = costCum + extraCost, auctions = aucCum }
-        row.auc:SetText("\195\151" .. e.auctions)
+        row.auc:SetText(e.auctions > 0 and ("\195\151" .. e.auctions) or "")   -- a live list names no auctions
         row.cum:SetText(e.cum + extra)
         if fair then row.vs:SetText(string.format("%+.0f%%", (e.price / fair - 1) * 100)) end
       else
@@ -7747,7 +7967,7 @@ function M.BuildCharts(panel)
       cells[2]:SetText((p and p > 0) and tostring(u) or "")
       cells[3]:SetText(u > 0 and M.MoneyPlain(cost) or ((p and p > 0) and "-" or ""))
     end
-    dv.kpi[1]:SetText(d.listed or d.units)
+    dv.kpi[1]:SetText((d.listed or d.units) .. (d.more and "+" or ""))
     dv.kpi[2]:SetText(myQty > 0 and (myQty .. " units") or "-")
     dv.kpi[3]:SetText(near .. " units")
     local shown = 0

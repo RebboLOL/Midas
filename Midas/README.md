@@ -194,7 +194,9 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    sorted by impact, each row one click from its holding history. The drill-downs carry the same window:
    a character's items show their market change, a class's top items their change column, a clicked
    chart day offers **"What moved since?"** attributed against exactly that day, and every change
-   column on the tab names its reference date. Characters can be
+   column on the tab names its reference date. **"all items"** lists what every
+   character holds in one table - with the holder on each row, filtered by character, asset class, or
+   bags, bank and mail; hover a row to see who has how many where. Characters can be
    **excluded from the total** from their drill-down: they are listed in a separate "not counted"
    sum - nothing is deleted, and one click counts them again. On Hardcore realms (or with
    "Hardcore characters" in Settings) this is the **graveyard** of your fallen characters, and
@@ -323,6 +325,8 @@ big chart on a timeframe of its own (1W by default); the Chart and Book buttons 
 **Settings > Auction house > Docked helpers** switch either dock on or off. **Move the docked helpers**
 in the same place unlocks offer book, price chart and sell helper: drag one to a place of its own, pull
 its corner for another size and switch the option off to lock it there; Reset docks them again.
+On WoW Forever the offer book follows the list the auction house shows for the item ("live" in its header);
+until you open one it shows your last full scan. Weapons and armor always show the scan.
 
 **Repair a price spike** (Settings > Advanced, or *Repair a price spike* in the item menu): when a
 market was bought out, a few scans can sit far above the real price and squash the 1W chart. Pick the
@@ -509,7 +513,8 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   many items as set in the box in its corner (type a number or turn the mouse wheel; 1 = one item). For
   more than one, the bottom line checks your newest full scan: whether enough of each material you buy is
   listed, and how far the prices climb when you buy them all. Below it how much the materials you make yourself cut the cost and which of your characters
-  knows the recipe (Midas reads it when you open a profession window); the item's card then has a green frame.
+  knows the recipe (Midas reads it when you open your own profession window; one linked in chat does not count, and
+  Settings > Features > Known recipes forgets them all to start over); the item's card then has a green frame.
   A red card marks a step none of your characters on this realm and faction has the recipe for – the item itself or a material made
   on the way.
 - **Cards** – click a card to put that item at the root, right-click it for the item menu (chart, offer
@@ -555,15 +560,23 @@ buy limit at or above the item's normal price buys nothing – the button shows 
 lower it, so a slip like 4g for 4s cannot buy up the market (**Buy limit guard** in Settings > Live
 Snipe, on by default). With
 **Mouse wheel presses the button** (Settings > Live Snipe, off by default) one notch of the wheel is one
-such press while a snipe runs. The module's own searches leave the offer book and the price chart on the
+such press while a snipe runs; **Hotkey for the button** (same place, none by default) does the same with a
+key of your choice. In combat both have their usual job. The module's own searches leave the offer book and the price chart on the
 item you picked.
 
 With **Auto** (a button on the dock and on every terminal) the module sets the two limits of an item itself
 and keeps them moving with the market: Buy to a share below the item's normal price - the market level or
-Fair - and Sell from just under the first sell wall or the cheapest regular offer. Settings > Live Snipe
+Fair - or below the sell wall, where that is lower, and Sell from at the first sell wall (where the offers above Buy to add up to 3 % of all
+units listed) or the cheapest regular offer. Settings > Live Snipe
 picks the share and the rules. SELL arms once nobody else stands below Sell from - the cheaper offers in
-front are bought up first. Typing a limit switches Auto off for that item. Auto only sets limits:
+front are bought up first. Typing a limit switches Auto off for that item. In a price spike the limits of Auto climb with the market:
+when it stands 25 % or more above Fair, the terminal and a chat line say so, and a BUY that costs 10 % or more
+above Fair turns the button orange and names the percentage. Auto only sets limits:
 every purchase and every post is still your press.
+
+A post asks the price of the cheapest other offer, never less than Sell from; gear that does not stack goes one
+copper under it. With **Post at the same price** (Settings > Live Snipe, on by default) switched off, every post and
+the sell limit of Auto go one copper under.
 
 **Post qty** (on the dock and on every terminal) is how many units one press on SELL posts; empty posts
 everything in your bags. With a number set, the next lot is offered only when your last post is sold.
@@ -575,22 +588,35 @@ marker names the profit or loss per unit, and SELL names a loss before you press
 Vendor price in the offer book** (off by default) adds what a merchant pays.
 
 **Buy qty** (Buy on the dock) is the most units a snipe buys, counted from Start; empty sets no such limit.
+**Min qty** (on terminals wide enough to show it) is the fewest units worth a press: with 3, one or two cheap
+units wait on the shelf and the snipe keeps asking for more. Empty buys from one unit on.
 
 Up to twelve items run at once. The Live Snipe tab shows them as a board of **terminals**: one tile per
 item with its limits, its cheapest offers and its state, **Add open item**, **Start all** and **Stop
-all**. Beside the tiles stand your gold and budget, your bags, the finder and a live log; only terminals
+all**. To add an item, type a part of its name (or its ID) into the field above the tiles and pick it, or
+shift-click or drop an item there; this also works with the auction house closed. Drag a terminal by its item's name onto another one to change the order. Beside the tiles stand your gold and budget, your bags, the finder and a live log; only terminals
 with an item take room. **Full screen** gives the same board the whole screen (Esc leaves it). A **budget** runs down with every purchase and stays down: on your next visit what
 was left is the budget, and a budget used up buys nothing until you set a new one. One button serves all items - the one on the dock and the one under the tiles are
-the same press - and it takes the item that armed first. An armed BUY goes before every other look, and
+the same press - and it takes the item that armed first. The armed items that wait stand beside it under the tiles; a click on one turns the button to it. An armed BUY goes before every other look, and
 for a few seconds after a BUY arms and after each purchase only that item is asked for, so the offers
 that follow at that price show at once. While the button has nothing to buy or post, a press on it asks
 the auction house right away.
+
+For the way to the mailbox and back there is a **play button at the minimap** (Settings > Live Snipe, off by default).
+It stands there while the auction house is closed, in cities where you have opened the auction house before, and turns
+green next to an auctioneer. One click then opens the auction house and the Live Snipe tab and starts the snipes that
+ran when you left (or every terminal), in full screen if you used the Full screen button last. It hides in combat. With
+the game's Interact Key option off, target the auctioneer first. Shift-drag moves it around the map.
 
 The **Opportunity Finder** on the dock looks through your newest scan for bait – a few units of a
 common item offered far below its market level – checks the best candidates at the auction house and
 lists what is still there. It runs until you stop it and looks at more items with every round, and
 snipes go first; a click puts the item on the dock and opens it in the auction house window (as does a click on the dock's item), it never buys. The Live Snipe tab adds up
-what your presses bought and posted, per realm and faction. The x of the dock hides it until your next visit, `/midas snipe`
+what your presses bought and posted, per realm and faction. Its **Results** view names the profit on the units you
+bought in the last day, week, month, three months or ever: what they sold for after the auction house cut plus what
+you still hold at Fair (less the 5% cut), minus what they cost. Sales come from your mailbox; units you used up or
+that Midas cannot find are left out, cost included. The item list below names the units bought, sold and still held
+of all time; a narrow window leaves out some of its columns. The x of the dock hides it until your next visit, `/midas snipe`
 shows or hides it, `/midas snipe off` switches the module off again. On Classic Era and Anniversary
 (classic auction house) the module stays inactive.
 
@@ -703,6 +729,12 @@ a full **item link**, or a raw archive key (`gr:...` for suffixed gear).
   `{now, fair, complete, vendor, best, quality, ilvl, results}` (weapons and armor, uncommon to epic;
   `results` = the materials, most likely first, `{item, chance, lo, hi, now, fair}`); nil when the item
   cannot be disenchanted or its item info is not loaded yet. `Has("disenchant")`, since Midas 1.4.7.
+- `MidasAPI.GetTradeLog(item?, days?)` – your sales and purchases on this market, oldest first
+  `{item, kind, count, gross, fee, net, day, time, src}` (`kind = "vendor"` = sold to a vendor; `item` is nil when
+  Midas does not know the name in a sale mail). `Has("tradelog")`, since Midas 1.4.11.
+- `MidasAPI.GetOwned(item)` – units your characters on this market have
+  `{total, listed, transit, sold, soldGold, mailTime}` (`total` includes listed and transit; `sold` = sold, the gold
+  still on its way). `Has("owned")`, since Midas 1.4.11.
 - `MidasAPI.GetDepth(item)` – the offer book (sell-side depth) of the newest scan `{ts, units, auctions, levels}`;
   `GetDepthSnapshot()` returns it for every item plus the market (client, region, realm, faction, ruleset).
 - `MidasAPI.GetLastScanRows()` – the rows of the newest price scan `{ts, depth = false, market, items = {[itemID] = {low, qty}}}`;
@@ -717,7 +749,8 @@ a full **item link**, or a raw archive key (`gr:...` for suffixed gear).
   `scan.request`, `events.scan`, `events.alert`, `events.trade`, `events.ah`, `events.server`,
   `modules` and `modules.ui` (only while the Midas window is loaded), `tiles` (API version 4: a
   module's tile on the Start page), `search.background` (since Midas 1.4.2, on clients with item
-  searches), `modules.pages` (API version 5: a module's pages of an item), `disenchant` (since Midas 1.4.7);
+  searches), `modules.pages` (API version 5: a module's pages of an item), `disenchant` (since Midas 1.4.7),
+  `tradelog` and `owned` (since Midas 1.4.11);
   unknown names return `false`.
 - `MidasAPI.BackgroundSearch(itemID)` – call it right before your own
   `C_AuctionHouse.SendSearchQuery` for that item: the answer still becomes the item's live price, but

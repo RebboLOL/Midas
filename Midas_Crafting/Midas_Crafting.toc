@@ -2,7 +2,7 @@
 ## Title: Midas |cffE8B44AAH|r - Crafting
 ## Notes: Crafting tab and craft tree of Midas. Needs Midas and Midas_UI.
 ## Author: Rebo
-## Version: 1.4.10
+## Version: 1.4.11
 ## Dependencies: Midas, Midas_UI
 ## X-Category: Auction/Economy
 ## Category-enUS: Auctions

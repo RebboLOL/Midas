@@ -129,6 +129,31 @@ local function onBrowse()
   end
 end
 
+-- the ladder of a commodity list: its cheapest BOOK_LEVELS prices (Data.lua
+-- M.NoteLiveBook), so a list of hundreds of rows is not read to its end
+local BOOK_LEVELS = 20
+local function commodityBook(id, qty)
+  if not (M.NoteLiveBook and AH.GetNumCommoditySearchResults) then return end
+  local okN, n = pcall(AH.GetNumCommoditySearchResults, id)
+  if not okN or type(n) ~= "number" then return end
+  local by, levels, sum, cut = {}, 0, 0, false
+  for i = 1, n do
+    local ok, r = pcall(AH.GetCommoditySearchResultInfo, id, i)
+    if ok and type(r) == "table" and type(r.unitPrice) == "number" and r.unitPrice > 0
+        and type(r.quantity) == "number" and r.quantity > 0 then
+      if not by[r.unitPrice] then
+        if levels >= BOOK_LEVELS then cut = true; break end
+        levels = levels + 1
+        by[r.unitPrice] = 0
+      end
+      by[r.unitPrice] = by[r.unitPrice] + r.quantity
+      sum = sum + r.quantity
+    end
+  end
+  -- qty = all units, known for a complete list only
+  M.NoteLiveBook(id, by, qty or sum, qty ~= nil or (not cut and not AH.HasFullCommoditySearchResults))
+end
+
 -- commodity lists come cheapest first
 local function onCommodity(id)
   if type(id) ~= "number" or not (AH and AH.GetCommoditySearchResultInfo) then return end
@@ -145,6 +170,7 @@ local function onCommodity(id)
     end
   end
   observe(id, r.unitPrice, qty)
+  commodityBook(id, qty)
 end
 
 -- The unit price of one item-list row. The modern AH groups equal auctions
@@ -187,7 +213,7 @@ local function onItemSearch(key)
   if not (okF and full) then return end
   local okN, n = pcall(AH.GetNumItemSearchResults, key)
   if not (okN and type(n) == "number") then return end
-  local best, qty = nil, 0
+  local best, qty, by = nil, 0, {}
   for i = 1, n do
     local ok, r = pcall(AH.GetItemSearchResultInfo, key, i)
     -- an auction of another item (its link) is not this item's price (see keyList above)
@@ -198,9 +224,13 @@ local function onItemSearch(key)
       local unit = rowUnit(key.itemID, r.buyoutAmount, cnt)
       if not best or unit < best then best = unit end
       qty = qty + cnt
+      by[unit] = (by[unit] or 0) + cnt
     end
   end
-  if best then observe(key.itemID, best, qty) end
+  if not best then return end
+  observe(key.itemID, best, qty)
+  -- gear: one list is one suffix, the book holds the base item over all of them
+  if M.NoteLiveBook and not isGear(key.itemID) then M.NoteLiveBook(key.itemID, by, qty, true) end
 end
 
 -- ===== events ==================================================================

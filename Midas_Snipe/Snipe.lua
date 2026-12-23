@@ -64,11 +64,14 @@ local BOOK_DELAY = 0.25     -- the offer books follow the buttons by this
 local FOCUS_HOLD = 6        -- seconds an item has the line to itself after its price triggered
 local FOCUS_GAP = 0.25      -- seconds between two looks at it while it waits for the next offer
 local FOCUS_ARMED = 1       -- and while its button waits for the press: the press finds the line free
-local FOCUS_WAIT = 2        -- a look at it that stays unanswered is asked again after this
+local FOCUS_WAIT = 2        -- a look at it that stays unanswered is asked again after this (the first time: A.RETRY)
 -- Automatic limits (one table: the file is near the game's limit of local names)
 local A = {
   TRAIL = 60,       -- seconds the automatic limits take to follow a market that moved
   MIN_UNITS = 10,   -- a market with fewer units of others names no price level of its own
+  RETRY = 0.8,      -- the first look that stays unanswered is asked again after this: the one right
+                    -- after a failed purchase mostly gets no answer
+  AFTER = 10,       -- seconds an item is watched closely once its bait was seen last
 }
 
 local ahOpen = false
@@ -105,13 +108,14 @@ local redraw, stop, findStop, redrawFinder, placePanel, tick
 -- the tab in the Midas window shows what happens here
 local function changed()
   if S.Page and S.Page.Changed then S.Page.Changed() end
+  if A.way then A.way.sync() end
 end
 
 -- ===== saved data ============================================================
 -- MidasSnipeDB is loaded after this file has run: read it in callbacks only
 -- enabled: the module ships switched off (Settings > Live Snipe switches it on)
 local DEF = { enabled = false, interval = 3, duration = 2, sound = true, budget = 0, baitPct = 40, auto = true, wheel = false,
-              autoPct = 30, autoBase = "market", autoSell = "wall", guard = true }
+              autoPct = 30, autoBase = "market", autoSell = "wall", guard = true, range = "all" }
 local function db()
   if type(MidasSnipeDB) ~= "table" then MidasSnipeDB = {} end
   local d = MidasSnipeDB
@@ -192,8 +196,8 @@ local function book()
   if type(m) ~= "table" then
     m = {}
     if not d.split then
-      m.log, m.sum = d.log, d.sum
-      d.log, d.sum = {}, {}
+      m.log, m.sum, m.days, m.sales = d.log, d.sum, d.days, d.sales
+      d.log, d.sum, d.days, d.sales = {}, {}, nil, nil
     end
     d.markets[key] = m
   end
@@ -212,7 +216,7 @@ local function setLimit(id, field, copper)
   local items = db().items
   local e = items[id] or {}
   e[field] = (copper and copper > 0) and copper or nil
-  items[id] = (e.buy or e.sell or e.auto or e.lot or e.most) and e or nil
+  items[id] = (e.buy or e.sell or e.auto or e.lot or e.most or e.least) and e or nil
 end
 
 -- the item's limits are on Auto: they come from its market (see A.apply)
@@ -235,12 +239,43 @@ function A.most(id)
   return n >= 1 and floor(n) or nil
 end
 
+-- the fewest units within the buy limit that are worth a purchase (nil = any)
+function A.least(id)
+  local e = id and db().items[id]
+  local n = e and tonumber(e.least) or 0
+  return n >= 2 and floor(n) or nil
+end
+
 -- What a unit of a snipe's item cost: what the units in the bags were bought
--- for (the module's record of the last 30 days), else the buy limit - the most
--- a purchase of this snipe pays. -> cost, true when it is a price paid
+-- for (the last 30 days), else the buy limit - the most a purchase of this snipe
+-- pays. -> cost, true when it is a price paid
+-- A purchase comes by mail: what still waits there is not among the units in the
+-- bags. Midas logs a purchase when its mail is read, so its log names the ones
+-- that arrived; without it the module's own record has to do. Kept for a few
+-- seconds, the book asks for it with every drawing.
+A.PAID_FOR, A.PAID_DAYS = 5, 30
+A.paidKept = {}
+function A.paid(id, have)
+  if (have or 0) <= 0 then return nil end
+  local store, t = book(), GetTime()
+  local k = A.paidKept[id]
+  if k and k.store == store and k.have == have and t - k.at < A.PAID_FOR then return k.cost end
+  local got = {}
+  if MidasAPI.GetTradeLog then
+    local ok, list = pcall(MidasAPI.GetTradeLog, id, A.PAID_DAYS)
+    for _, e in ipairs(ok and type(list) == "table" and list or {}) do
+      if e.kind == "bought" and (e.gross or 0) > 0 then got[#got + 1] = { id = id, k = "b", q = e.count, c = e.gross } end
+    end
+  end
+  local cost
+  if got[1] then cost = L.PaidFor(got, id, have)
+  else cost = L.PaidFor(store.log, id, have, (time and time() or 0) - A.PAID_DAYS * 86400) end
+  A.paidKept[id] = { store = store, have = have, at = t, cost = cost }
+  return cost
+end
 function A.cost(r)
   if not r then return nil end
-  local paid = L.PaidFor(book().log, r.id, r.have, (time and time() or 0) - 30 * 86400)
+  local paid = A.paid(r.id, r.have)
   if paid then return paid, true end
   if (r.buyMax or 0) > 0 then return r.buyMax, false end
   return nil
@@ -269,7 +304,58 @@ local function now() return GetTime() end
 local function record(kind, id, qty, total)
   if not time or (qty or 0) <= 0 then return end
   L.Record(book(), { t = time(), id = id, k = kind, q = qty, c = max(0, floor(total or 0)) }, LOG_MAX)
+  A.known = nil
   changed()
+end
+
+-- What Midas knows of the items bought here: its sales go into the record, what
+-- the characters hold and the prices are kept for a few seconds (one refresh of
+-- the tab follows the other). nil: this Midas does not hand them out.
+A.KNOWN_FOR, A.SALES_DAYS = 5, 70
+function A.sync()
+  if not (time and MidasAPI.GetTradeLog and MidasAPI.GetOwned) then return nil end
+  local store = book()
+  local k = A.known
+  if k and k.store == store and now() - k.at < A.KNOWN_FOR then return k end
+  local ids = {}
+  for id, s in pairs(store.sum) do
+    if type(id) == "number" and type(s) == "table" and (s.bq or 0) > 0 then ids[#ids + 1] = id end
+  end
+  k = { store = store, at = now(), items = {} }
+  if ids[1] then
+    local ok, list = pcall(MidasAPI.GetTradeLog, ids, A.SALES_DAYS)
+    if not ok or type(list) ~= "table" then return nil end
+    L.TakeSales(store, list, L.DayOf(time()) - A.SALES_DAYS + 1)
+    for _, id in ipairs(ids) do
+      local okO, o = pcall(MidasAPI.GetOwned, id)
+      o = okO and type(o) == "table" and o or {}
+      local own = o.total or 0
+      -- purchases come by mail: what was bought since the mailbox was read is
+      -- not in Midas' count yet
+      for _, e in ipairs(store.log) do
+        if e.id == id and e.k == "b" and (e.t or 0) > (o.mailTime or 0) then own = own + (e.q or 0) end
+      end
+      local price
+      for _, get in ipairs({ "GetFairPrice", "GetCurrentPrice" }) do
+        if not price and MidasAPI[get] then
+          local okP, v = pcall(MidasAPI[get], tostring(id))
+          if okP and type(v) == "number" and v > 0 then price = v end
+        end
+      end
+      k.items[id] = { own = own, sold = o.sold, soldGold = o.soldGold, price = price }
+    end
+  end
+  A.known = k
+  return k
+end
+
+-- the profit of the units bought in the range ("1", "7", "30", "90" days, today
+-- included, or "all") -> totals, per item; nil without Midas' trade record
+function A.profit(range)
+  local k = A.sync()
+  if not k then return nil end
+  local n = tonumber(range)
+  return L.Profit(k.store, n and L.DayOf(time()) - n + 1 or nil, function(id) return k.items[id] end)
 end
 
 local function say(text) print("Midas Live Snipe: " .. text) end
@@ -295,6 +381,50 @@ local function maxStack(id)
   end
   if not n and GetItemInfo then n = select(8, GetItemInfo(id)) end
   return type(n) == "number" and n or nil
+end
+
+-- Items by name for the field on the tab: the names Midas knows from its scans,
+-- in the client's language. Read anew each time the field is opened.
+function A.readNames()
+  local out, seen = {}, {}
+  local named = MidasAPI.UI and MidasAPI.UI.ItemName
+  local ok, keys = pcall(function() return MidasAPI.GetItemKeys() end)
+  for _, key in ipairs(ok and type(keys) == "table" and keys or {}) do
+    local id = tonumber(key) or tonumber(tostring(key):match("^gr?:(%d+)"))
+    if id and not seen[id] then
+      seen[id] = true
+      local nm
+      if named then
+        local good, v = pcall(named, tostring(id))
+        nm = good and v or nil
+      end
+      if type(nm) == "string" and nm ~= "" and not nm:match("^#") and not nm:match("^Item #") then
+        out[#out + 1] = { id = id, name = nm, low = nm:lower() }
+      end
+    end
+  end
+  A.names = out
+end
+-- -> the items for a typed name, ID or link (best first), how many in all
+function A.find(text, most)
+  local id = L.ItemID(text)
+  if id then
+    local known = C_Item and C_Item.GetItemInfoInstant
+    if known then
+      local ok, v = pcall(known, id)
+      if ok and not v then return {}, 0 end
+    end
+    return { { id = id, name = itemName(id) } }, 1
+  end
+  if not A.names then A.readNames() end
+  local hits, n = L.FindItems(A.names, text, most)
+  -- a full name Midas has not scanned yet: the client knows the items it has loaded
+  if n == 0 and GetItemInfo and #tostring(text) >= 2 then
+    local ok, nm, link = pcall(GetItemInfo, text)
+    id = ok and type(link) == "string" and L.ItemID(link)
+    if id then return { { id = id, name = nm } }, 1 end
+  end
+  return hits, n
 end
 
 local fairKept = {}
@@ -441,21 +571,39 @@ local function armedBuy(r)
   return r.phase == "ready" and r.plan ~= nil and r.plan.kind == "buy"
 end
 
--- The snipe the dock's button serves: the one in the middle of a step, else
--- the one whose button armed first (buying before selling), else the snipe of
--- the item the dock shows.
-local function leadRun()
-  local b = busyRun()
-  if b then return b end
-  local best, bestBuy
-  for _, r in ipairs(runs) do
-    if r.phase == "ready" and r.plan then
-      local buy = r.plan.kind == "buy"
-      if not best or (buy and not bestBuy)
-          or (buy == bestBuy and (r.armedAt or 0) < (best.armedAt or 0)) then
-        best, bestBuy = r, buy
-      end
+function A.armed(r) return r.phase == "ready" and r.plan ~= nil end
+
+-- the order of the armed snipes: buying before selling, then who armed first
+function A.ahead(a, b)
+  local x, y = armedBuy(a), armedBuy(b)
+  if x ~= y then return x end
+  return (a.armedAt or 0) < (b.armedAt or 0)
+end
+
+-- The item the player picked from the line beside the button goes first until
+-- its step is done. A BUY that arms after the pick still goes before a SELL.
+function A.picked()
+  local k = A.first
+  if not k then return nil end
+  local gone = not (k.r.live and A.armed(k.r))
+  if not gone and not armedBuy(k.r) then
+    for _, r in ipairs(runs) do
+      if armedBuy(r) and (r.armedAt or 0) > k.at then gone = true; break end
     end
+  end
+  if gone then A.first = nil; return nil end
+  return k.r
+end
+
+-- The snipe the dock's button serves: the one in the middle of a step, else
+-- the one picked, else the one whose button armed first (buying before
+-- selling), else the snipe of the item the dock shows.
+local function leadRun()
+  local b = busyRun() or A.picked()
+  if b then return b end
+  local best
+  for _, r in ipairs(runs) do
+    if A.armed(r) and (not best or A.ahead(r, best)) then best = r end
   end
   if best then return best end
   -- an item just opened is shown, running or not; one the player stopped does
@@ -504,8 +652,21 @@ end
 
 -- the clock looks five times a second; in focus every frame does
 focusClock:SetScript("OnUpdate", function(self)
-  if focusRun() then tick() else self:Hide() end
+  if focusRun() or A.lurking() then tick() else self:Hide() end
 end)
+
+-- A bait left alone (fewer units than Min qty) is what others undercut to: the
+-- offers worth a press come while it stands and in the seconds after it went.
+-- So its item gets every second question of the line, as fast as the answers
+-- come; the other snipes share the rest and are never shut out.
+function A.lurks(r, t) return r.baitTill ~= nil and (t or now()) <= r.baitTill end
+function A.lurking()
+  local t = now()
+  for _, r in ipairs(runs) do
+    if A.lurks(r, t) then return true end
+  end
+  return false
+end
 
 -- ===== the terminals =========================================================
 -- The items kept on the Live Snipe tab, each with its limits. A snipe runs on
@@ -548,6 +709,10 @@ local function budgetRoll()
   end
 end
 
+-- posts ask the price of the cheapest other offer instead of one copper less,
+-- unless the setting is switched off: only for stacked goods
+function A.match(r) return (r.commodity and db().match ~= false) or nil end
+
 -- ===== automatic limits ======================================================
 -- An item on Auto has no typed limits: with every answer of the auction house
 -- they are set anew from its market (Logic.lua L.AutoLimits) - the buy limit a
@@ -556,16 +721,34 @@ end
 -- (A.TRAIL), so a sudden cheap offer is a chance before it is the new
 -- normal. The limits are saved like typed ones, the fields show them.
 -- Auto only sets limits: buying and posting stay a press.
+-- The Fair price its warnings go by: the FAIR line of the offer book.
+function A.fair(id) return fairFixed(id) or fairOf(id) end
+-- percent above Fair: of the market, and of a purchase at this price per unit
+-- (nil = nothing to warn of). Typed limits are the player's own call.
+function A.hot(r) return r.auto and r.hot or nil end
+function A.dear(r, price)
+  return r.auto and L.AboveFair(price, A.fair(r.id), L.WARN_BUY) or nil
+end
 function A.apply(r)
   if not r or not r.live or not r.auto or not r.rows then return end
   local d, t = db(), now()
   local a = L.AutoLimits(L.Levels(r.rows, r.commodity), {
     pct = d.autoPct, base = d.autoBase, sell = d.autoSell, fair = fairOf(r.id),
     ref = r.autoRef, dt = r.autoAt and (t - r.autoAt) or nil,
-    trail = A.TRAIL, minUnits = A.MIN_UNITS,
+    trail = A.TRAIL, minUnits = A.MIN_UNITS, match = A.match(r),
   })
   if a.from then r.autoAt = t end
   r.autoRef, r.autoFrom, r.autoPast, r.autoWall = a.ref, a.from or r.autoFrom, a.past, a.wall
+  r.autoCap = a.capped
+  -- the market itself far above Fair: said once per run, shown as long as it lasts
+  local market = a.level and (a.listed or 0) >= A.MIN_UNITS and min(a.level, a.wall or a.level) or nil
+  r.hot = L.AboveFair(market, A.fair(r.id), L.WARN_MARKET)
+  if r.hot and not r.hotSaid then
+    r.hotSaid = true
+    say(string.format("%s: the market stands %d %% above Fair (%s, Fair %s). Auto goes by the market - "
+      .. "a BUY above Fair says so on the button.",
+      itemName(r.id), r.hot, L.Money(market), L.Money(A.fair(r.id))))
+  end
   local buy, sell = a.buy or 0, a.sell or 0
   if buy ~= r.buyMax then r.buyMax = buy; setLimit(r.id, "buy", buy) end
   if sell ~= r.sellMin then r.sellMin = sell; setLimit(r.id, "sell", sell) end
@@ -610,7 +793,8 @@ local function evaluate(r, answer)
   local plan = L.Decide({
     commodity = r.commodity, rows = r.rows, buyMax = buyMax, sellMin = r.sellMin,
     funds = funds(), have = have, canSell = kind ~= nil, fair = fair,
-    lot = A.lot(r.id), most = most and max(0, most - (r.got or 0)) or nil,
+    lot = A.lot(r.id), match = A.match(r), most = most and max(0, most - (r.got or 0)) or nil,
+    least = A.least(r.id),
     unsure = r.bareAt ~= nil and (r.bare < BARE_LOOKS
       or now() - r.bareAt < (r.seen and BARE_SEEN or BARE_TIME)) or nil,
   })
@@ -628,6 +812,11 @@ local function evaluate(r, answer)
   if r.low and (not r.seen or r.low < r.seen) then r.seen, r.seenAt = r.low, now() end
   r.noSell = r.sellMin > 0 and have > 0 and kind == nil
   if plan.kind ~= "wait" then r.missed = nil end   -- the next chance is here
+  if plan.small then
+    r.baitTill = now() + A.AFTER
+    r.due = min(r.due or 0, (r.sentAt or 0) + FOCUS_GAP)
+    focusClock:Show()
+  end
   if plan.kind ~= "wait" and was ~= plan.kind then
     r.armedAt = now()
     alert()
@@ -656,7 +845,7 @@ local function rescan(r, why)
   -- decisions never read it
   r.seenRows = r.rows or r.seenRows
   r.rows, r.rowsAt, r.pending = nil, nil, false
-  r.bare, r.bareAt = nil, nil
+  r.bare, r.bareAt, r.asked = nil, nil, nil
   -- a purchase, made or missed: what comes next at this price is due first
   if bought then focusOn(r, true) end
   redraw()
@@ -668,7 +857,7 @@ end
 
 -- ===== asking the auction house ==============================================
 local function sendQuery(r)
-  r.sentAt, r.pending = now(), true
+  r.sentAt, r.pending, r.asked = now(), true, (r.asked or 0) + 1
   own = true
   announce(r.id)
   pcall(AH.SendSearchQuery, r.key, priceSort(), false)
@@ -688,7 +877,8 @@ end
 --     never waits behind the questions for the other items,
 --   * the player's own searches and Midas' scans go before every question,
 --   * an item in focus (its price just triggered, see above) is the only one
---     asked for, and that as fast as its answers come.
+--     asked for, and that as fast as its answers come,
+--   * an item with bait left alone (A.lurks) takes every second question.
 -- Otherwise the snipe that has waited longest is asked for next.
 tick = function()
   if #runs == 0 then return end
@@ -708,7 +898,11 @@ tick = function()
     end
     ph = r.phase
     if ph ~= "scan" and ph ~= "ready" then busy = true end
-    if r.pending and t - r.sentAt > (r == fr and FOCUS_WAIT or ANSWER_WAIT) then r.pending = false end
+    if r.pending then
+      local wait = ANSWER_WAIT
+      if r == fr or A.lurks(r, t) then wait = (r.asked or 0) > 1 and FOCUS_WAIT or A.RETRY end
+      if t - r.sentAt > wait then r.pending = false end
+    end
     -- an armed button rests on a fresh answer only
     if ph == "ready" and r.rowsAt and t - r.rowsAt > max(every, r.lap or 0) * 2 + 3 then
       r.phase, r.plan = "scan", nil
@@ -730,16 +924,19 @@ tick = function()
     end
     return
   end
-  local nextUp
+  local nextUp, bait
   for _, r in ipairs(runs) do
     if not r.pending and t >= r.due and (r.phase == "scan" or r.phase == "ready")
-        and (not hot or armedBuy(r))
-        and (not nextUp or r.sentAt < nextUp.sentAt) then
-      nextUp = r
+        and (not hot or armedBuy(r)) then
+      if not nextUp or r.sentAt < nextUp.sentAt then nextUp = r end
+      if A.lurks(r, t) and (not bait or r.sentAt < bait.sentAt) then bait = r end
     end
   end
+  -- an item with bait takes every second question
+  if bait and not A.baitAsked then nextUp = bait end
   if nextUp then
-    nextUp.due = t + every
+    A.baitAsked = A.lurks(nextUp, t)
+    nextUp.due = t + (A.baitAsked and FOCUS_GAP or every)
     sendQuery(nextUp)
   end
 end
@@ -751,14 +948,22 @@ end
 -- The notch goes to a button of its own that is on no window: a press on the
 -- dock's button would bring the auction house and its docks to the front, over
 -- the Midas window the player is looking at.
+-- A key of the player's choice (db().key, none by default) works the same way
+-- on the same button: one press of the key, one step.
 local WHEEL_BTN = "MidasSnipeWheel"
 local wheelOwner = CreateFrame("Frame")
 local wheelOn = false     -- the name of the button the wheel presses, or false
 local wheelPress          -- the press of the action button, set further down
 local wheelBtn
+A.bound = "|"             -- what is bound now: "wheel|key", each part may be empty
+function A.key()
+  local k = db().key
+  return type(k) == "string" and k ~= "" and k or nil
+end
 local function syncWheel()
   local want = false
-  if #runs > 0 and db().wheel == true then
+  local wheel, key = db().wheel == true, A.key()
+  if #runs > 0 and (wheel or key) and not A.fight then
     -- only while an action button is on screen: the dock's or the terminals'
     if (panel ~= nil and panel:IsShown()) or (S.Page and S.Page.ButtonShown and S.Page.ButtonShown()) then
       want = WHEEL_BTN
@@ -771,7 +976,8 @@ local function syncWheel()
     wheelBtn:RegisterForClicks("LeftButtonDown")
     wheelBtn:SetScript("OnClick", function() if wheelPress then wheelPress() end end)
   end
-  if want == wheelOn then return end
+  local bind = want and ((wheel and "wheel" or "") .. "|" .. (key or "")) or "|"
+  if bind == A.bound then return end
   -- the game changes no binding in combat: ask again when the fight is over
   if type(InCombatLockdown) == "function" and InCombatLockdown() then
     pcall(wheelOwner.RegisterEvent, wheelOwner, "PLAYER_REGEN_ENABLED")
@@ -779,16 +985,24 @@ local function syncWheel()
   end
   if want then
     if type(SetOverrideBindingClick) ~= "function" then return end
-    if wheelOn and type(ClearOverrideBindings) == "function" then ClearOverrideBindings(wheelOwner) end
-    SetOverrideBindingClick(wheelOwner, true, "MOUSEWHEELUP", want, "LeftButton")
-    SetOverrideBindingClick(wheelOwner, true, "MOUSEWHEELDOWN", want, "LeftButton")
+    if A.bound ~= "|" and type(ClearOverrideBindings) == "function" then ClearOverrideBindings(wheelOwner) end
+    if wheel then
+      SetOverrideBindingClick(wheelOwner, true, "MOUSEWHEELUP", want, "LeftButton")
+      SetOverrideBindingClick(wheelOwner, true, "MOUSEWHEELDOWN", want, "LeftButton")
+    end
+    if key then SetOverrideBindingClick(wheelOwner, true, key, want, "LeftButton") end
   elseif type(ClearOverrideBindings) == "function" then
     ClearOverrideBindings(wheelOwner)
   end
-  wheelOn = want
+  A.bound = bind
+  -- a fight begins: wheel and key go back to their usual job before the game locks them
+  pcall(want and wheelOwner.RegisterEvent or wheelOwner.UnregisterEvent, wheelOwner, "PLAYER_REGEN_DISABLED")
+  wheelOn = want and wheel and want or false
+  A.keyOn = want and key or nil
 end
-wheelOwner:SetScript("OnEvent", function(self)
-  pcall(self.UnregisterEvent, self, "PLAYER_REGEN_ENABLED")
+wheelOwner:SetScript("OnEvent", function(self, event)
+  A.fight = event == "PLAYER_REGEN_DISABLED" or nil
+  pcall(A.fight and self.RegisterEvent or self.UnregisterEvent, self, "PLAYER_REGEN_ENABLED")
   syncWheel()
   redraw()
 end)
@@ -876,6 +1090,20 @@ local function slotRemove(id)
   changed()
 end
 
+-- A terminal takes another place on the board; those between move up by one.
+-- The order of the running snipes and whose turn it is stay as they are.
+function A.move(id, to)
+  local w, from = db().watch, slotOf(id)
+  to = tonumber(to)
+  if not from or not to then return false end
+  to = max(1, min(#w, floor(to)))
+  if to == from then return false end
+  table.remove(w, from)
+  table.insert(w, to, id)
+  changed()
+  return true
+end
+
 -- A limit was typed. id: the item (nil = the item the dock shows); elsewhere:
 -- typed on a terminal, so the dock's fields follow.
 local function limitChanged(field, copper, id, elsewhere)
@@ -914,7 +1142,7 @@ function A.setLot(id, n, elsewhere)
   local items = db().items
   local e = items[id] or {}
   e.lot = n >= 1 and n or nil
-  items[id] = (e.buy or e.sell or e.auto or e.lot or e.most) and e or nil
+  items[id] = (e.buy or e.sell or e.auto or e.lot or e.most or e.least) and e or nil
   if elsewhere and panel and panel.shownId == id then panel.shownId = nil end
   local r = runOf(id)
   if r then evaluate(r) end
@@ -931,7 +1159,7 @@ function A.setMost(id, n, elsewhere)
   local items = db().items
   local e = items[id] or {}
   e.most = n >= 1 and n or nil
-  items[id] = (e.buy or e.sell or e.auto or e.lot or e.most) and e or nil
+  items[id] = (e.buy or e.sell or e.auto or e.lot or e.most or e.least) and e or nil
   if elsewhere and panel and panel.shownId == id then panel.shownId = nil end
   local r = runOf(id)
   if r then
@@ -945,6 +1173,19 @@ function A.setMost(id, n, elsewhere)
   redraw()
 end
 
+-- The fewest units worth a purchase were typed (0, 1 or empty = any number).
+function A.setLeast(id, n)
+  if not id then return end
+  n = floor(tonumber(n) or 0)
+  local items = db().items
+  local e = items[id] or {}
+  e.least = n >= 2 and n or nil
+  items[id] = (e.buy or e.sell or e.auto or e.lot or e.most or e.least) and e or nil
+  local r = runOf(id)
+  if r then r.baitTill = nil; evaluate(r) end
+  redraw()
+end
+
 -- Auto for one item, on or off. Off, the limits stay as Auto left them.
 function A.set(id, on)
   id = id or (panel and panel.shownId) or (cand and cand.id)
@@ -953,7 +1194,7 @@ function A.set(id, on)
   local items = db().items
   local e = items[id] or {}
   e.auto = on or nil
-  items[id] = (e.buy or e.sell or e.auto or e.lot or e.most) and e or nil
+  items[id] = (e.buy or e.sell or e.auto or e.lot or e.most or e.least) and e or nil
   stopNote, notes[id] = nil, nil
   local r = runOf(id)
   if r then
@@ -996,12 +1237,16 @@ function A.lines(id)
     out[#out + 1] = string.format("Normal price now: %s (%s).", L.Money(floor(r.autoRef)),
       r.autoFrom == "fair" and "Fair" or "market level")
     if r.buyMax > 0 then
-      out[#out + 1] = string.format("Buy to %s - %d %% below it.", L.Money(r.buyMax), floor(tonumber(d.autoPct) or DEF.autoPct))
+      out[#out + 1] = string.format("Buy to %s - %d %% below %s.", L.Money(r.buyMax), floor(tonumber(d.autoPct) or DEF.autoPct),
+        (r.autoCap and r.autoWall) and ("the sell wall at " .. L.Money(r.autoWall)) or "it")
     end
     if r.sellMin > 0 then
       out[#out + 1] = string.format("Sell from %s%s.", L.Money(r.sellMin),
-        r.autoPast and " - just under the sell wall" or "")
+        r.autoPast and (A.match(r) and " - the price of the sell wall" or " - just under the sell wall") or "")
       out[#out + 1] = "A post waits until the cheaper offers in front are gone."
+    end
+    if A.hot(r) then
+      out[#out + 1] = string.format("The market stands %d %% above Fair (%s).", A.hot(r), L.Money(A.fair(id)))
     end
   elseif r and r.auto then
     out[#out + 1] = "No market price to go by yet."
@@ -1460,6 +1705,62 @@ local function mkClose(parent, onClick)
   return b
 end
 
+-- ===== the key of the action button ==========================================
+-- A window over the whole screen that waits for one key and stores it. It takes
+-- the keyboard only while it is open; Esc or a left click leaves it.
+do
+  local ask
+  local ALONE = { LSHIFT = true, RSHIFT = true, LCTRL = true, RCTRL = true, LALT = true, RALT = true,
+                  LMETA = true, RMETA = true, UNKNOWN = true }
+  local function store(k)
+    db().key = k
+    ask:Hide()
+    syncWheel()
+    redraw()
+    changed()
+  end
+  local function take(k)
+    store((IsAltKeyDown() and "ALT-" or "") .. (IsControlKeyDown() and "CTRL-" or "")
+      .. (IsShiftKeyDown() and "SHIFT-" or "") .. k)
+  end
+  function A.askKey()
+    look()
+    if not ask then
+      ask = CreateFrame("Frame", "MidasSnipeKey", UIParent)
+      ask:Hide()
+      ask:SetAllPoints(UIParent)
+      ask:SetFrameStrata("FULLSCREEN_DIALOG")
+      ask:EnableMouse(true)
+      local box = mkSurface(ask, "bg0", "accent")
+      box:SetSize(460, 96)
+      box:SetPoint("CENTER", 0, 80)
+      ask.big = mkText(box, 15, "text", "semi")
+      ask.big:SetPoint("TOP", 0, -18)
+      ask.big:SetText("Press the key for the action button")
+      ask.small = mkText(box, "small", "sub")
+      ask.small:SetPoint("TOP", 0, -46)
+      ask.now = mkText(box, "small", "muted")
+      ask.now:SetPoint("TOP", 0, -66)
+      ask.now:SetText("Backspace: no key  \194\183  Esc: leave it as it is")
+      ask:SetScript("OnKeyDown", function(self, k)
+        if ALONE[k] then return end
+        if k == "ESCAPE" then self:Hide()
+        elseif k == "BACKSPACE" then store(nil)
+        elseif k == "ENTER" then self.small:SetText("Enter stays with the chat - pick another key.")
+        else take(k) end
+      end)
+      ask:SetScript("OnMouseDown", function(self, b)
+        if b == "LeftButton" or b == "RightButton" then self:Hide(); return end
+        local n = b == "MiddleButton" and "3" or tostring(b):match("^Button(%d+)$")
+        if n then take("BUTTON" .. n) end
+      end)
+      ask:EnableKeyboard(true)
+    end
+    ask.small:SetText("Now: " .. (A.key() or "no key") .. ". Shift, Ctrl and Alt can be part of it.")
+    ask:Show()
+  end
+end
+
 -- ===== the dock ==============================================================
 -- A flat strip docked to the auction house window, like Midas' sell helper.
 -- It looks for a free place of its own (placePanel): it never lies on the
@@ -1467,13 +1768,18 @@ end
 local HEAD = "LIVE SNIPE"
 A.TIP = {
   "Sets Buy to and Sell from for this item by itself and keeps them moving with the market while its snipe runs.",
-  "Buy to lies a share below the normal price, Sell from at the first sell wall or just under the cheapest regular offer - Settings > Live Snipe says which.",
+  "Buy to lies a share below the normal price or the sell wall, whichever is lower, Sell from at the first sell wall or just under the cheapest regular offer - Settings > Live Snipe says which.",
   "Typing a limit switches Auto off for the item. Buying and posting stay your press.",
 }
 local CLOSE_TIP = "Hides the dock until your next auction house visit. "
   .. "Settings > Live Snipe > Dock at the auction house turns it off for good."
 
 -- one note in the chat the first time the x is used (as Midas' docks do)
+A.LEAST_TIP = {
+  "BUY arms only when at least this many units stand within your buy limit. Empty: any number.",
+  "Bait is mostly a single unit. Buying it takes the button several seconds, and the big offers of those who undercut it come in just that time. Left alone, the item is asked for more often while the bait stands.",
+  "SELL waits as long as the bait stands below your sell limit.",
+}
 A.MOST_TIP = {
   "The most units this snipe buys, counted from Start. Empty: as many as your limit, your gold and the budget allow.",
   "Once they are bought, BUY rests. Start or a new number counts from zero. Selling goes on.",
@@ -1503,9 +1809,29 @@ local function itemLink(id)
   return type(link) == "string" and link or nil
 end
 
-local function itemTipAt(owner, id, anchor)
+-- At the item's icon in the tab: beside it on the left, so the row stays
+-- readable; without room there below it, and near the screen's bottom above it.
+local TIP_ROOM_W, TIP_ROOM_H = 360, 420
+local function tipAtIcon(owner, icon)
+  local k = owner:GetEffectiveScale() / GameTooltip:GetEffectiveScale()
+  local left, bottom = icon:GetLeft(), icon:GetBottom()
+  GameTooltip:ClearAllPoints()
+  if left and left * k >= TIP_ROOM_W then
+    GameTooltip:SetPoint("TOPRIGHT", icon, "TOPLEFT", -6, 0)
+  elseif bottom and bottom * k < TIP_ROOM_H then
+    GameTooltip:SetPoint("BOTTOMLEFT", icon, "TOPRIGHT", 4, 4)
+  else
+    GameTooltip:SetPoint("TOPLEFT", icon, "BOTTOMRIGHT", 4, -4)
+  end
+end
+
+-- The owner is the hovered button, never the Midas window: Midas leaves its
+-- lines and the price chart off a tooltip that belongs to its window.
+local function itemTipAt(owner, id, anchor, icon)
+  id = tonumber(id)
   if not (GameTooltip and id) then return false end
-  GameTooltip:SetOwner(owner, anchor or "ANCHOR_RIGHT")
+  GameTooltip:SetOwner(owner, icon and "ANCHOR_NONE" or anchor or "ANCHOR_RIGHT")
+  if icon then tipAtIcon(owner, icon) end
   local shown = false
   if GameTooltip.SetItemByID then shown = pcall(GameTooltip.SetItemByID, GameTooltip, id) end
   if not shown and GameTooltip.SetHyperlink then
@@ -1597,6 +1923,7 @@ local function moneyRow(parent, x, y, title, onChange, spec)
   t:SetWidth(labelW - 2)
   t:SetJustifyH("LEFT")
   t:SetText(title)
+  row.label, row.labelW = t, labelW - 2
   local boxes = {}
   -- spec.qty: one box holding a number of units instead of gold, silver, copper
   local units = spec and spec.qty or false
@@ -1769,6 +2096,27 @@ local function dockItem()
   if r then return r.id, r end
   if cand then return cand.id, nil end
   return nil, nil
+end
+
+-- the armed snipes the button does not serve yet, in the order it will
+function A.queue()
+  local out = {}
+  for _, r in ipairs(runs) do
+    if r ~= lead and A.armed(r) then out[#out + 1] = r end
+  end
+  table.sort(out, A.ahead)
+  return out
+end
+
+-- The player picks an armed item: the button turns to it. Nothing is bought or
+-- posted by the pick, and a purchase under way is finished first.
+function A.serve(id)
+  local r = runOf(id)
+  if not (r and A.armed(r)) then return false end
+  A.first = { r = r, at = now() }
+  if armedBuy(r) then focusOn(r, true) end     -- its offers are asked for first, so they stay fresh
+  redraw()
+  return true
 end
 
 -- an action button: one place, the function follows the market
@@ -2064,6 +2412,7 @@ local FACES = {
   wait = { fill = "bg2", edge = "borderlt", big = "sub" },
   busy = { rgb = { 0.19, 0.165, 0.115 }, edge = "accent", big = "accent" },
   buy  = { rgb = { 0.09, 0.33, 0.16 }, edge = "green", big = "text" },
+  dear = { rgb = { 0.42, 0.23, 0.03 }, edge = "accent", big = "text" },   -- a BUY above Fair
   sell = { rgb = { 0.42, 0.14, 0.11 }, edge = "red", big = "text" },
 }
 
@@ -2121,6 +2470,9 @@ local function waitLine(r)
   if r.over then
     return "buy limit " .. L.Money(r.buyMax) .. " is too high - nothing is bought\nnormal price " .. L.Money(r.over) .. ": lower the limit"
   end
+  if r.plan and r.plan.small then
+    return r.plan.small .. " within the limit - your Min qty is " .. (A.least(r.id) or 0) .. "\n" .. limitsLine(r)
+  end
   if r.noSell then return "selling this kind of item is not supported yet" end
   if r.plan and r.plan.full and (r.have or 0) <= 0 then
     return "bought " .. (r.got or 0) .. " - that is your Buy qty\nStart again or a new number buys more"
@@ -2136,6 +2488,8 @@ local function waitLine(r)
     return "holding " .. r.have .. " - others are below your sell limit"
   end
   if r.plan and r.plan.full then return "bought " .. (r.got or 0) .. " - that is your Buy qty\n" .. limitsLine(r) end
+  local hot = A.hot(r)
+  if hot then return "market " .. hot .. " % above Fair\n" .. limitsLine(r) end
   return (r.low and ("cheapest other offer " .. L.Money(r.low)) or "no other offers") .. "\n" .. limitsLine(r)
 end
 
@@ -2145,6 +2499,12 @@ local function face(r, id)
   if not r then return "off", "OFF", id and notes[id] or nil end
   local p, ph = r.plan, r.phase
   if ph == "ready" and p and p.kind == "buy" then
+    local over = A.dear(r, p.top)
+    if over then
+      return "dear", p.commodity and "BUY " .. p.qty or "BUY",
+        over .. " % above Fair - " .. L.Money(p.total) .. " in all"
+        .. (p.commodity and "\nup to " .. L.Money(p.top) .. " each" or "")
+    end
     if p.commodity then
       return "buy", "BUY " .. p.qty, L.Money(p.total) .. " in all, up to " .. L.Money(p.top) .. " each"
     end
@@ -2153,6 +2513,10 @@ local function face(r, id)
   elseif ph == "quote" then
     return "busy", "PRICE CHECK", "asking the auction house ..."
   elseif ph == "confirm" and p then
+    local over = A.dear(r, (p.quote or p.total) / max(1, p.qty))
+    if over then
+      return "dear", "CONFIRM " .. p.qty, over .. " % above Fair - " .. L.Money(p.quote or p.total) .. " in all"
+    end
     return "buy", "CONFIRM " .. p.qty, L.Money(p.quote or p.total) .. " in all"
   elseif ph == "buying" then
     return "busy", "BUYING ...", ""
@@ -2214,6 +2578,7 @@ local function drawDock()
     stats.bought, L.Money(stats.spent), stats.posted))
   local hint = "One press per purchase and post."
   local others = #runs - (r and 1 or 0)
+  if A.keyOn then hint = (#A.keyOn <= 12 and "Hotkey " .. A.keyOn or "Hotkey on") .. ": one press, one step." end
   if wheelOn then hint = "Mouse wheel: one notch per purchase and post." end
   if others > 0 then hint = others .. " more running - see the Live Snipe tab." end
   if panel.tight then
@@ -2247,8 +2612,13 @@ end
 redraw = function(only)
   local id, r = dockItem()
   -- the button turned to another item: a press already under way is not for it
-  if r and lead and lead ~= r then leadAt = now() end
+  -- (unless it had nothing to do before and now turns to a commodity BUY: there
+  -- the first press only asks for the price, and every tenth of a second counts)
+  if r and lead and lead ~= r then
+    if A.leadIdle and armedBuy(r) and r.plan.commodity then leadAt = nil else leadAt = now() end
+  end
   lead, leadId = r, id
+  A.leadIdle = r ~= nil and r.phase == "scan"
   if panel then drawDock() end
   if S.Page and S.Page.Paint then S.Page.Paint(only) end
   booksSoon(only)
@@ -2292,6 +2662,346 @@ local function togglePanel()
     showPanel()
   end
 end
+
+-- ===== the way back to the auction house =====================================
+-- A play button at the edge of the minimap (Settings, off until switched on)
+-- while the auction house is closed, on the maps
+-- where the player has opened one before. The game lets no addon speak to an
+-- NPC, but outside of combat an addon may lay the game's own command for it
+-- ("Interact With Target") on a key or a mouse button. So the left mouse button
+-- carries that command as long as the mouse rests on this button, and the
+-- button lets the click through to the game. The click is the player's and
+-- opens the auction house; the module follows with the tab, the full screen if
+-- that was the player's choice, and the snipes that ran before. The button stands
+-- on the rim of the map, and the map takes no click while the mouse rests on it.
+-- (a function of its own: the file is near the game's limit of local names)
+function A.buildWay()
+  local W = { WAIT = 5, bound = false, SIZE = 30 }   -- WAIT: seconds the auction house has to answer the click
+  A.way = W
+  local btn, dragging
+  local owner = CreateFrame("Frame")
+  local EV = { "PLAYER_REGEN_DISABLED", "PLAYER_REGEN_ENABLED", "PLAYER_ENTERING_WORLD",
+               "ZONE_CHANGED_NEW_AREA", "ZONE_CHANGED", "ZONE_CHANGED_INDOORS", "GLOBAL_MOUSE_DOWN" }
+
+  -- the map the player is on, as a key of the saved list
+  local function here()
+    if C_Map and C_Map.GetBestMapForUnit then
+      local okM, id = pcall(C_Map.GetBestMapForUnit, "player")
+      if okM and type(id) == "number" then return id end
+    end
+    local zone = GetRealZoneText and GetRealZoneText()
+    return type(zone) == "string" and zone ~= "" and zone or nil
+  end
+
+  -- Someone to speak to: the NPC the game picked as the nearest one, or the
+  -- player's target. -> found, name (nil where the game keeps it secret)
+  local function reach()
+    for _, unit in ipairs({ "softinteract", "target" }) do
+      local okG, guid = pcall(UnitGUID, unit)
+      if okG and issecretvalue and issecretvalue(guid) then return true end
+      local okF, foe = pcall(UnitCanAttack, "player", unit)
+      if okF and issecretvalue and issecretvalue(foe) then foe = nil end
+      if okG and type(guid) == "string" and guid:match("^Creature") and not (okF and foe) then
+        local okN, name = pcall(UnitName, unit)
+        if not okN or (issecretvalue and issecretvalue(name)) then name = nil end
+        return true, name
+      end
+    end
+    return false
+  end
+
+  -- the game picks an NPC nearby by itself only with its Interact Key option on
+  local function picksAlone()
+    local get = (C_CVar and C_CVar.GetCVar) or GetCVar
+    local okC, v = pcall(get, "SoftTargetInteract")
+    v = okC and tonumber(v) or 0
+    return v >= 2
+  end
+
+  local function fighting() return W.fight or (InCombatLockdown and InCombatLockdown()) or false end
+
+  -- a map below the button would answer the click with a ping: it takes none
+  -- as long as the left mouse button carries the command, then gets it back
+  local quiet = {}
+  local function mapClicks(on)
+    if on then
+      for f in pairs(quiet) do pcall(f.SetMouseClickEnabled, f, true); quiet[f] = nil end
+      return
+    end
+    for _, name in ipairs({ "Minimap", "MinimapCluster" }) do
+      local f = _G[name]
+      if f and f.IsMouseClickEnabled and f:IsMouseClickEnabled() then
+        if pcall(f.SetMouseClickEnabled, f, false) then quiet[f] = true end
+      end
+    end
+  end
+
+  -- the left mouse button: the game's interact command, or back to its usual job
+  local function bind(on)
+    if on == W.bound or type(SetOverrideBinding) ~= "function" then return end
+    if InCombatLockdown and InCombatLockdown() then return end   -- PLAYER_REGEN_ENABLED asks again
+    if on then SetOverrideBinding(owner, true, "BUTTON1", "INTERACTTARGET")
+    else ClearOverrideBindings(owner) end
+    mapClicks(not on)
+    W.bound = on
+  end
+
+  local function tip()
+    if not (GameTooltip and btn:IsMouseOver()) then return end
+    GameTooltip:SetOwner(btn, "ANCHOR_LEFT")
+    GameTooltip:SetText("Live Snipe", 1, 1, 1)
+    GameTooltip:AddLine(W.line or "", rgb(W.miss and now() < W.miss and "red" or W.ready and "green" or "sub"))
+    GameTooltip:AddLine("One click next to an auctioneer opens the auction house and starts your snipes.", 0.82, 0.85, 0.92, true)
+    GameTooltip:AddLine("Shift-drag moves the button around the minimap.", 0.52, 0.48, 0.39, true)
+    GameTooltip:Show()
+  end
+
+  local function paint(ready, name)
+    local line
+    if W.miss and now() < W.miss then line = "Nothing opened - go closer to the auctioneer"
+    elseif ready then line = name and ("Click: " .. name) or "Click to open"
+    elseif picksAlone() then line = "Go to the auctioneer"
+    else line = "Target the auctioneer" end
+    if ready == W.ready and line == W.line then return end
+    W.ready, W.line = ready, line
+    local r, g, b = rgb(ready and "green" or "muted")
+    for _, t in ipairs(btn.arrow) do t:SetVertexColor(r, g, b, 1) end
+    btn.ring:SetVertexColor(rgb(ready and "green" or "border"))
+    if W.over then tip() end
+  end
+
+  -- offset from the middle of the map for an angle: on the line of the other
+  -- buttons (Midas' coin, LibDBIcon), along the circle of a round map or the edge
+  -- of a square one
+  local function spot(deg)
+    local k = Minimap:GetEffectiveScale() / btn:GetEffectiveScale()
+    local w, h = (Minimap:GetWidth() / 2 + 6) * k, (Minimap:GetHeight() / 2 + 6) * k
+    local x, y = math.cos(math.rad(deg)), math.sin(math.rad(deg))
+    local okS, shape = pcall(GetMinimapShape or function() end)
+    if okS and type(shape) == "string" and shape ~= "ROUND" then
+      local far = max(math.abs(x), math.abs(y))
+      x, y = x / far, y / far
+    end
+    return x * w, y * h
+  end
+
+  -- without a place of the player's own: the first one at the left of the map
+  -- where no other button stands
+  local FIRST = 170
+  local function free()
+    local k = btn:GetEffectiveScale()
+    local mx, my = Minimap:GetCenter()
+    local mk = Minimap:GetEffectiveScale()
+    mx, my = mx * mk, my * mk
+    local taken = {}
+    for _, host in ipairs({ Minimap, MinimapCluster or false }) do
+      for _, f in ipairs(host and { host:GetChildren() } or {}) do
+        local l, b, w, h = f:GetRect()
+        -- what spans the map is a layer of it, not a neighbour
+        if l and f ~= Minimap and f:IsVisible() and w * f:GetEffectiveScale() < Minimap:GetWidth() * mk * 0.9 then
+          local fk = f:GetEffectiveScale()
+          taken[#taken + 1] = { l * fk, b * fk, (l + w) * fk, (b + h) * fk }
+        end
+      end
+    end
+    local wide, high = UIParent:GetWidth() * UIParent:GetEffectiveScale(), UIParent:GetHeight() * UIParent:GetEffectiveScale()
+    for _, turn in ipairs({ 0, -20, 20, 40, -40, 60, -60, 80, -80, 100, -100, 120, -120, 140, -140, 160, -160, 180 }) do
+      local x, y = spot(FIRST + turn)
+      local half = W.SIZE / 2 * k
+      x, y = mx + x * k, my + y * k
+      local ok = x - half >= 0 and y - half >= 0 and x + half <= wide and y + half <= high
+      for _, o in ipairs(taken) do
+        if x - half < o[3] and x + half > o[1] and y - half < o[4] and y + half > o[2] then ok = false; break end
+      end
+      if ok then return FIRST + turn end
+    end
+    return FIRST
+  end
+
+  -- where the map is now: it may move, change its size or be hidden
+  local function put()
+    local up = Minimap:IsVisible() and true or false
+    if up ~= W.up then W.up = up; btn:SetAlpha(up and 1 or 0) end
+    if not up then return end
+    local own = db().wayAngle
+    if type(own) ~= "number" and not W.angle then
+      local okF, a = pcall(free)
+      W.angle = okF and a or FIRST
+    end
+    local x, y = spot(type(own) == "number" and own or W.angle)
+    if W.x and math.abs(x - W.x) < 0.5 and math.abs(y - W.y) < 0.5 then return end
+    W.x, W.y = x, y
+    btn:ClearAllPoints()
+    btn:SetPoint("CENTER", Minimap, "CENTER", x, y)
+  end
+
+  -- every frame while the button is shown: whose click is the next one
+  function W.look()
+    local t = now()
+    if dragging then
+      local mx, my = Minimap:GetCenter()
+      local k = Minimap:GetEffectiveScale()
+      local cx, cy = GetCursorPosition()
+      if mx and cx then
+        db().wayAngle = floor(math.deg((math.atan2 or math.atan)(cy / k - my, cx / k - mx)) + 0.5)
+        put()
+      end
+    elseif not W.next or t >= W.next then
+      W.next = t + 0.1
+      put()
+      paint(reach())
+    end
+    -- not ready, or Shift held to drag it: the button keeps the click
+    local through = W.up == true and W.ready == true and not dragging and not IsShiftKeyDown()
+    if through ~= W.through then
+      W.through = through
+      btn:SetMouseClickEnabled(not through)
+    end
+    bind(through and btn:IsMouseOver() and not fighting() or false)
+  end
+
+  -- a round piece of the button
+  local function round(layer, size, key)
+    local t = btn:CreateTexture(nil, layer)
+    t:SetTexture("Interface\\Buttons\\WHITE8X8")
+    t:SetVertexColor(rgb(key))
+    t:SetSize(size, size)
+    t:SetPoint("CENTER")
+    local m = btn:CreateMaskTexture()
+    m:SetAllPoints(t)
+    m:SetTexture("Interface\\CHARACTERFRAME\\TempPortraitAlphaMask", "CLAMPTOBLACKADDITIVE", "CLAMPTOBLACKADDITIVE")
+    t:AddMaskTexture(m)
+    return t
+  end
+
+  local function build()
+    look()
+    -- not a child of the map: addons that collect the map's buttons would move
+    -- it, and in their drawer the click would not get through
+    btn = CreateFrame("Frame", "MidasSnipeWay", UIParent)
+    btn:Hide()
+    btn:SetSize(W.SIZE, W.SIZE)
+    btn:SetFrameStrata("MEDIUM")
+    btn:SetFrameLevel(20)
+    btn:EnableMouse(true)
+    btn:RegisterForDrag("LeftButton")
+    btn.ring = round("BACKGROUND", 28, "border")
+    round("BORDER", 25, "bg1")
+    -- the play arrow: a square whose two right corners meet in the middle, and
+    -- a thin line along each edge, which smooths the slopes
+    local AW, AH = 11, 13
+    local x0, y0 = -AW / 3, AH / 2      -- its weight, not its box, sits in the middle
+    local fill = btn:CreateTexture(nil, "ARTWORK")
+    fill:SetTexture("Interface\\Buttons\\WHITE8X8")
+    fill:SetSize(AW, AH)
+    fill:SetPoint("TOPLEFT", btn, "CENTER", x0, y0)
+    fill:SetVertexOffset(UPPER_RIGHT_VERTEX or 3, 0, -AH / 2)
+    fill:SetVertexOffset(LOWER_RIGHT_VERTEX or 4, 0, AH / 2)
+    btn.arrow = { fill }
+    for _, e in ipairs({ { x0, y0, x0 + AW, 0 }, { x0 + AW, 0, x0, -y0 }, { x0, -y0, x0, y0 } }) do
+      local ln = btn:CreateLine(nil, "ARTWORK")
+      -- the soft line of Midas' charts, where the window files are there
+      ln:SetTexture(kit and "Interface\\AddOns\\Midas_UI\\Media\\AALine" or "Interface\\Buttons\\WHITE8X8")
+      ln:SetThickness(kit and 2.5 or 1)
+      ln:SetStartPoint("CENTER", btn, e[1], e[2])
+      ln:SetEndPoint("CENTER", btn, e[3], e[4])
+      btn.arrow[#btn.arrow + 1] = ln
+    end
+    btn:SetScript("OnEnter", function() W.over = true; tip() end)
+    btn:SetScript("OnLeave", function(self)
+      W.over = nil
+      if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+    end)
+    btn:SetScript("OnUpdate", W.look)
+    btn:SetScript("OnDragStart", function() dragging = true end)
+    btn:SetScript("OnDragStop", function() dragging = nil end)
+    btn:SetScript("OnHide", function() dragging = nil; bind(false) end)
+    put()
+  end
+
+  function W.reset()
+    db().wayAngle, W.angle = nil, nil
+    if btn then put() end
+  end
+
+  -- shown or not; called whenever something of it may have changed
+  function W.sync()
+    local on = active and db().way == true
+    if on ~= (W.listening or false) then
+      W.listening = on
+      W.fight = on and InCombatLockdown and InCombatLockdown() or nil
+      for _, name in ipairs(EV) do
+        pcall(on and owner.RegisterEvent or owner.UnregisterEvent, owner, name)
+      end
+    end
+    local maps, at = db().ahMaps, on and here()
+    local want = on and Minimap and not ahOpen and not W.fight and #db().watch > 0
+      and type(maps) == "table" and at ~= nil and maps[at] == true
+      and not (S.Page and S.Page.Full and S.Page.Full())
+    if want then
+      if not btn then build() end
+      if not btn:IsShown() then
+        W.next, W.miss = nil, nil
+        btn:Show()
+        -- other addons place their buttons a moment after the login
+        C_Timer.After(2, function() if not btn:IsMouseOver() then W.angle = nil end end)
+      end
+    elseif btn and btn:IsShown() then
+      btn:Hide()
+      bind(false)
+    end
+  end
+
+  -- the auction house closes: the snipes of this moment are the ones to go on with
+  function W.leave()
+    W.ran = nil
+    if #runs == 0 then return end
+    W.ran = {}
+    for _, r in ipairs(runs) do W.ran[#W.ran + 1] = r.id end
+  end
+
+  -- one time per click, and only as its answer: the snipes first, then the tab
+  local function launch()
+    if not (active and ahOpen) then return end
+    local n = 0
+    for _, id in ipairs(W.ran or {}) do
+      if slotOf(id) and not runOf(id) then start(id, true); n = n + 1 end
+    end
+    if n > 0 then tick() else startAll() end
+    local cmd = SlashCmdList and SlashCmdList.MIDAS
+    if cmd then cmd("snipe board") end
+    if db().full == true and S.Page and S.Page.SetFull then S.Page.SetFull(true) end
+  end
+
+  -- the auction house opened
+  function W.open()
+    local d, at = db(), here()
+    if type(d.ahMaps) ~= "table" then d.ahMaps = {} end
+    if at then d.ahMaps[at] = true end
+    local mine = W.at and now() - W.at <= W.WAIT
+    W.at = nil
+    W.sync()
+    if mine then C_Timer.After(0, launch) end
+  end
+
+  owner:SetScript("OnEvent", function(_, event, mouse)
+    if event == "GLOBAL_MOUSE_DOWN" then
+      if mouse ~= "LeftButton" or not W.bound then return end
+      local t = now()
+      W.at = t
+      C_Timer.After(W.WAIT, function()
+        if W.at ~= t or now() - t < W.WAIT - 0.1 then return end
+        W.at = nil
+        if not ahOpen then W.miss = now() + 6 end
+      end)
+      return
+    end
+    if event == "PLAYER_REGEN_DISABLED" then W.fight = true
+    elseif event == "PLAYER_REGEN_ENABLED" then W.fight = nil; bind(false) end
+    W.sync()
+  end)
+end
+A.buildWay()
 
 -- ===== events ================================================================
 local ev = CreateFrame("Frame")
@@ -2356,7 +3066,7 @@ local function gotRows(r, commodity, rows)
   elseif r.rowsAt then
     r.lap = min(30, t - r.rowsAt)
   end
-  r.commodity, r.rows, r.rowsAt, r.pending = commodity, rows, t, false
+  r.commodity, r.rows, r.rowsAt, r.pending, r.asked = commodity, rows, t, false, nil
   r.seenRows = nil
   -- An empty answer is not an empty market yet: after a post or on a slow
   -- server the list can come back without rows, and SELL would then ask Fair
@@ -2387,9 +3097,12 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
   if event == "AUCTION_HOUSE_SHOW" then
     ahOpen = true
     if db().auto ~= false then showPanel() end
+    A.way.open()
+    pcall(A.sync)      -- the sales of now, before Midas' own record forgets them
     changed()
     return
   elseif event == "AUCTION_HOUSE_CLOSED" then
+    if ahOpen then A.way.leave() end   -- the game may say it twice: the second time nothing runs any more
     ahOpen = false
     findStop()
     stop("The auction house was closed.")
@@ -2577,6 +3290,11 @@ local ok, err, field = MidasAPI.RegisterModule({
         cmd = "/midas snipe",
         get = function() return db().auto ~= false end,
         set = function(v) db().auto = v and true or false end },
+      { id = "way", kind = "switch", title = "Play button at the minimap", def = false,
+        desc = "One click back to sniping after a walk to the mailbox. While the auction house is closed, a play arrow stands at the minimap in cities where you have opened it before. It turns green next to an auctioneer: one click opens the auction house and the Live Snipe tab and starts the snipes that ran when you left - in full screen if you used the Full screen button last. It needs at least one terminal and hides in combat. Shift-drag moves it around the map.",
+        tags = { "shortcut", "button", "minimap", "play", "arrow", "open auction house", "auctioneer", "mailbox", "full screen", "one click" },
+        get = function() return db().way == true end,
+        set = function(v) db().way = v and true or false; A.way.sync() end },
       { id = "sound", kind = "switch", title = "Sound when the button arms", def = true,
         desc = "Plays a sound when BUY or SELL appears. Alert sound below picks which one.",
         get = function() return db().sound == true end,
@@ -2593,7 +3311,7 @@ local ok, err, field = MidasAPI.RegisterModule({
           if d.soundPick ~= was then alert(true) end
         end },
       { id = "wheel", kind = "switch", title = "Mouse wheel presses the button", def = false,
-        desc = "While a snipe runs, one notch of the mouse wheel is one press on the action button: BUY, CONFIRM or SELL, one step per notch. The wheel does this with the mouse away from lists that scroll, and gets its usual job back when the snipe stops. Watch the button: a notch takes whatever it shows.",
+        desc = "While a snipe runs, one notch of the mouse wheel is one press on the action button: BUY, CONFIRM or SELL, one step per notch. The wheel does this with the mouse away from lists that scroll, and gets its usual job back when the snipe stops and in combat. Watch the button: a notch takes whatever it shows.",
         tags = { "scroll wheel", "mouse wheel", "fast", "confirm" },
         get = function() return db().wheel == true end,
         set = function(v)
@@ -2601,6 +3319,12 @@ local ok, err, field = MidasAPI.RegisterModule({
           syncWheel()
           redraw()
         end },
+      { id = "key", kind = "button", title = "Hotkey for the button", btn = "Set key",
+        desc = "While a snipe runs, this key is one press on the action button: BUY, CONFIRM or SELL, one step per press. The key gets its usual job back when the snipe stops and in combat. Shift, Ctrl, Alt and the extra mouse buttons work too. Watch the button: a press takes whatever it shows.",
+        tags = { "hotkey", "keybind", "key binding", "shortcut", "keyboard", "fast", "confirm" },
+        get = function() return A.key() or "" end,
+        status = function() return A.key() or "no key" end,
+        run = function() A.askKey() end },
       { id = "guard", kind = "switch", title = "Buy limit guard", def = true,
         desc = "A typed buy limit at or above the item's normal price buys nothing: the button shows CHECK LIMIT instead of BUY until the limit is lowered. So a slip - 4g typed for 4s - cannot buy the whole market. The normal price is the market level, the price half of the units listed are at or below (with only a few units listed: the dearest of them); a limit up to the Fair price of Midas always counts. Limits set by Auto are not checked. Off: every typed limit counts as it stands.",
         tags = { "guard", "safety", "typo", "buy limit", "too high", "protect" },
@@ -2615,8 +3339,18 @@ local ok, err, field = MidasAPI.RegisterModule({
         tags = { "vendor", "merchant", "sell price", "offer book" },
         get = function() return db().vendor == true end,
         set = function(v) db().vendor = v and true or false; redraw() end },
+      { id = "match", kind = "switch", title = "Post at the same price", def = true,
+        desc = "On: a post asks the price of the cheapest other offer, and Auto puts Sell from on the sell wall itself. Off: both go one copper under it. Switch it off if your posts wait behind older offers at the same price. Only for goods that stack; weapons and armor always go one copper under. Never below your sell limit either way.",
+        tags = { "undercut", "same price", "match", "sell wall", "one copper", "auto" },
+        get = function() return db().match ~= false end,
+        set = function(v)
+          db().match = v and true or false
+          A.again()
+          reweigh()
+          redraw()
+        end },
       { id = "autopct", kind = "slider", title = "Auto: buy this far below normal", def = 30, min = 5, max = 80,
-        desc = "For items on Auto (the Auto button on the dock and on every terminal): Buy to lies this far below the item's normal price, and follows it while the snipe runs.",
+        desc = "For items on Auto (the Auto button on the dock and on every terminal): Buy to lies this far below the item's normal price - or below the sell wall where that is lower, so the share stays between buying and selling - and follows it while the snipe runs.",
         tags = { "auto", "automatic", "limit", "percent", "below fair" },
         fmt = function(v) return floor(v) .. " %" end,
         get = function() return db().autoPct end,
@@ -2628,7 +3362,7 @@ local ok, err, field = MidasAPI.RegisterModule({
         get = function() return db().autoBase == "fair" and "fair" or "market" end,
         set = function(v) db().autoBase = (v == "fair") and "fair" or "market"; A.again() end },
       { id = "autosell", kind = "seg", title = "Auto: sell at", def = "wall",
-        desc = "Where Auto puts Sell from. Sell wall: one copper under the first price above the buy limit that holds at least a tenth of the units listed; the post waits until the cheaper units in front of it are gone. Cheapest regular: one copper under the cheapest offer above the buy limit. Off: Auto sets a buy limit only. It never asks less than what you paid plus the auction house cut.",
+        desc = "Where Auto puts Sell from. Sell wall: the price at which the offers above the buy limit add up to 3 % of the units listed; the post waits until the cheaper units in front of it are gone. Cheapest regular: the price of the cheapest offer above the buy limit. With Post at the same price switched off, both are one copper less. Off: Auto sets a buy limit only. It never asks less than what you paid plus the auction house cut.",
         tags = { "auto", "sell wall", "undercut", "sell limit" },
         opts = { { key = "wall", label = "Sell wall" }, { key = "low", label = "Cheapest regular" }, { key = "off", label = "Off" } },
         get = function() local v = db().autoSell; return (v == "low" or v == "off") and v or "wall" end,
@@ -2639,9 +3373,10 @@ local ok, err, field = MidasAPI.RegisterModule({
         get = function() return db().baitPct end,
         set = function(v) db().baitPct = max(10, min(70, floor(tonumber(v) or 40))) end },
       { id = "resetpos", kind = "button", title = "Dock position", btn = "Reset",
-        desc = "The dock looks for a free place below the auction house window by itself. Drag it to give it a place of your own; this button gives the choice back to the dock.",
+        desc = "The dock looks for a free place below the auction house window by itself. Drag it to give it a place of your own; this button gives the choice back to the dock. The play button at the minimap goes back to its first place too.",
         run = function()
           db().pos = nil
+          A.way.reset()
           if panel then placePanel(); redraw() end
         end },
     },
@@ -2657,7 +3392,8 @@ local ok, err, field = MidasAPI.RegisterModule({
         .. "The button stays at one place and nothing happens without your press: one press per step. "
         .. "A commodity purchase takes two presses - the first asks for the price, the second confirms it, "
         .. "and nothing is bought if the price is above what the list showed. "
-        .. "With Mouse wheel presses the button switched on in Settings, a notch of the wheel is such a press while the snipe runs. "
+        .. "With Mouse wheel presses the button switched on in Settings, a notch of the wheel is such a press while the snipe runs; "
+        .. "Hotkey for the button does the same with a key of your choice. "
         .. "A snipe stops when you close the auction house or press Stop; a search of your own only makes the snipes wait a moment. "
         .. "The dock shows the item you opened last, and switches to the item whose button arms. "
         .. "With both limits set, the sell limit must be above the buy limit. "
@@ -2666,15 +3402,20 @@ local ok, err, field = MidasAPI.RegisterModule({
         .. "Post qty is how many units one press on SELL posts; empty posts everything in your bags. "
         .. "With a number set, the next lot is offered only when your last post is sold. "
         .. "Buy qty is the most units a snipe buys, counted from Start; empty sets no such limit. On the dock the two fields are called Buy and Post. "
+        .. "Min qty on a terminal is the fewest units worth a purchase: with 3 typed, one or two cheap units do not arm BUY. Such bait costs the button several seconds, "
+        .. "and the big offers that undercut it come in that time; left alone, the item is asked for more often instead. A narrow terminal has no room for the field - widen the window or use Full screen. "
         .. "Budget is the most a run may spend; 0 means your gold is the only limit. "
         .. "The Live Snipe tab of the Midas window shows every running item as a terminal and adds up what your presses bought and posted.",
-      tags = { "snipe", "undercut", "buy limit", "sell limit", "quantity", "max quantity", "buy qty", "post qty" },
-      go = { { "Switch it on", { setting = "enabled" } }, { "Mouse wheel", { setting = "wheel" } },
+      tags = { "snipe", "undercut", "buy limit", "sell limit", "quantity", "max quantity", "min quantity", "buy qty", "min qty", "bait", "post qty", "hotkey", "keybind" },
+      go = { { "Switch it on", { setting = "enabled" } }, { "Mouse wheel", { setting = "wheel" } }, { "Hotkey", { setting = "key" } },
              { "Buy limit guard", { setting = "guard" } } } },
     { id = "terminals", title = "Live Snipe terminals",
       body = "The Live Snipe tab of the Midas window is a board of terminals: one tile per item, each with its own buy limit, sell limit, "
         .. "the cheapest offers of the auction house and a sign of what its snipe is about to do. "
-        .. "Add the item that is open in the auction house with Add open item, or pick Live Snipe this item in any item's menu. "
+        .. "To add an item, type a part of its name (or its ID) into the field above the tiles and click it in the list; Enter takes the first one. "
+        .. "Shift-clicking an item while the field is open, or dropping one on it, works too. The auction house may be closed for that. "
+        .. "Add open item takes the item that is open in the auction house, Live Snipe this item stands in any item's menu. "
+        .. "To change the order, hold the left mouse button on an item's name and drop it on another terminal: it takes that place, and the order is saved. "
         .. "In the offer book of a running terminal the SELL FROM line can be dragged: drop it between two offers and the sell limit goes one copper under the offer below it. "
         .. "The BREAK EVEN line is the lowest price that brings back what a unit cost once the auction house has taken its 5 % cut: "
         .. "the price you paid for the units in your bags, or Buy to while none of your purchases are there. The deposit is not counted. "
@@ -2685,24 +3426,39 @@ local ok, err, field = MidasAPI.RegisterModule({
         .. "and the offer books follow a moment after the buttons. "
         .. "There is one action button for all items, below the tiles (the dock at the auction house shows the same button): "
         .. "it serves the item that armed first, then the next, so the mouse stays where it is. "
+        .. "The strip shows the item it serves at the left and the armed items that wait at the right, under Next in line: "
+        .. "a click on one of them turns the button to it. A BUY that arms after that still goes before a SELL you picked. "
         .. "The terminals need no dock - its x only hides it. Full screen gives the board the whole screen. "
         .. "Nothing is bought or posted without your press.",
-      tags = { "terminal", "tiles", "several items", "multi", "watch list", "break even", "loss", "profit", "cut", "vendor" },
+      tags = { "terminal", "tiles", "order", "sort", "arrange", "move", "drag", "add item", "new terminal", "several items", "multi", "watch list", "break even", "loss", "profit", "cut", "vendor", "next in line", "queue" },
       go = { { "Vendor price", { setting = "vendor" } } } },
+    { id = "way", title = "Live Snipe: back from the mailbox",
+      body = "Settings > Live Snipe > Play button at the minimap switches it on. While the auction house is closed, a play arrow stands at the edge of the minimap, in cities where you have opened the auction house before. "
+        .. "Next to an auctioneer it turns green, and its tooltip names who the click speaks to. One click opens the auction house and the Live Snipe tab "
+        .. "and starts the snipes that ran when you left; if none ran, every terminal with limits. "
+        .. "Midas remembers whether you use the full screen: the Full screen button of the tab is the choice, Esc leaves it only for the moment. "
+        .. "The game finds the auctioneer next to you by itself when its Interact Key option is on (Options > Gameplay > Controls); without it, target the auctioneer first. "
+        .. "Shift-drag moves it around the map; keep it off other buttons and windows, they would take the click. "
+        .. "Starting a snipe only watches - every purchase and every post is still your press.",
+      tags = { "shortcut", "minimap", "play", "arrow", "mailbox", "one click", "open", "auctioneer", "full screen", "interact" },
+      go = { { "Play button", { setting = "way" } } } },
     { id = "auto", title = "Live Snipe: automatic limits",
       body = "The Auto button on the dock and on every terminal hands the two limits of an item to the module. "
-        .. "With every answer of the auction house it sets Buy to a share below the item's normal price and Sell from at the price the market sells at, "
+        .. "With every answer of the auction house it sets Buy to a share below the item's normal price - or below the sell wall, where that is lower - and Sell from at the price the market sells at, "
         .. "writes both into the fields and keeps them moving with the market. "
         .. "The normal price is the market level - the price half of the listed units are at or below, so a few cheap units do not move it - or the Fair price of Midas. "
         .. "It follows a market that moved over about a minute: a sudden cheap offer is a chance to buy first and the new normal only later. "
-        .. "Sell from aims one copper under the first sell wall: going up from Buy to, the first price that holds at least a tenth of all units listed. "
-        .. "With no such wall in the list it aims one copper under the cheapest offer above Buy to; "
+        .. "Sell from is the price of the first sell wall: going up from Buy to, the price at which the offers add up to 3 % of all units listed, so a few cheap units do not move it. "
+        .. "With no such wall in the list it is the price of the cheapest offer above Buy to; "
         .. "it never asks less than the buy limit plus the auction house cut. "
-        .. "Out of the box Buy to lies 30 % below the normal price and Sell from goes by the sell wall; both can be changed in Settings > Live Snipe. "
+        .. "With Post at the same price switched off in Settings it goes one copper under that price. "
+        .. "Out of the box Buy to lies 30 % below the lower of the two and Sell from goes by the sell wall; both can be changed in Settings > Live Snipe. "
         .. "SELL arms only when nobody else stands below Sell from: the cheaper offers in front are bought up first. "
         .. "An item on Auto starts without typed limits. Typing a limit switches Auto off for that item, and the limits stay where Auto left them. "
+        .. "Auto goes by the market, so in a price spike its limits climb too. When the market stands 25 % or more above Fair, the terminal and a chat line say so, "
+        .. "and a BUY that costs 10 % or more above Fair turns the button from green to orange and names the percentage. "
         .. "Auto sets limits and nothing else: every purchase and every post is still your press, and the budget counts as always.",
-      tags = { "auto", "automatic", "trailing", "sell wall", "below fair", "percent", "default", "sell from", "calculate" },
+      tags = { "auto", "automatic", "spike", "above fair", "warning", "orange", "trailing", "sell wall", "below fair", "percent", "default", "sell from", "calculate" },
       go = { { "How far below", { setting = "autopct" } }, { "Normal price", { setting = "autobase" } }, { "Sell at", { setting = "autosell" } } } },
     { id = "finder", title = "Snipe Opportunity Finder",
       body = "The Opportunity Finder button on the Live Snipe dock looks for bait: a few units of a common, stacking item "
@@ -2755,7 +3511,10 @@ local ok, err, field = MidasAPI.RegisterModule({
           end
           return
         end
-        if rest == "stop" then
+        if rest == "board" then
+          local ui = MidasAPI.UI
+          if ui and ui.OpenTab and ui.OpenTab("snipe") and S.Page then S.Page.SetView("term") end
+        elseif rest == "stop" then
           stop("Stopped.")
         elseif rest == "dump" then
           dump()
@@ -2768,6 +3527,12 @@ local ok, err, field = MidasAPI.RegisterModule({
   },
 
   events = {
+    -- a sale mail was read: the results count it
+    TRADE_RECORDED = function()
+      if not active then return end
+      A.known = nil
+      changed()
+    end,
     -- new prices: the open list is searched again (a search, never a purchase)
     SCAN_COMPLETE = function()
       if not active or not ahOpen then return end
@@ -2803,6 +3568,7 @@ end
 -- what the tab (Page.lua) reads and may ask for
 S.core = {
   db = db, book = book, itemName = itemName, itemIcon = itemIcon, modClick = modClick,
+  itemTip = function(owner, id, icon) return itemTipAt(owner, id, nil, icon) end,
   enabled = function() return active end,
   setEnabled = function(on) setEnabled(on) end,
   ahOpen = function() return ahOpen end,
@@ -2820,10 +3586,11 @@ S.core = {
   -- the terminals
   maxSlots = MAX_SLOTS,
   slots = function() return db().watch end,
+  move = A.move,
   runs = function() return runs end,
   runOf = runOf,
   fairFixed = fairFixed,
-  cost = A.cost, vendor = A.vendor,
+  cost = A.cost, vendor = A.vendor, profit = A.profit,
   -- the character's gold, the budget set (0 = none), what this visit's
   -- purchases cost and what a BUY may still spend
   -- and what was spent against the budget since it was set
@@ -2855,6 +3622,9 @@ S.core = {
   most = A.most,
   setMost = function(id, n) A.setMost(id, n, true) end,
   mostTip = A.MOST_TIP,
+  least = A.least,
+  setLeast = function(id, n) A.setLeast(id, n) end,
+  leastTip = A.LEAST_TIP,
   -- Auto: the limits of an item come from its market
   auto = A.is,
   setAuto = function(id, on) A.set(id, on) end,
@@ -2872,6 +3642,20 @@ S.core = {
     changed()
     return okAdd
   end,
+  -- the field on the tab: items by name, and one of them onto a terminal
+  -- (false and why: "have" = it has one already, "full" = none is free)
+  readNames = A.readNames, find = A.find,
+  put = function(id)
+    if slotOf(id) then return false, "have" end
+    if not slotAdd(id) then return false, "full" end
+    changed()
+    return true
+  end,
+  -- a click elsewhere closes the field, as it does the money fields
+  watchField = function(row, on)
+    openRows[row] = on and true or nil
+    watchClicks()
+  end,
   remove = function(id) slotRemove(id) end,
   face = function(id) return face(runOf(id), id) end,
   actionButton = function(parent, w, h, name) look(); return mkAction(parent, name, w, h) end,
@@ -2881,8 +3665,10 @@ S.core = {
     local mode, big, small = face(lead, leadId)
     return lead and lead.id or nil, mode, big, small
   end,
-  syncWheel = function() syncWheel() end,
+  queue = A.queue, serve = A.serve,
+  syncWheel = function() syncWheel(); A.way.sync() end,
   wheel = function() return wheelOn end,
+  key = function() return A.keyOn end,
   paintButton = paintButton,
   moneyRow = function(...) look(); return moneyRow(...) end,
   color = function(key, alpha) look(); return rgb(key, alpha) end,
@@ -2915,8 +3701,9 @@ S._test = {
     local r = runOf(id)
     if r then act(r) end
   end,
+  askKey = A.askKey, way = A.way,
   tick = tick, limitChanged = limitChanged, setAuto = A.set, isAuto = A.is, setLot = A.setLot, lot = A.lot,
-  setMost = A.setMost, most = A.most,
+  setMost = A.setMost, most = A.most, setLeast = A.setLeast, least = A.least,
   AUTO = { trail = A.TRAIL, minUnits = A.MIN_UNITS },
   finder = function() return finder end, findStart = findStart, pick = pick,
   place = function() placePanel() end,
