@@ -2243,10 +2243,8 @@ do
   end
 end
 
--- Count confirmed casts only. A repeat can stop after the first successful
--- cast even when CraftRecipe received the full quantity.
+-- Track batch progress independently of the visible crafting rows.
 do
-  local api = C_TradeSkillUI
   local events = CreateFrame("Frame")
   ct.completed = {}
   function ct.refreshActions(replan)
@@ -2264,7 +2262,7 @@ do
 
   -- Pick a single executable step. Intermediate demand is the shortfall
   -- after bag stock, rounded up at each recipe yield. Never queue a follow-up.
-  local function nextStep(node, needed, prep)
+  local function nextStep(node, needed, prep, running)
     local count = C_Item and C_Item.GetItemCount or GetItemCount
     local available = needed
     for i, mat in ipairs(node.rec.mats) do
@@ -2272,8 +2270,8 @@ do
       available = min(available, floor(carried / mat.n))
       local child = node.children and node.children[i]
       local missing = needed * mat.n - carried
-      if prep and missing > 0 and child and child.made and child.rec then
-        local step, runs = nextStep(child, ceil(missing / child.rec.yield), true)
+      if prep and missing > 0 and child and child.made and child.rec and child.rec.spell ~= running then
+        local step, runs = nextStep(child, ceil(missing / child.rec.yield), true, running)
         if runs > 0 then return step, runs end
       end
     end
@@ -2286,8 +2284,9 @@ do
     local _, _, _, startMS, endMS, _, _, _, spell = UnitCastingInfo("player")
     if issecretvalue and (issecretvalue(startMS) or issecretvalue(endMS) or issecretvalue(spell)) then return end
     if spell and spell ~= p.spell then return end
-    if startMS and endMS and endMS > startMS then
+    if startMS and endMS and endMS > startMS and endMS / 1000 > GetTime() then
       p.startTime, p.duration = startMS / 1000, (endMS - startMS) / 1000
+      return true
     end
   end
 
@@ -2308,25 +2307,24 @@ do
     local node = row.node
     local p = ct.craftProgress
     local busy = p and not p.paused
-    local active = busy and (p.path == node.path or p.spell == node.rec.spell
-      or (node.root and p.root == node.id))
+    local prepping = busy and row.isTopCraft and p.source == node.path and p.spell ~= node.rec.spell
+    local active = prepping or (busy and p.spell == node.rec.spell)
     local label = row.craft.text
     local text
-    row.action, row.runs, row.available = nil, 0, 0
+    row.action, row.runs = nil, 0
     if active then
-      text = "Making " .. p.casts .. "/" .. p.requested
+      text = (prepping and "Prep " or "Making ") .. p.casts .. "/" .. p.requested
       row.craftTip[1] = nameOf(p.id) .. "  -  " .. p.casts .. " of " .. p.requested .. " completed"
     else
       local remaining = node.runs - (ct.completed[node.path] or 0)
-      local action, runs = nextStep(node, max(0, remaining), row.isTopCraft)
-      row.action, row.available = action, runs
-      if not busy then row.runs = runs end
+      local action, runs = nextStep(node, max(0, remaining), row.isTopCraft, busy and p.spell)
+      row.action, row.runs = action, runs
       local ratio = runs .. "/" .. qtyN()
       text = (action ~= node and "Prep " or "Craft ") .. ratio
       row.craftTip[1] = nameOf(action.id) .. "  -  " .. runs .. " crafts available"
     end
     if row.isTopCraft then
-      row.craft:SetShown(active or (row.action and row.available > 0) or false)
+      row.craft:SetShown(active or row.runs > 0)
     end
     row.craft.batch = active and p or nil
     row.craft:SetScript("OnUpdate", active and drawCast or nil)
@@ -2341,59 +2339,55 @@ do
     p.paused = true
     ct.refreshActions()
   end
-  function ct.trackBatch(node, runs)
-    local p = { path = node.path, id = node.id, root = tonumber(node.path:match("^%d+")),
-      spell = node.rec.spell, requested = runs, casts = 0, progress = ct.completed,
-      total = node.runs }
-    ct.craftProgress = p
-    readCast(p)
-    ct.refreshActions()
-    C_Timer.After(5, function()
-      if ct.craftProgress == p and not p.started and p.casts == 0 then pause(p) end
-    end)
-  end
-  if M.MODERN_AH and api then
-    for _, method in ipairs({ "StopRecipeRepeat", "CloseTradeSkill" }) do
-      local key = method
-      if api[key] then
-        hooksecurefunc(api, key, function()
-          local p = ct.craftProgress
-          if not p or p.paused or p.stop then return end
-          local stack = debugstack and debugstack(2, 6, 0) or ""
-          p.stop = key .. " " .. (stack:match("([%w_%-]+%.lua[^%d]*%d+)") or "")
-        end)
-      end
+
+  -- Repeats can advance without a START event. Observe the player's cast
+  -- independently of the visible row, but count only confirmed successes.
+  local function watchBatch(p)
+    if ct.craftProgress ~= p or p.paused then return end
+    local now = GetTime()
+    if readCast(p) then
+      p.lastSeen = now
+    elseif now - p.lastSeen >= max(5, (p.duration or 0) + 1) then
+      pause(p)
+      return
     end
+    C_Timer.After(0.1, function() watchBatch(p) end)
+  end
+
+  function ct.trackBatch(node, runs, source)
+    local p = { path = node.path, id = node.id, source = source,
+      spell = node.rec.spell, requested = runs, casts = 0, progress = ct.completed,
+      total = node.runs, lastSeen = GetTime() }
+    ct.craftProgress = p
+    watchBatch(p)
+    ct.refreshActions()
   end
   for _, event in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_DELAYED", "UNIT_SPELLCAST_SUCCEEDED",
                            "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED" }) do
     events:RegisterUnitEvent(event, "player")
   end
+  events:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "player")
   events:SetScript("OnEvent", function(_, event, unit, guid, spell)
     local p = ct.craftProgress
-    if not p or p.paused or (issecretvalue and issecretvalue(spell)) or spell ~= p.spell then return end
+    if not p or p.paused then return end
+    if event == "UNIT_SPELLCAST_CHANNEL_START" or (issecretvalue and issecretvalue(spell)) or spell ~= p.spell then
+      if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then pause(p) end
+      return
+    end
+    p.lastSeen = GetTime()
     if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_DELAYED" then
-      p.started = true
       readCast(p)
       return
     end
-    p.startTime, p.duration = nil, nil
-    p.started = false
+    p.startTime = nil
     if event ~= "UNIT_SPELLCAST_SUCCEEDED" then pause(p); return end
     p.casts = p.casts + 1
     local done = (p.progress[p.path] or 0) + 1
     if done >= p.total then p.progress[p.path] = nil else p.progress[p.path] = done end
-    if p.casts >= p.requested then ct.craftProgress = nil end
-    ct.refreshActions()
-    if p.casts < p.requested then
-      local confirmed = p.casts
-      C_Timer.After(1, function()
-        if ct.craftProgress ~= p or p.started or p.casts ~= confirmed or p.paused then return end
-        pause(p)
-        M.Print("Craft batch: requested " .. p.requested .. ", completed " .. confirmed .. ". "
-          .. (p.stop or "No repeat stop detected") .. ". Click Craft to resume.")
-      end)
+    if p.casts >= p.requested then
+      ct.craftProgress = nil
     end
+    ct.refreshActions()
   end)
 end
 
@@ -2422,7 +2416,7 @@ local function prepareProfession(rec)
   return true
 end
 
-local function craftBatch(node, runs)
+local function craftBatch(node, runs, source)
   local rec = node.rec
   local api = C_TradeSkillUI
   local hint = "Open " .. M.ProfName(rec.prof) .. " on a character who knows this recipe, then click Craft again."
@@ -2444,7 +2438,7 @@ local function craftBatch(node, runs)
     -- Tracking refreshes every row and disables the clicked button. Submit
     -- directly from the release before changing button state or starting timers.
     api.CraftRecipe(rec.spell, runs)
-    if M.MODERN_AH then ct.trackBatch(node, runs) end
+    if M.MODERN_AH then ct.trackBatch(node, runs, source) end
     return
   end
   -- Classic uses an index that changes when the profession list is filtered.
@@ -2465,6 +2459,84 @@ local function craftBatch(node, runs)
   M.Print(hint)
 end
 
+-- /stopcasting needs a secure hardware click. Keep one independent button
+-- over the hovered replacement recipe so the table itself stays unprotected.
+local switchButton
+local function releaseSwitch(b)
+  b.row, b.path, b.batch, b.request = nil, nil, nil, nil
+  if InCombatLockdown() then return end
+  b:SetAttribute("type1", nil)
+  b:Hide()
+end
+
+local function offerSwitch(row)
+  local p = ct.craftProgress
+  if not p or p.paused or not row.action or row.runs <= 0 or InCombatLockdown() then return end
+  local source = row.craft
+  if not switchButton then
+    local b = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate")
+    switchButton = b
+    b:RegisterForClicks("LeftButtonDown", "LeftButtonUp")
+    b:SetAttribute("useOnKeyDown", true)
+    b:SetAttribute("macrotext1", "/stopcasting [nocombat]")
+    b:SetFrameStrata("DIALOG")
+    RegisterStateDriver(b, "visibility", "[combat] hide")
+    b:SetScript("OnHide", function(self)
+      self.row, self.path, self.batch, self.request = nil, nil, nil, nil
+    end)
+    b:SetScript("OnLeave", function(self)
+      releaseSwitch(self)
+    end)
+    b:SetScript("OnUpdate", function(self)
+      if InCombatLockdown() then return end
+      local r = self.row
+      if not r or not r.node or not r.craft:IsVisible() or not r.craft:IsMouseOver() or
+         r.node.path ~= self.path or (self.request and GetTime() - self.request.at > 3) or
+         (not self.request and (self.batch ~= ct.craftProgress or self.batch.paused or not r.action or r.runs <= 0)) then
+        releaseSwitch(self)
+      end
+    end)
+    b:SetScript("PreClick", function(self, _, down)
+      if InCombatLockdown() then return end
+      self:SetAttribute("type1", nil)
+      if not down then return end
+      self.request = nil
+      local r, batch = self.row, self.batch
+      if not r or not batch or batch ~= ct.craftProgress or batch.paused or not r.node or r.node.path ~= self.path or not r.action or r.runs <= 0 then return end
+      local step = r.action
+      if step.rec.spell == batch.spell then return end
+      self.request = { step = step, runs = r.runs, at = GetTime(), path = r.node.path }
+      self:SetAttribute("type1", "macro")
+      if C_TradeSkillUI.StopRecipeRepeat then C_TradeSkillUI.StopRecipeRepeat() end
+    end)
+    b:SetScript("PostClick", function(self, _, down)
+      if InCombatLockdown() then return end
+      local request, r = self.request, self.row
+      if down then
+        self:SetAttribute("type1", nil)
+        if not request or not prepareProfession(request.step.rec) then releaseSwitch(self) end
+        return
+      end
+      -- Retire the interrupted batch before hiding the overlay. Hiding can
+      -- immediately fire OnEnter on the underlying button and re-arm it.
+      if self.batch and self.batch == ct.craftProgress then self.batch.paused = true end
+      releaseSwitch(self)
+      ct.refreshActions()
+      if not request or not r or not r.node or r.node.path ~= request.path or not r.craft:IsVisible() then return end
+      -- The interrupt may already have turned Craft back into Prep. Honor
+      -- the recipe the player pressed, subject to craftBatch's availability check.
+      craftBatch(request.step, request.runs, request.path)
+    end)
+  end
+  local b = switchButton
+  b.row, b.path, b.batch, b.request = row, row.node.path, p, nil
+  local scale = source:GetEffectiveScale() / UIParent:GetEffectiveScale()
+  b:ClearAllPoints()
+  b:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", source:GetLeft() * scale, source:GetBottom() * scale)
+  b:SetSize(source:GetWidth() * scale, source:GetHeight() * scale)
+  b:Show()
+end
+
 function ct.addCraftButton(r)
   r.craft = T.Button(r, "", TBL_CRAFT_W, 21)
   local fill = r.craft:CreateTexture(nil, "ARTWORK")
@@ -2483,20 +2555,21 @@ function ct.addCraftButton(r)
       if edit then edit:ClearFocus() end
       local rec, runs = r.action and r.action.rec, r.runs
       if rec and runs and runs > 0 and prepareProfession(rec) then
-        self.request = { spell = rec.spell, runs = runs }
+        self.request = { spell = rec.spell, runs = runs, path = r.node.path }
       end
       return
     end
     -- Profession events can redraw the table and recycle this row mid-click.
     local request, rec = self.request, r.action and r.action.rec
     self.request = nil
-    if request and rec and rec.spell == request.spell and r.runs == request.runs then
-      craftBatch(r.action, request.runs)
+    if request and rec and r.node.path == request.path and rec.spell == request.spell and r.runs == request.runs then
+      craftBatch(r.action, request.runs, request.path)
     end
   end)
   r.craftTip = { "", r.isTopCraft and "Runs available in bags / target items. Prep makes a missing ingredient first. Click again after each recipe finishes."
     or "Crafts this recipe only. The numbers show available runs / target items." }
   if T.HelpTip then T.HelpTip(r.craft, "Craft this step", r.craftTip, "ANCHOR_TOP") end
+  r.craft:HookScript("OnEnter", function() offerSwitch(r) end)
 end
 
 local function tblRow(i)
