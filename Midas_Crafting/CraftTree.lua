@@ -2280,6 +2280,30 @@ do
     return node, available
   end
 
+  -- Keep timing on the batch so a newly visible row joins the current cast.
+  local function readCast(p)
+    if not UnitCastingInfo then return end
+    local _, _, _, startMS, endMS, _, _, _, spell = UnitCastingInfo("player")
+    if issecretvalue and (issecretvalue(startMS) or issecretvalue(endMS) or issecretvalue(spell)) then return end
+    if spell and spell ~= p.spell then return end
+    if startMS and endMS and endMS > startMS then
+      p.startTime, p.duration = startMS / 1000, (endMS - startMS) / 1000
+    end
+  end
+
+  local function drawCast(button)
+    local p = ct.craftProgress
+    if not p or p.paused or p ~= button.batch then
+      button:SetScript("OnUpdate", nil)
+      button.fill:Hide()
+      return
+    end
+    if not p.startTime then button.fill:Hide(); return end
+    local fraction = min(1, max(0, (GetTime() - p.startTime) / p.duration))
+    button.fill:SetWidth(max(1, (button:GetWidth() - 2) * fraction))
+    button.fill:SetShown(fraction > 0)
+  end
+
   function ct.updateRunLabel(row)
     local node = row.node
     local p = ct.craftProgress
@@ -2304,6 +2328,9 @@ do
     if row.isTopCraft then
       row.craft:SetShown(active or (row.action and row.available > 0) or false)
     end
+    row.craft.batch = active and p or nil
+    row.craft:SetScript("OnUpdate", active and drawCast or nil)
+    if active then drawCast(row.craft) else row.craft.fill:Hide() end
     row.craft:SetEnabled(row.runs > 0)
     row.craft:SetAlpha((active or row.runs > 0) and 1 or 0.45)
     label:SetText(text)
@@ -2319,6 +2346,7 @@ do
       spell = node.rec.spell, requested = runs, casts = 0, progress = ct.completed,
       total = node.runs }
     ct.craftProgress = p
+    readCast(p)
     ct.refreshActions()
     C_Timer.After(5, function()
       if ct.craftProgress == p and not p.started and p.casts == 0 then pause(p) end
@@ -2337,14 +2365,19 @@ do
       end
     end
   end
-  for _, event in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_SUCCEEDED",
+  for _, event in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_DELAYED", "UNIT_SPELLCAST_SUCCEEDED",
                            "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED" }) do
     events:RegisterUnitEvent(event, "player")
   end
   events:SetScript("OnEvent", function(_, event, unit, guid, spell)
     local p = ct.craftProgress
     if not p or p.paused or (issecretvalue and issecretvalue(spell)) or spell ~= p.spell then return end
-    if event == "UNIT_SPELLCAST_START" then p.started = true; return end
+    if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_DELAYED" then
+      p.started = true
+      readCast(p)
+      return
+    end
+    p.startTime, p.duration = nil, nil
     p.started = false
     if event ~= "UNIT_SPELLCAST_SUCCEEDED" then pause(p); return end
     p.casts = p.casts + 1
@@ -2434,6 +2467,14 @@ end
 
 function ct.addCraftButton(r)
   r.craft = T.Button(r, "", TBL_CRAFT_W, 21)
+  local fill = r.craft:CreateTexture(nil, "ARTWORK")
+  fill:SetPoint("TOPLEFT", 1, -1)
+  fill:SetPoint("BOTTOMLEFT", 1, 1)
+  fill:SetColorTexture(0.38, 0.79, 1, 0.56)
+  fill:Hide()
+  r.craft.fill = fill
+  r.craft.text:SetShadowColor(0, 0, 0, 1)
+  r.craft.text:SetShadowOffset(1, -1)
   r.craft:RegisterForClicks("LeftButtonDown", "LeftButtonUp")
   r.craft:SetScript("OnClick", function(self, _, down)
     if down then
