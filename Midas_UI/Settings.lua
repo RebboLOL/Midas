@@ -470,6 +470,16 @@ local OPTS = {
     set = function(on) if M.SetCraftingOn then M.SetCraftingOn(on) end end,
     desc = "Prices every recipe from your scans: the Crafting tab, the Crafted line in charts and the craft lines in tooltips.",
     tags = { "crafting", "professions", "recipes", "tech tree", "make or buy", "craft profit", "disable crafting", "performance" } },
+  { id = "hideCraftDialog", g = "feat", sec = "Modules", title = "Hide crafting dialog when crafting in Midas",
+    kind = "switch", def = false, sub = true, parent = "crafting",
+    hidden = function() return not M.MODERN_AH end,
+    get = function() return cfg().hideCraftDialog == true end,
+    set = function(on)
+      cfg().hideCraftDialog = on and true or nil
+      if not on and M.RestoreCraftDialog then M.RestoreCraftDialog() end
+    end,
+    desc = "Hide the Blizzard profession window only when Midas opens it. An already open window stays visible.",
+    tags = { "hide crafting dialog", "professions", "blizzard window", "crafting table" } },
   { id = "craftForget", g = "feat", sec = "Modules", title = "Known recipes", kind = "button", btn = "Forget", confirm = true, badge = "NEW",
     act = function()
       if M.CraftForget then M.CraftForget() end
