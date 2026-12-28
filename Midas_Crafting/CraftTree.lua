@@ -2471,6 +2471,7 @@ do
     p.casts = p.casts + 1
     if p.casts >= p.requested then
       ct.craftProgress = nil
+      ct.settleTill = GetTime() + 0.5   -- the bags follow the last cast a moment later
     end
     ct.refreshActions()
   end)
@@ -2650,6 +2651,7 @@ function ct.addCraftButton(r)
     end
     if down then
       self.request = nil
+      if ct.settleTill and GetTime() < ct.settleTill then return end
       local rec, runs = r.action and r.action.rec, r.runs
       if rec and runs and runs > 0 and prepareProfession(rec) then
         self.request = { spell = rec.spell, runs = runs, path = r.node.path }
