@@ -898,6 +898,7 @@ local function foreignWindow()
     or (T and (yes(T.IsTradeSkillLinked) or yes(T.IsTradeSkillGuild)
       or yes(T.IsTradeSkillGuildMember) or yes(T.IsNPCCrafting))) or false
 end
+M.CraftForeignWindow = foreignWindow
 
 local function readModern(c)
   local T = C_TradeSkillUI
