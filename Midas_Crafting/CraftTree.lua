@@ -1123,9 +1123,10 @@ local FOOT_ROWS = {
 }
 local fillFoot            -- the quantity box redraws the footer (defined below)
 
--- how many items the footer counts for (the box in the table's corner; it
--- stays when another item opens and starts at 1 after a reload)
-local function qtyN() return ct.qty or 1 end
+-- One planning quantity across recipes and sessions. Craft batches use bag counts.
+local function qtyN()
+  return max(1, min(QTY_MAX, floor(tonumber(M.db.config.craftQty) or 1)))
+end
 
 -- what the open recipe buys at the auction house for the items set in the
 -- footer box, by name: { { id = itemID, qty = units }, ... }. Goods a merchant
@@ -1221,7 +1222,7 @@ local function setQty(v, typing)
   v = floor(tonumber(v) or 0)
   if v < 1 then v = 1 elseif v > QTY_MAX then v = QTY_MAX end
   local changed = (v ~= qtyN())
-  ct.qty = v
+  M.db.config.craftQty = v > 1 and v or nil
   if not typing and ct.qtyEdit then ct.qtyEdit:SetText(tostring(v)) end
   if changed and ct.view == "table" and ct.redrawTable then ct.redrawTable() end   -- the rows count for it too
   if changed and ct.footCC and fillFoot then fillFoot(ct.footRoot, ct.footCC) end
@@ -1261,7 +1262,7 @@ local function buildFoot(parent)
   T.RegFont(qe, T.FONT_MED, T.SIZE.small); qe:SetTextColor(T.Unpack(C.text))
   qe:SetJustifyH("CENTER"); qe:SetAutoFocus(false)
   qe:SetNumeric(true); qe:SetMaxLetters(4)
-  qe:SetText("1")
+  qe:SetText(tostring(qtyN()))
   qe:EnableMouseWheel(true)
   qe:SetScript("OnTextChanged", function(self, user)
     local t = self:GetText() or ""
