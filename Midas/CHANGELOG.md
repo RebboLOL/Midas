@@ -1,6 +1,11 @@
 # Midas – Changelog
 
-## 1.4.12 – 2026-12-24
+## 1.4.12 – 2026-12-28
+- **Crafting: craft right from the tab.** Contributed by Scubakay.
+  - **A Craft button for every step.** On an item's table and in Top crafts it makes what you can from your bags, never more than the number in the footer box asks for. Switch it on under Columns, next to the bags and bank columns.
+  - **Prep in Top crafts.** Is an ingredient missing that you can make yourself, the button makes that one first.
+  - **Progress on the button (WoW Forever).** It counts the finished crafts and fills with the cast; another click cancels.
+  - **Without the profession window (WoW Forever).** Settings > Features > Hide crafting dialog keeps it out of sight when Midas opened it.
 - **Neutral auction house: in every place you trade from.**
   - **Trades: Faction or Neutral.** A new column names the auction house of each sale, return and purchase; sales show it for the past as well, purchases and returns from this version on.
   - **Trades: what the auction house kept.** AH Fee shows the cut of a sale next to the price it sold for, and for an auction that came back the deposit you lost, which now counts in net.

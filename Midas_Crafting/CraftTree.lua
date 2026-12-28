@@ -1123,9 +1123,11 @@ local FOOT_ROWS = {
 }
 local fillFoot            -- the quantity box redraws the footer (defined below)
 
--- how many items the footer counts for (the box in the table's corner; it
--- stays when another item opens and starts at 1 after a reload)
-local function qtyN() return ct.qty or 1 end
+-- how many items the footer counts for (the box in the table's corner). One
+-- number across recipes and sessions; the Craft buttons make no more than this.
+local function qtyN()
+  return max(1, min(QTY_MAX, floor(tonumber(M.db.config.craftQty) or 1)))
+end
 
 -- what the open recipe buys at the auction house for the items set in the
 -- footer box, by name: { { id = itemID, qty = units }, ... }. Goods a merchant
@@ -1221,7 +1223,7 @@ local function setQty(v, typing)
   v = floor(tonumber(v) or 0)
   if v < 1 then v = 1 elseif v > QTY_MAX then v = QTY_MAX end
   local changed = (v ~= qtyN())
-  ct.qty = v
+  M.db.config.craftQty = v > 1 and v or nil
   if not typing and ct.qtyEdit then ct.qtyEdit:SetText(tostring(v)) end
   if changed and ct.view == "table" and ct.redrawTable then ct.redrawTable() end   -- the rows count for it too
   if changed and ct.footCC and fillFoot then fillFoot(ct.footRoot, ct.footCC) end
@@ -1261,7 +1263,7 @@ local function buildFoot(parent)
   T.RegFont(qe, T.FONT_MED, T.SIZE.small); qe:SetTextColor(T.Unpack(C.text))
   qe:SetJustifyH("CENTER"); qe:SetAutoFocus(false)
   qe:SetNumeric(true); qe:SetMaxLetters(4)
-  qe:SetText("1")
+  qe:SetText(tostring(qtyN()))
   qe:EnableMouseWheel(true)
   qe:SetScript("OnTextChanged", function(self, user)
     local t = self:GetText() or ""
@@ -1571,7 +1573,7 @@ end
 -- sorts the list by it, highest first (config.craftSort, nil = by profit).
 -- A column that does not fit next to a readable item name stays out, and the
 -- Columns list marks it.
-local TOP_ROWH = 34
+local TOP_ROWH, TBL_CRAFT_W = 34, 94
 local TOP_ITEM_W, TOP_ITEM_MIN = 250, 170
 local TOP_COLS = {
   { key = "prof", head = "PROFESSION", w = 120, align = "LEFT", on = true,
@@ -1594,6 +1596,8 @@ local TOP_COLS = {
     tip = { "Sells", "Your own sales of the item per day, once you have sold it a few times." } },
   { key = "payoff", head = "PAYOFF", w = 110, sort = true, by = "recipe payoff",
     tip = { "Recipe payoff", "How many crafts it takes until their profit after the 5% AH cut pays for the recipe item (Recipe, Pattern, Plans ...), with your Make or buy setting. Below: what the recipe costs, or \"known\" when one of your characters knows it. Grey = some material has no price. - = no recipe item with a price (trainer recipes, not scanned yet)." } },
+  { key = "craft", head = "CRAFT", w = TBL_CRAFT_W + 8, align = "CENTER",
+    tip = { "Craft", "Craft from your bags: as many as set in the How many box of an item's page, as far as the materials reach. Prep makes a missing ingredient first, no more than those crafts need. Only recipes this character knows get a button." } },
 }
 
 -- "Known recipes": Top crafts and the profession list show only what one of
@@ -1649,9 +1653,10 @@ local function topLayout(W)
   local L = { itemW = max(TOP_ITEM_MIN, min(TOP_ITEM_W, W - sum)), cols = cols, x = {}, dropped = dropped }
   local x, sig = L.itemW, { tostring(L.itemW) }
   for _, c in ipairs(cols) do
+    if c.key == "craft" then x = max(x, W - c.w) end
     L.x[c.key] = x
     x = x + c.w
-    sig[#sig + 1] = c.key
+    sig[#sig + 1] = c.key == "craft" and ("craft@" .. x) or c.key
   end
   L.sig = table.concat(sig, ",")
   return L
@@ -1739,12 +1744,17 @@ local function topRow(i)
     r.name:SetPoint("LEFT", r, "LEFT", 30, 0); r.name:SetJustifyH("LEFT")
     r.cells = {}
     for _, def in ipairs(TOP_COLS) do
-      local a = T.Text(r, T.SIZE.small, "text", T.FONT_MED)
-      local b = T.Text(r, T.SIZE.tiny, nil, T.FONT_MED)
-      a:SetWidth(def.w); a:SetJustifyH(def.align or "RIGHT")
-      b:SetWidth(def.w); b:SetJustifyH(def.align or "RIGHT")
-      b:SetTextColor(T.Unpack(C.purple))
-      r.cells[def.key] = { a = a, b = b }
+      if def.key == "craft" then
+        r.isTopCraft = true
+        ct.addCraftButton(r)
+      else
+        local a = T.Text(r, T.SIZE.small, "text", T.FONT_MED)
+        local b = T.Text(r, T.SIZE.tiny, nil, T.FONT_MED)
+        a:SetWidth(def.w); a:SetJustifyH(def.align or "RIGHT")
+        b:SetWidth(def.w); b:SetJustifyH(def.align or "RIGHT")
+        b:SetTextColor(T.Unpack(C.purple))
+        r.cells[def.key] = { a = a, b = b }
+      end
     end
     r:SetScript("OnEnter", function(self) self.hl:Show(); if self.id and M.ShowItemTip then M.ShowItemTip(tostring(self.id)) end end)
     r:SetScript("OnLeave", function(self) self.hl:Hide(); GameTooltip:Hide() end)
@@ -1762,7 +1772,11 @@ local function placeRow(r, L)
   r.name:SetWidth(L.itemW - 30)
   for _, def in ipairs(TOP_COLS) do
     local cell, x = r.cells[def.key], L.x[def.key]
-    if x then
+    if def.key == "craft" then
+      r.craft:SetShown(x ~= nil)
+      r.craft:ClearAllPoints()
+      if x then r.craft:SetPoint("LEFT", r, "LEFT", x + 4, 0) end
+    elseif x then
       cell.a:ClearAllPoints(); cell.a:SetPoint("TOPLEFT", r, "TOPLEFT", x, -3)
       cell.b:ClearAllPoints(); cell.b:SetPoint("TOPLEFT", r, "TOPLEFT", x, -17)
       cell.a:Show(); cell.b:Show()
@@ -1874,12 +1888,22 @@ local function topList(known, sk)
   return f
 end
 
+local function collectRows(node, rows, enabled)
+  rows[#rows + 1] = node
+  local onRoute = enabled and node.rec ~= nil and (node.root or node.made)
+  node.canCraft = (onRoute and ct.canCraftRec(node.rec)) or false
+  for _, child in ipairs(node.children or {}) do
+    collectRows(child, rows, onRoute)
+  end
+end
+
 local function drawTop()
   local H = ct.top:GetHeight() or 380
   local known = knownOnly()
   local sk, sdef = sortKey()
   local list = topList(known, sk)
   local L = topLayout(ct.top:GetWidth())
+  if L.x.craft then ct.selfKnown = ct.readSelf() end
   ct.topLay = L
   placeHeads(L, sk)
   local n = max(1, floor((H - 26 - 24) / TOP_ROWH))
@@ -1893,9 +1917,17 @@ local function drawTop()
     r:SetPoint("RIGHT", ct.top, "RIGHT", 0, 0)
     placeRow(r, L)
     r.id = e.id
+    r.node, r.action = nil, nil
+    if L.x.craft then
+      r.node = buildTree(e.id, {}, MAX_NODES, forceOf(e.id))
+      r.node.canCraft = ct.canCraftRec(r.node.rec)
+      if r.node.canCraft then ct.updateRunLabel(r) else r.craft:Hide() end
+    end
     r.ic:SetTexture(iconOf(e.id))
     r.name:SetText(nameOf(e.id)); r.name:SetTextColor(qcolor(e.id))
-    for _, def in ipairs(L.cols) do fillTopCell(r.cells[def.key], def.key, e) end
+    for _, def in ipairs(L.cols) do
+      if r.cells[def.key] then fillTopCell(r.cells[def.key], def.key, e) end
+    end
   end
   if #list == 0 then
     if not known then
@@ -2053,9 +2085,15 @@ end
 -- (now over Fair; the way the calculation takes is bright, the other dim),
 -- what making saves over buying, what making it to sell would earn, and on
 -- the right your own choice for the material: Make or Buy. "Tree | Table" in
--- the field's top right corner switches the view (config.craftView).
+-- the field's top right corner switches the view (config.craftView). Columns
+-- marked opt are off until ticked under "Columns" (config.craftTblCols).
 local TBL_ROWH, TBL_HEAD, TBL_GAP = 30, 22, 8
+local COMPACT_H = 23      -- a second line for the optional columns in a narrow window
+local TBL_CHOICE_W = 108
 local TBL_COLS = {
+  { key = "bags", head = "BAGS", w = 44, stock = true, opt = true, tip = { "Bags", "Quantity carried by this character." } },
+  { key = "bank", head = "BANK", w = 44, stock = true, opt = true, tip = { "Bank",
+    "This character's last bank scan. Open the bank to update it. A dash means no scan yet." } },
   { key = "make", head = "MAKE", w = 88, tip = { "Make",
     "What making the step costs for the items set in the footer box: its materials, each bought or made the way the calculation takes it. Bright = the way it is counted." } },
   { key = "buy", head = "BUY", w = 88, tip = { "Buy",
@@ -2064,10 +2102,25 @@ local TBL_COLS = {
     "Buy minus make for the step. Red = buying is the cheaper way." } },
   { key = "profit", head = "PROFIT", w = 96, tip = { "Profit",
     "What making the step to sell on the AH would earn after the 5% cut. On the item's own row: the profit of the craft." } },
-  { key = "choice", head = "YOUR CHOICE", w = 108, tip = { "Your choice",
+  { key = "choice", head = "YOUR CHOICE", w = TBL_CHOICE_W, tip = { "Your choice",
     "Make or Buy for this material. Your choice wins over Make or buy and Buy unknown and counts for this item's tree, table and footer; Top crafts and the tooltips keep the cheapest way.",
     "Click the way the calculation takes anyway to drop your choice." } },
+  { key = "craft", head = "CRAFT", w = TBL_CRAFT_W, opt = true, tip = { "Craft this step",
+    "Crafts this step from your bags: what the items set in the footer box still need of it, as far as the materials reach. Only recipes this character knows get a button." } },
 }
+
+local function tblColOn(c)
+  if not c.opt then return true end
+  local cfg = M.db and M.db.config and M.db.config.craftTblCols
+  return (cfg and cfg[c.key]) == true
+end
+
+local function setTblColOn(c, on)
+  local cfg = M.db.config
+  cfg.craftTblCols = cfg.craftTblCols or {}
+  cfg.craftTblCols[c.key] = on and true or nil
+  if next(cfg.craftTblCols) == nil then cfg.craftTblCols = nil end
+end
 
 -- the scroll range: every step plus the TOTAL row under the last one
 local function tblMax()
@@ -2093,6 +2146,533 @@ local function setChoice(mid, want)
   M.RefreshCrafting()
 end
 
+-- Hide only the profession session used by a Midas Craft click. Calling
+-- ProfessionsFrame:Hide() can close the trade skill and interrupt the batch.
+do
+  local saved, hooked, moving, pending, restoreLater
+  local events = CreateFrame("Frame")
+
+  function M.RestoreCraftDialog()
+    pending = nil
+    if not saved then return end
+    if InCombatLockdown() then
+      restoreLater = true
+      events:RegisterEvent("PLAYER_REGEN_ENABLED")
+      return
+    end
+    local original = saved
+    saved, restoreLater = nil, nil
+    local frame = original.frame
+    frame:ClearAllPoints()
+    for _, point in ipairs(original.points) do
+      frame:SetPoint(unpack(point, 1, 5))
+    end
+    frame:SetClampedToScreen(original.clamped)
+  end
+
+  local function moveAside(frame)
+    if moving or not saved or saved.frame ~= frame or restoreLater or InCombatLockdown() then return end
+    moving = true
+    frame:ClearAllPoints()
+    frame:SetPoint("TOPLEFT", UIParent, "TOPRIGHT", 10000, 0)
+    moving = nil
+  end
+
+  local function tryMove()
+    local frame = ProfessionsFrame
+    if not pending or not frame or not frame:IsShown() or InCombatLockdown() then return end
+    local base = C_TradeSkillUI.GetBaseProfessionInfo and C_TradeSkillUI.GetBaseProfessionInfo()
+    if base and base.professionID and base.professionID ~= pending.prof then return end
+    if saved then pending = nil; return end
+    -- Leave frames already moved away by another profession add-on alone.
+    local left = frame:GetLeft()
+    if not left or frame:GetNumPoints() == 0 then return end
+    if frame:GetScale() < 0.01 or left > UIParent:GetWidth() * 3 then pending = nil; return end
+    local points = {}
+    for i = 1, frame:GetNumPoints() do points[i] = { frame:GetPoint(i) } end
+    saved = { frame = frame, points = points, clamped = frame:IsClampedToScreen(), prof = pending.prof }
+    pending = nil
+    if hooked ~= frame then
+      hooked = frame
+      -- Blizzard can re-anchor the panel after the profession data arrives.
+      hooksecurefunc(frame, "SetPoint", moveAside)
+      frame:HookScript("OnHide", M.RestoreCraftDialog)
+    end
+    frame:SetClampedToScreen(false)
+    moveAside(frame)
+  end
+
+  function ct.hideCraftDialog(prof)
+    if not M.MODERN_AH or not M.db.config.hideCraftDialog or InCombatLockdown() then return end
+    if saved and saved.prof ~= prof then M.RestoreCraftDialog() end
+    local request = { prof = prof }
+    pending = request
+    tryMove()
+    -- The first click can load Blizzard's UI asynchronously. Don't carry
+    -- the request forward to a later, manually opened profession.
+    local attempts = 0
+    local function retry()
+      if pending ~= request then return end
+      tryMove()
+      attempts = attempts + 1
+      if pending ~= request then return end
+      if attempts >= 20 then pending = nil else C_Timer.After(0.1, retry) end
+    end
+    if pending then C_Timer.After(0, retry) end
+  end
+
+  if M.MODERN_AH then
+    events:RegisterEvent("TRADE_SKILL_SHOW")
+    events:RegisterEvent("TRADE_SKILL_CLOSE")
+    events:RegisterEvent("PLAYER_LOGOUT")
+    events:SetScript("OnEvent", function(self, event)
+      if event == "TRADE_SKILL_SHOW" then
+        if saved then
+          local base = C_TradeSkillUI.GetBaseProfessionInfo and C_TradeSkillUI.GetBaseProfessionInfo()
+          if base and base.professionID and base.professionID ~= saved.prof then M.RestoreCraftDialog() end
+        end
+      else
+        if event == "PLAYER_REGEN_ENABLED" then self:UnregisterEvent(event) end
+        M.RestoreCraftDialog()
+      end
+    end)
+  end
+end
+
+-- The recipes of this character: known[itemID], and which professions have
+-- been read at all. A profession window never opened proves nothing, and an
+-- item two professions make (Gold Bar) does not tell which one was read.
+function ct.readSelf()
+  local rec = M.db and M.db.crafts and M.CharKey and M.db.crafts[M.CharKey()]
+  local s = { known = {}, read = {} }
+  for id in pairs(rec and rec.items or {}) do
+    s.known[tonumber(id) or id] = true
+    local prof
+    for _, r in ipairs(M.Recipes().byItem[tonumber(id)] or {}) do
+      if prof == nil then prof = r.prof elseif prof ~= r.prof then prof = false end
+    end
+    if prof then s.read[prof] = true end
+  end
+  return s
+end
+
+local ENCHANTING = 333
+-- Can a Craft button start this recipe? Classic keeps Enchanting in a window of
+-- its own (GetCraftInfo) that takes no batch.
+function ct.canCraftRec(rec)
+  if not rec then return false end
+  local api = C_TradeSkillUI
+  if rec.prof == ENCHANTING and not (api and api.GetRecipeInfo and api.CraftRecipe) then return false end
+  local s = ct.selfKnown
+  return not (s and s.read[rec.prof] and not s.known[rec.item])
+end
+
+-- Track batch progress independently of the visible crafting rows.
+do
+  local events = CreateFrame("Frame")
+  local function inBags(id)
+    local count = C_Item and C_Item.GetItemCount or GetItemCount
+    return count and count(id, false) or 0
+  end
+
+  -- crafts of rec for this many units of its product
+  local function runsFor(rec, units)
+    return max(0, ceil(units / max(1, rec.yield or 1) - 1e-6)) + 0   -- + 0: never "-0"
+  end
+
+  -- The crafts each step of the table still needs for the items set in the
+  -- footer box, from the item down: a step makes what the crafts above it take
+  -- and the bags do not hold. Steps that share a material share its stock.
+  function ct.planTable()
+    local runs, left = {}, {}
+    local function walk(node, units)
+      if not node.rec then return end
+      local n = runsFor(node.rec, units)
+      runs[node.path] = n
+      for i, child in ipairs(node.children or {}) do
+        local id, need = child.id, node.rec.mats[i].n * n
+        left[id] = left[id] or inBags(id)
+        local have = min(left[id], need)
+        left[id] = left[id] - have
+        walk(child, need - have)
+      end
+    end
+    local root = ct.tblRows and ct.tblRows[1]
+    if root then walk(root, qtyN()) end
+    ct.tblRuns = runs
+  end
+
+  function ct.refreshActions()
+    ct.planTable()
+    local function refresh(rows)
+      for _, row in ipairs(rows or {}) do
+        if row:IsVisible() and row.node and row.node.canCraft then
+          ct.updateRunLabel(row)
+        end
+      end
+    end
+    refresh(ct.topRows)
+    refresh(ct.tblRowsF)
+  end
+
+  -- the crafts a row is for (Top Crafts: the items set in the footer box)
+  local function wanted(row)
+    if row.isTopCraft then return runsFor(row.node.rec, qtyN()) end
+    return (ct.tblRuns or {})[row.node.path] or 0
+  end
+
+  -- Prefer the recipe itself. Only Top Crafts can offer a missing ingredient.
+  local function nextStep(node, prep, running, want)
+    local available = want
+    for _, mat in ipairs(node.rec.mats) do
+      available = min(available, floor(inBags(mat.id) / mat.n))
+    end
+    if prep and available == 0 then
+      for i, child in ipairs(node.children or {}) do
+        local mat = node.rec.mats[i]
+        local have = inBags(mat.id)
+        if child.made and child.rec and child.rec.spell ~= running and have < mat.n
+            and ct.canCraftRec(child.rec) then
+          local step, runs = nextStep(child, true, running, runsFor(child.rec, mat.n * want - have))
+          if runs > 0 then return step, runs end
+        end
+      end
+    end
+    return node, available
+  end
+
+  -- Keep timing on the batch so a newly visible row joins the current cast.
+  local function readCast(p)
+    if not UnitCastingInfo then return end
+    local _, _, _, startMS, endMS, _, _, _, spell = UnitCastingInfo("player")
+    if issecretvalue and (issecretvalue(startMS) or issecretvalue(endMS) or issecretvalue(spell)) then return end
+    if spell and spell ~= p.spell then return end
+    if startMS and endMS and endMS > startMS and endMS / 1000 > GetTime() then
+      p.startTime, p.duration = startMS / 1000, (endMS - startMS) / 1000
+      return true
+    end
+  end
+
+  local function drawCast(button)
+    local p = ct.craftProgress
+    if not p or p.paused or p ~= button.batch then
+      button:SetScript("OnUpdate", nil)
+      button.fill:Hide()
+      return
+    end
+    if not p.startTime then button.fill:Hide(); return end
+    local fraction = min(1, max(0, (GetTime() - p.startTime) / p.duration))
+    button.fill:SetWidth(max(1, (button:GetWidth() - 2) * fraction))
+    button.fill:SetShown(fraction > 0)
+  end
+
+  function ct.updateRunLabel(row)
+    local node = row.node
+    local p = ct.craftProgress
+    local busy = p and not p.paused
+    local prepping = busy and row.isTopCraft and p.source == node.path and p.spell ~= node.rec.spell
+    local active = prepping or (busy and p.spell == node.rec.spell)
+    local label = row.craft.text
+    local text
+    row.action, row.runs = nil, 0
+    if active then
+      text = (prepping and "Prep " or "Making ") .. p.casts .. "/" .. p.requested
+      row.craftTip[1] = nameOf(p.id) .. "  -  " .. p.casts .. " of " .. p.requested .. " completed"
+    else
+      local action, runs = nextStep(node, row.isTopCraft, busy and p.spell, wanted(row))
+      row.action, row.runs = action, runs
+      text = (action ~= node and "Prep " or "Craft ") .. runs
+      row.craftTip[1] = nameOf(action.id) .. "  -  " .. runs .. ((runs == 1) and " craft" or " crafts") .. " from your bags"
+    end
+    if row.isTopCraft then
+      row.craft:SetShown(active or row.runs > 0)
+    end
+    local newlyActive = active and row.craft.batch ~= p
+    row.craft.batch = active and p or nil
+    row.craft:SetScript("OnUpdate", active and drawCast or nil)
+    if active then drawCast(row.craft) else row.craft.fill:Hide() end
+    row.craft:SetEnabled(active or row.runs > 0)
+    if newlyActive and row.craft:IsMouseOver() then
+      -- Starting a batch doesn't fire OnEnter if the pointer stays put.
+      C_Timer.After(0, function()
+        if row.craft.batch ~= p or p.paused or not row.craft:IsVisible() then return end
+        local foci = GetMouseFoci and GetMouseFoci()
+        local focus = foci and foci[1] or (GetMouseFocus and GetMouseFocus())
+        if focus == row.craft then ct.offerSwitch(row) end
+      end)
+    end
+    row.craft:SetAlpha((active or row.runs > 0) and 1 or 0.45)
+    label:SetText(text)
+    if label:GetStringWidth() > TBL_CRAFT_W - 6 then label:SetText(text:match("%S+$")) end
+  end
+
+  local function pause(p)
+    p.paused = true
+    ct.refreshActions()
+  end
+
+  -- Repeats can advance without a START event. Observe the player's cast
+  -- independently of the visible row, but count only confirmed successes.
+  local function watchBatch(p)
+    if ct.craftProgress ~= p or p.paused then return end
+    local now = GetTime()
+    if readCast(p) then
+      p.lastSeen, p.missingSince = now, nil
+    elseif p.startTime and now < p.startTime + p.duration - 0.1 then
+      -- Some clients drop the live cast without an INTERRUPTED event.
+      -- Confirm on a second poll, away from the normal end of a repeat.
+      if p.missingSince then pause(p); return end
+      p.missingSince = now
+    elseif now - p.lastSeen >= max(5, (p.duration or 0) + 1) then
+      pause(p)
+      return
+    end
+    C_Timer.After(0.1, function() watchBatch(p) end)
+  end
+
+  function ct.trackBatch(node, runs, source)
+    local p = { id = node.id, source = source,
+      spell = node.rec.spell, requested = runs, casts = 0, lastSeen = GetTime() }
+    ct.craftProgress = p
+    watchBatch(p)
+    ct.refreshActions()
+  end
+  for _, event in ipairs({ "UNIT_SPELLCAST_START", "UNIT_SPELLCAST_DELAYED", "UNIT_SPELLCAST_SUCCEEDED",
+                           "UNIT_SPELLCAST_INTERRUPTED", "UNIT_SPELLCAST_FAILED", "UNIT_SPELLCAST_STOP" }) do
+    events:RegisterUnitEvent(event, "player")
+  end
+  events:RegisterUnitEvent("UNIT_SPELLCAST_CHANNEL_START", "player")
+  events:SetScript("OnEvent", function(_, event, unit, guid, spell)
+    local p = ct.craftProgress
+    if not p or p.paused then return end
+    if event == "UNIT_SPELLCAST_CHANNEL_START" or (issecretvalue and issecretvalue(spell)) or spell ~= p.spell then
+      if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_CHANNEL_START" then pause(p) end
+      return
+    end
+    if event == "UNIT_SPELLCAST_STOP" then
+      -- STOP can arrive just before or after SUCCEEDED. Never end a batch
+      -- for a completed cast or for a repeat that has already started.
+      local start, completed = p.startTime, p.casts
+      if start then
+        C_Timer.After(0.1, function()
+          if ct.craftProgress ~= p or p.paused or p.casts ~= completed or p.startTime ~= start then return end
+          if not readCast(p) then pause(p) end
+        end)
+      end
+      return
+    end
+    p.lastSeen, p.missingSince = GetTime(), nil
+    if event == "UNIT_SPELLCAST_START" or event == "UNIT_SPELLCAST_DELAYED" then
+      readCast(p)
+      return
+    end
+    p.startTime = nil
+    if event ~= "UNIT_SPELLCAST_SUCCEEDED" then pause(p); return end
+    p.casts = p.casts + 1
+    if p.casts >= p.requested then
+      ct.craftProgress = nil
+      ct.settleTill = GetTime() + 0.5   -- the bags follow the last cast a moment later
+    end
+    ct.refreshActions()
+  end)
+end
+
+-- Prepare on press, submit on release. Never craft from a deferred callback.
+local function prepareProfession(rec)
+  local api = C_TradeSkillUI
+  if not (api and api.GetRecipeInfo and api.CraftRecipe and api.OpenTradeSkill) then return true end
+  local base = api.GetBaseProfessionInfo and api.GetBaseProfessionInfo()
+  if not M.CraftForeignWindow() and base and base.professionID == rec.prof then return true end
+
+  local wasShown = ProfessionsFrame and ProfessionsFrame:IsShown()
+  if not api.OpenTradeSkill(rec.prof) then
+    M.Print("Couldn't activate " .. M.ProfName(rec.prof) .. " on this character.")
+    return false
+  end
+  if not wasShown then
+    ct.hideCraftDialog(rec.prof)
+    local function raiseMidas()
+      if M.frame and M.frame:IsShown() then M.frame:Raise() end
+    end
+    raiseMidas()
+    C_Timer.After(0, raiseMidas)
+  end
+  return true
+end
+
+local function craftBatch(node, runs, source)
+  local rec = node.rec
+  local api = C_TradeSkillUI
+  local hint = "Open " .. M.ProfName(rec.prof) .. " on a character who knows this recipe, then click Craft again."
+  if api and api.GetRecipeInfo and api.CraftRecipe then
+    if M.CraftForeignWindow() then return M.Print(hint) end
+    local base = api.GetBaseProfessionInfo and api.GetBaseProfessionInfo()
+    -- Never queue the craft on a timer: it must run on a hardware click.
+    local info = api.GetRecipeInfo(rec.spell)
+    if not info or (api.GetBaseProfessionInfo and (not base or base.professionID ~= rec.prof))
+        or (api.IsDataSourceChanging and api.IsDataSourceChanging())
+        or (api.IsTradeSkillReady and not api.IsTradeSkillReady()) then
+      return M.Print(M.ProfName(rec.prof) .. " recipe not ready. Click Craft again once it loads.")
+    end
+    if not info.learned then return M.Print("This character hasn't learned " .. nameOf(rec.item) .. ".") end
+    if info.numAvailable and info.numAvailable < runs then
+      return M.Print("Materials available for " .. info.numAvailable .. " of " .. runs .. " crafts. Check your bags and try again.")
+    end
+    -- Tracking refreshes every row and disables the clicked button. Submit
+    -- directly from the release before changing button state or starting timers.
+    api.CraftRecipe(rec.spell, runs)
+    if M.MODERN_AH then ct.trackBatch(node, runs, source) end
+    return
+  end
+  -- Classic uses an index that changes when the profession list is filtered.
+  if DoTradeSkill and GetNumTradeSkills and GetTradeSkillRecipeLink and not M.CraftForeignWindow() then
+    for i = 1, GetNumTradeSkills() do
+      local _, kind, available = GetTradeSkillInfo(i)
+      local link = kind ~= "header" and GetTradeSkillRecipeLink(i)
+      if link and tonumber(link:match("enchant:(%d+)")) == rec.spell then
+        if available and available < runs then
+          return M.Print("Materials available for " .. available .. " of " .. runs .. " crafts. Check your bags and try again.")
+        end
+        DoTradeSkill(i, runs)
+        return
+      end
+    end
+  end
+  M.Print(hint)
+end
+
+-- /stopcasting needs a secure hardware click. Keep one independent button
+-- over the hovered cancel or replacement action so the table stays unprotected.
+local switchButton
+local function releaseSwitch(b)
+  b.row, b.path, b.batch, b.request = nil, nil, nil, nil
+  if InCombatLockdown() then return end
+  b:SetAttribute("type1", nil)
+  b:Hide()
+end
+
+local function canInterrupt(row, batch)
+  return batch and batch == ct.craftProgress and not batch.paused and
+    (row.craft.batch == batch or (row.action and row.runs > 0 and row.action.rec.spell ~= batch.spell))
+end
+
+function ct.offerSwitch(row)
+  local p = ct.craftProgress
+  if not canInterrupt(row, p) or InCombatLockdown() then return end
+  local source = row.craft
+  if not switchButton then
+    local b = CreateFrame("Button", nil, UIParent, "SecureActionButtonTemplate")
+    switchButton = b
+    b:RegisterForClicks("LeftButtonDown", "LeftButtonUp")
+    b:SetAttribute("useOnKeyDown", true)
+    b:SetAttribute("macrotext1", "/stopcasting [nocombat]")
+    b:SetFrameStrata("DIALOG")
+    RegisterStateDriver(b, "visibility", "[combat] hide")
+    b:SetScript("OnHide", function(self)
+      self.row, self.path, self.batch, self.request = nil, nil, nil, nil
+    end)
+    b:SetScript("OnLeave", function(self)
+      releaseSwitch(self)
+    end)
+    b:SetScript("OnUpdate", function(self)
+      if InCombatLockdown() then return end
+      local r = self.row
+      if not r or not r.node or not r.craft:IsVisible() or not r.craft:IsMouseOver() or
+         r.node.path ~= self.path or (self.request and not IsMouseButtonDown("LeftButton")) or
+         (not self.request and not canInterrupt(r, self.batch)) then
+        releaseSwitch(self)
+      end
+    end)
+    b:SetScript("PreClick", function(self, _, down)
+      if InCombatLockdown() then return end
+      self:SetAttribute("type1", nil)
+      if not down then return end
+      self.request = nil
+      local r, batch = self.row, self.batch
+      if not r or not r.node or r.node.path ~= self.path or not canInterrupt(r, batch) then return end
+      self.request = { cancel = r.craft.batch == batch, step = r.action, runs = r.runs,
+                       path = r.node.path }
+      self:SetAttribute("type1", "macro")
+      if C_TradeSkillUI.StopRecipeRepeat then C_TradeSkillUI.StopRecipeRepeat() end
+    end)
+    b:SetScript("PostClick", function(self, _, down)
+      if InCombatLockdown() then return end
+      local request, r = self.request, self.row
+      if down then
+        self:SetAttribute("type1", nil)
+        if not request or not self.batch or self.batch ~= ct.craftProgress then
+          releaseSwitch(self)
+          return
+        end
+        -- The secure stop runs on press. Retire the old batch immediately,
+        -- even when the pointer leaves and the release never reaches us.
+        self.batch.paused = true
+        if request.cancel then releaseSwitch(self) end
+        ct.refreshActions()
+        if not request.cancel and not prepareProfession(request.step.rec) then releaseSwitch(self) end
+        return
+      end
+      if not request or not self.batch or self.batch ~= ct.craftProgress then
+        releaseSwitch(self)
+        return
+      end
+      releaseSwitch(self)
+      if not r or not r.node or r.node.path ~= request.path or not r.craft:IsVisible() then return end
+      -- The interrupt may already have turned Craft back into Prep. Honor
+      -- the recipe the player pressed, subject to craftBatch's availability check.
+      craftBatch(request.step, request.runs, request.path)
+    end)
+  end
+  local b = switchButton
+  b.row, b.path, b.batch, b.request = row, row.node.path, p, nil
+  local scale = source:GetEffectiveScale() / UIParent:GetEffectiveScale()
+  b:ClearAllPoints()
+  b:SetPoint("BOTTOMLEFT", UIParent, "BOTTOMLEFT", source:GetLeft() * scale, source:GetBottom() * scale)
+  b:SetSize(source:GetWidth() * scale, source:GetHeight() * scale)
+  b:Show()
+end
+
+function ct.addCraftButton(r)
+  r.craft = T.Button(r, "", TBL_CRAFT_W, 21)
+  local fill = r.craft:CreateTexture(nil, "ARTWORK")
+  fill:SetPoint("TOPLEFT", 1, -1)
+  fill:SetPoint("BOTTOMLEFT", 1, 1)
+  fill:SetColorTexture(C.blue[1], C.blue[2], C.blue[3], 0.56)
+  fill:Hide()
+  r.craft.fill = fill
+  r.craft.text:SetShadowColor(0, 0, 0, 1)
+  r.craft.text:SetShadowOffset(1, -1)
+  r.craft:RegisterForClicks("LeftButtonDown", "LeftButtonUp")
+  r.craft:SetScript("OnClick", function(self, _, down)
+    if InCombatLockdown() then
+      self.request = nil
+      if down then M.Print("Crafting has to wait until you are out of combat.") end
+      return
+    end
+    if down then
+      self.request = nil
+      if ct.settleTill and GetTime() < ct.settleTill then return end
+      local rec, runs = r.action and r.action.rec, r.runs
+      if rec and runs and runs > 0 and prepareProfession(rec) then
+        self.request = { spell = rec.spell, runs = runs, path = r.node.path }
+      end
+      return
+    end
+    -- Profession events can redraw the table and recycle this row mid-click.
+    local request, rec = self.request, r.action and r.action.rec
+    self.request = nil
+    if request and rec and r.node.path == request.path and rec.spell == request.spell and r.runs == request.runs then
+      craftBatch(r.action, request.runs, request.path)
+    end
+  end)
+  -- only the modern client reports the batch, so only there a click cancels it
+  r.craftTip = { "", "Click to start them." .. (M.MODERN_AH and " Click again to cancel." or ""),
+    r.isTopCraft and "Never more than set in the How many box of an item's page. Prep crafts a missing ingredient first; click again when it is done to start the next step."
+    or "Never more than the items set in the footer box need." }
+  if T.HelpTip then T.HelpTip(r.craft, "Craft this step", r.craftTip, "ANCHOR_TOP") end
+  r.craft:HookScript("OnEnter", function() ct.offerSwitch(r) end)
+end
+
 local function tblRow(i)
   local r = ct.tblRowsF[i]
   if r then r:Show(); return r end
@@ -2104,9 +2684,15 @@ local function tblRow(i)
   r.ic = r:CreateTexture(nil, "ARTWORK"); r.ic:SetSize(18, 18); r.ic:SetTexCoord(0.07, 0.93, 0.07, 0.93)
   r.name = T.Text(r, T.SIZE.small, "text", T.FONT_MED); r.name:SetJustifyH("LEFT")
   r.qty = T.Text(r, T.SIZE.tiny, "muted", T.FONT_MED); r.qty:SetJustifyH("LEFT")
+  ct.addCraftButton(r)
   r.cells = {}
   for _, c in ipairs(TBL_COLS) do
-    if c.key ~= "choice" then
+    if c.stock then
+      local label = T.Text(r, T.SIZE.small, "sub", T.FONT_MED)
+      label:SetWidth(c.w); label:SetJustifyH("RIGHT")
+      r[c.key] = label
+    end
+    if not c.stock and c.key ~= "choice" and c.key ~= "craft" then
       local a = T.Text(r, T.SIZE.small, nil, T.FONT_MED)
       local b = T.Text(r, T.SIZE.tiny, nil, T.FONT_MED)
       a:SetWidth(c.w); a:SetJustifyH("RIGHT"); b:SetWidth(c.w); b:SetJustifyH("RIGHT")
@@ -2163,13 +2749,39 @@ local function signedPair(cell, n, f, units)
   end
 end
 
+local function fillStock(r)
+  local id = r.node.id
+  local count = C_Item and C_Item.GetItemCount or GetItemCount
+  local chars = M.db and M.db.chars
+  local char = chars and M.CharKey and chars[M.CharKey()]
+  local bank = char and char.bankTs and char.bank
+  r.bags:SetText((r.compact and "Bags " or "") .. (count and count(id) or "-"))
+  r.bank:SetText((r.compact and "Bank " or "") .. (bank and (bank[id] or 0) or "-"))
+end
+
 -- one row: a step of the chain for `q` items of the root
 local function fillTblRow(r, nd, q, x, itemW)
   r.node = nd
+  r.compact = x.compact
+  local craftX = x.craft or x.choice + TBL_CHOICE_W - TBL_CRAFT_W
+  for _, key in ipairs({ "bags", "bank" }) do
+    local label = r[key]
+    label:SetWidth(r.compact and 94 or 44)
+    label:ClearAllPoints()
+    label:SetPoint("TOPLEFT", r, "TOPLEFT", x[key] or craftX - (key == "bags" and 204 or 102), r.compact and -33 or -8)
+    label:SetShown(x.on[key] == true)
+  end
+  fillStock(r)
+  r.runs, r.action = nil, nil
+  r.craft:SetShown(not not nd.canCraft)
+  if nd.canCraft then
+    r.craft:ClearAllPoints(); r.craft:SetPoint("TOPLEFT", r, "TOPLEFT", craftX, r.compact and -28 or -4)
+    ct.updateRunLabel(r)
+  end
   local units = (nd.need or 1) * q
   if not nd.root then units = units / rootYield() end   -- `need` is per craft, q counts items
   local indent = 4 + min(nd.depth or 0, 6) * 10
-  r.ic:ClearAllPoints(); r.ic:SetPoint("LEFT", r, "LEFT", indent, 0)
+  r.ic:ClearAllPoints(); r.ic:SetPoint("LEFT", r, "LEFT", indent, r.compact and COMPACT_H / 2 or 0)
   r.ic:SetTexture(iconOf(nd.id))
   -- the name on top, the amount on a small line of its own below it: a long
   -- name never hides the amount, and the name keeps the whole step column
@@ -2217,8 +2829,8 @@ local function fillTblRow(r, nd, q, x, itemW)
   r.canMake = nd.craftable and true or false
   r.canBuy = by ~= nil
   r.how = how
-  r.seg.frame:ClearAllPoints(); r.seg.frame:SetPoint("LEFT", r, "LEFT", x.choice + 2, 0)
-  r.none:ClearAllPoints(); r.none:SetPoint("LEFT", r, "LEFT", x.choice, 0); r.none:SetWidth(TBL_COLS[5].w)
+  r.seg.frame:ClearAllPoints(); r.seg.frame:SetPoint("LEFT", r, "LEFT", x.choice + 2, r.compact and COMPACT_H / 2 or 0)
+  r.none:ClearAllPoints(); r.none:SetPoint("LEFT", r, "LEFT", x.choice, r.compact and COMPACT_H / 2 or 0); r.none:SetWidth(TBL_CHOICE_W)
   if nd.root or not (r.canMake and r.canBuy) then
     r.seg.frame:Hide()
     r.none:SetText(nd.root and "" or (r.canMake and "make only" or "buy only"))
@@ -2291,7 +2903,7 @@ local function fillTblSum(x, itemW)
     end
   end
   local nF = choicesOnRoute(cc)
-  s.choice:ClearAllPoints(); s.choice:SetPoint("LEFT", s, "LEFT", x.choice, 0); s.choice:SetWidth(TBL_COLS[5].w)
+  s.choice:ClearAllPoints(); s.choice:SetPoint("LEFT", s, "LEFT", x.choice, 0); s.choice:SetWidth(TBL_CHOICE_W)
   s.choice:SetText((nF > 0) and (ACCH .. nF .. " set by you|r") or "cheapest way")
 end
 
@@ -2300,7 +2912,9 @@ local function placeTblHeads(x, itemW)
   hd.item:SetWidth(itemW - 8)
   for _, c in ipairs(TBL_COLS) do
     local h = hd[c.key]
-    h:ClearAllPoints(); h:SetPoint("TOPLEFT", ct.tbl, "TOPLEFT", x[c.key], -4)
+    h:SetShown(x[c.key] ~= nil)
+    h:ClearAllPoints()
+    if x[c.key] then h:SetPoint("TOPLEFT", ct.tbl, "TOPLEFT", x[c.key], -4) end
   end
 end
 
@@ -2312,24 +2926,34 @@ local function drawTable()
   ct.cc = cc
   ct.kset = knownSet()
   local rows = {}
-  local function walk(nd)
-    rows[#rows + 1] = nd
-    for _, c in ipairs(nd.children or {}) do walk(c) end
-  end
-  walk(root)
+  local on = {}
+  for _, c in ipairs(TBL_COLS) do on[c.key] = tblColOn(c) end
+  if on.craft then ct.selfKnown = ct.readSelf() end
+  collectRows(root, rows, on.craft)
   ct.tblRows = rows
+  if on.craft then ct.planTable() end
   -- columns from the right edge, the item takes what is left
   local inner = W - BAR - 6
-  local x, right = {}, inner
+  -- The optional columns go on a second line below the prices when they would
+  -- leave too little room for the item name.
+  local required, extra = 120, false
+  for _, c in ipairs(TBL_COLS) do
+    if on[c.key] then required = required + c.w + TBL_GAP; extra = extra or c.opt end
+  end
+  local compact = (extra and inner < required) or false
+  local stride = TBL_ROWH + (compact and COMPACT_H or 0)
+  local x, right = { on = on, compact = compact }, inner
   for i = #TBL_COLS, 1, -1 do
     local c = TBL_COLS[i]
-    right = right - c.w
-    x[c.key] = right
-    right = right - TBL_GAP
+    if on[c.key] and not (compact and c.opt) then
+      right = right - c.w
+      x[c.key] = right
+      right = right - TBL_GAP
+    end
   end
   local itemW = max(120, right)
   placeTblHeads(x, itemW)
-  local fit = max(1, floor((H - TBL_HEAD - 4) / TBL_ROWH))
+  local fit = max(1, floor((H - TBL_HEAD - 4) / stride))
   ct.tblFit = fit
   ct.tblOff = max(0, min(ct.tblOff or 0, tblMax()))
   for _, r in ipairs(ct.tblRowsF) do r:Hide() end
@@ -2344,8 +2968,9 @@ local function drawTable()
       break
     end
     local r = tblRow(i)
+    r:SetHeight(stride - 2)
     r:ClearAllPoints()
-    r:SetPoint("TOPLEFT", ct.tbl, "TOPLEFT", 0, -TBL_HEAD - (i - 1) * TBL_ROWH)
+    r:SetPoint("TOPLEFT", ct.tbl, "TOPLEFT", 0, -TBL_HEAD - (i - 1) * stride)
     r:SetPoint("RIGHT", ct.tbl, "RIGHT", -(BAR + 4), 0)
     fillTblRow(r, nd, q, x, itemW)
   end
@@ -2358,7 +2983,7 @@ local function drawTable()
   local s = ct.tblSum
   s:ClearAllPoints()
   if sumSlot and cc then
-    s:SetPoint("TOPLEFT", ct.tbl, "TOPLEFT", 0, -TBL_HEAD - (sumSlot - 1) * TBL_ROWH - 2)
+    s:SetPoint("TOPLEFT", ct.tbl, "TOPLEFT", 0, -TBL_HEAD - (sumSlot - 1) * stride - 2)
     s:SetPoint("RIGHT", ct.tbl, "RIGHT", -(BAR + 4), 0)
     s:Show()
   else
@@ -2381,6 +3006,20 @@ local function buildTable(field)
   t:SetScript("OnMouseWheel", function(_, d) tblScroll((ct.tblOff or 0) - d * 3) end)
   t:Hide()
   ct.tbl, ct.tblRowsF = t, {}
+  local function refreshStock()
+    ct.refreshActions()
+    if not t:IsVisible() then return end
+    for _, row in ipairs(ct.tblRowsF) do
+      if row:IsShown() and row.node then
+        fillStock(row)
+      end
+    end
+  end
+  t:RegisterEvent("BAG_UPDATE_DELAYED")
+  t:SetScript("OnEvent", refreshStock)
+  M.On("DATA_CHANGED", function(scope)
+    if scope == "inventory" then refreshStock() end
+  end)
   local hd = {}
   hd.item = T.Text(t, T.SIZE.tiny, "muted", T.FONT_SEMI)
   hd.item:SetPoint("TOPLEFT", 8, -8); hd.item:SetJustifyH("LEFT"); hd.item:SetText("STEP  \194\183  NEEDED")
@@ -2389,7 +3028,7 @@ local function buildTable(field)
     h:SetSize(c.w, 16)
     h.fs = T.Text(h, T.SIZE.tiny, "muted", T.FONT_SEMI)
     h.fs:SetPoint("TOPLEFT", 0, -4); h.fs:SetWidth(c.w)
-    h.fs:SetJustifyH((c.key == "choice") and "CENTER" or "RIGHT"); h.fs:SetText(c.head)
+    h.fs:SetJustifyH((c.key == "choice" or c.key == "craft") and "CENTER" or "RIGHT"); h.fs:SetText(c.head)
     if T.FitLabel then T.FitLabel(h.fs, c.w) end
     if T.HelpTip then
       local lines = { c.tip[2] }
@@ -2413,7 +3052,7 @@ local function buildTable(field)
   s.sub = T.Text(s, T.SIZE.tiny, "muted", T.FONT_MED); s.sub:SetPoint("TOPLEFT", 8, -17); s.sub:SetJustifyH("LEFT")
   s.cells = {}
   for _, c in ipairs(TBL_COLS) do
-    if c.key ~= "choice" then
+    if not c.stock and c.key ~= "choice" and c.key ~= "craft" then
       local a = T.Text(s, T.SIZE.small, nil, T.FONT_SEMI)
       local b = T.Text(s, T.SIZE.tiny, nil, T.FONT_MED)
       a:SetWidth(c.w); a:SetJustifyH("RIGHT"); b:SetWidth(c.w); b:SetJustifyH("RIGHT")
@@ -2450,11 +3089,62 @@ ct.headRoom = function()
   if FW <= 0 or not ct.viewSeg then return nil end
   local right = BAR + 10 + (ct.viewSeg.frame:GetWidth() or 0) + 8
   if ct.view == "table" then
+    if ct.tblColBtn then right = right + (ct.tblColBtn:GetWidth() or 0) + 8 end
     if ct.resetBtn and ct.resetBtn:IsShown() then right = right + (ct.resetBtn:GetWidth() or 0) + 8 end
   else
     right = right + 130 + 8                         -- the zoom box
   end
   return FW - TILE_X - right
+end
+
+-- "Columns" next to the switch: the optional columns of the table
+local function buildTblCols(field)
+  local btn = T.Button(field, "Columns", 76, 20)
+  btn:SetPoint("RIGHT", ct.viewSeg.frame, "LEFT", -8, 0)
+  btn:SetFrameLevel(ct.canvas:GetFrameLevel() + 22)
+  local pop = T.Surface(field, "bg1", "borderlt")
+  pop:SetFrameStrata("DIALOG")
+  pop:SetPoint("TOPRIGHT", btn, "BOTTOMRIGHT", 0, -4)
+  pop:SetWidth(190)
+  -- the list takes the mouse itself: no tooltip, click or wheel reaches the rows below
+  pop:EnableMouse(true)
+  pop:EnableMouseWheel(true)
+  pop:SetScript("OnMouseWheel", function() end)
+  local head = T.Text(pop, T.SIZE.tiny, "muted", T.FONT_SEMI)
+  head:SetPoint("TOPLEFT", 10, -8); head:SetText("MORE COLUMNS")
+  pop.boxes = {}
+  local n = 0
+  for _, c in ipairs(TBL_COLS) do
+    if c.opt then
+      local cb = T.Checkbox(pop, c.tip[1], function(on)
+        setTblColOn(c, on)
+        ct.redrawTable()
+      end)
+      cb:SetPoint("TOPLEFT", 10, -22 - n * 20)
+      pop.boxes[c.key] = cb
+      n = n + 1
+    end
+  end
+  pop:SetHeight(22 + n * 20 + 8)
+  pop:Hide()
+  btn:SetScript("OnClick", function()
+    if pop:IsShown() then pop:Hide(); return end
+    for _, c in ipairs(TBL_COLS) do
+      if c.opt then pop.boxes[c.key]:SetChecked(tblColOn(c)) end
+    end
+    pop:Show()
+  end)
+  -- a click anywhere else closes the list
+  local ev = CreateFrame("Frame")
+  if M.SafeRegister and M.SafeRegister(ev, "GLOBAL_MOUSE_DOWN") then
+    ev:SetScript("OnEvent", function()
+      if pop:IsShown() and not pop:IsMouseOver() and not btn:IsMouseOver() then pop:Hide() end
+    end)
+  end
+  if T.HelpTip then
+    T.HelpTip(btn, "Columns", { "Adds what your bags and bank hold of each step, and a button that crafts it." }, "ANCHOR_BOTTOMRIGHT")
+  end
+  ct.tblColBtn, ct.tblColPop = btn, pop
 end
 
 -- Tree or Table: what the field shows; the switch sits in its top right corner
@@ -2470,6 +3160,8 @@ local function applyView()
   ct.viewSeg.frame:ClearAllPoints()
   ct.viewSeg.frame:SetPoint("TOPRIGHT", ct.field, "TOPRIGHT", -(BAR + 10) - (tbl and 0 or (130 + 8)), -TILE_Y - 2)
   ct.resetBtn:SetShown(tbl and forceOf(ct.id) ~= nil)
+  ct.tblColBtn:SetShown(tbl)
+  if not tbl then ct.tblColPop:Hide() end
 end
 
 local function setView(key)
@@ -2633,6 +3325,9 @@ function M.BuildCrafting(panel)
 
   -- start view: the best crafts at current prices
   ct.top = CreateFrame("Frame", nil, panel)
+  -- a hidden profession window comes back with the end of the visit to this
+  -- tab, not between Top crafts and an item's page
+  panel:HookScript("OnHide", M.RestoreCraftDialog)
   ct.top:SetPoint("TOPLEFT", 0, -TOP_H); ct.top:SetPoint("BOTTOMRIGHT", 0, 0)
   -- column headers: a click sorts by the column, the tooltip explains it
   ct.topHeads = {}
@@ -2838,8 +3533,9 @@ function M.BuildCrafting(panel)
   ct.view = (cfg and cfg.craftView == "table") and "table" or "tree"
   ct.viewSeg = T.Segment(ct.field, { { key = "tree", label = "Tree" }, { key = "table", label = "Table" } }, setView)
   ct.viewSeg.frame:SetFrameLevel(ct.canvas:GetFrameLevel() + 22)       -- above the heading
+  buildTblCols(ct.field)
   local reset = T.Button(ct.field, "Reset choices", 104, 20)
-  reset:SetPoint("RIGHT", ct.viewSeg.frame, "LEFT", -8, 0)
+  reset:SetPoint("RIGHT", ct.tblColBtn, "LEFT", -8, 0)
   reset:SetFrameLevel(ct.canvas:GetFrameLevel() + 22)
   reset:SetScript("OnClick", function()
     local all = M.db.config.craftForce

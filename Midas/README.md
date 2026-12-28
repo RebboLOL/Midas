@@ -552,6 +552,11 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   *Crafting (beta)*) turns all of it off: the tree, the Crafted price and line in Charts, the tooltip craft
   lines and the *Craft tree* links. The recipes your characters know keep being recorded meanwhile.
 
+**Craft from the tab:** the **Columns** list of an item's table and of Top crafts adds a **Craft** button (off by
+default). It makes a step from the materials in your bags, never more than the number in the footer box asks
+for; in Top crafts it makes a missing ingredient first (*Prep*). On WoW Forever it shows the progress of the batch,
+and Settings > Features can keep the game's profession window out of sight.
+
 ## Live Snipe (WoW Forever, switched off by default)
 Live Snipe is a module that ships with Midas in a folder of its own (`Midas_Snipe`). It stays off until
 you switch it on: **Settings > Live Snipe**, the **Switch on** button of the Live Snipe tab or
