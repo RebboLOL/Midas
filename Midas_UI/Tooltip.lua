@@ -267,12 +267,42 @@ local function stackCount(tooltip, itemID)
   return nil
 end
 
+-- Gear with a random suffix: the archive key of the piece the tooltip shows.
+-- link = its item link, when the client gives one; inside the Midas window the
+-- row knows its key itself (Kit.lua ShowItemTip). Second value true = the piece
+-- carries a suffix nobody has a price for yet, so the plain row stands in.
+local function tipKeyOf(tooltip, itemID, link)
+  local plain = tostring(itemID)
+  if not M.db or not M.GearLinkKey then return plain, false end
+  local key
+  local owner = tooltip and tooltip.GetOwner and tooltip:GetOwner()
+  if M.tipItemKey and M.frame and owner == M.frame and M.BaseID(M.tipItemKey) == itemID then
+    key = M.tipItemKey
+  else
+    if link == nil and tooltip and tooltip.GetItem then link = select(2, tooltip:GetItem()) end
+    if issecretvalue and issecretvalue(link) then link = nil end   -- modern client: restricted in combat
+    key = M.GearLinkKey(link)
+  end
+  if not key or key == plain then return plain, false end
+  if M.GetSeries(key) then return key, false end
+  return plain, true
+end
+
+-- behind the name of what the plain row of such an item holds: the cheapest
+-- auction of any variant (Data.lua M.GearAnyKey), as on the Charts tab
+local ANY = "(any suffix)"
+local function anySuffix(key, unknown)
+  return unknown or (M.GearAnyKey and M.IsGearItem and M.GearAnyKey(key)) or false
+end
+
 -- all Midas lines of one item, in order (empty = nothing to show)
-local function buildLines(itemID, mode, stackN, bags)
+-- key, unknown: tipKeyOf
+local function buildLines(itemID, mode, stackN, bags, key, unknown)
   local tooltip = setmetatable({}, Rec)
   local craftMode = (mode == "reduced") and "reduced" or "full"
-  local series = M.GetSeries(tostring(itemID))
-  local m = series and M.Metrics(series, tostring(itemID))
+  local series = M.GetSeries(key)
+  local m = series and M.Metrics(series, key)
+  local title = "|cffE8B44AMidas|r"
   if not m or not m.fair or m.fair <= 0 then
     -- no market data: a craftable or disenchantable item still gets its lines
     local had = M.CraftTipLines and M.CraftTipLines(tooltip, itemID, craftMode, true)
@@ -301,6 +331,7 @@ local function buildLines(itemID, mode, stackN, bags)
     return tooltip
   end
 
+  if anySuffix(key, unknown) then title = title .. "  |cff8C8A82" .. ANY .. "|r" end
   local cur = m.cur
   local notListed = M.NotListed(m)
   -- units in the AH at the newest scan: the daily row keeps the day's PEAK, so
@@ -308,10 +339,10 @@ local function buildLines(itemID, mode, stackN, bags)
   -- the newest scan did not see the item
   local curQty = (series[m.lastDay] and series[m.lastDay].qty) or 0
   local st
-  if M.IntraList then st = M.IntraList(tostring(itemID))
+  if M.IntraList then st = M.IntraList(key)
   else
     local ist = M.db.intra and M.db.intra[M.RealmKey()]
-    st = ist and ist[tostring(itemID)]
+    st = ist and ist[key]
   end
   local lp = st and st[#st]
   if lp and math.floor((lp.ts - M.C.SCAN_DAY_0) / 86400) == m.lastDay then curQty = lp.qty or 0 end
@@ -333,7 +364,9 @@ local function buildLines(itemID, mode, stackN, bags)
   local curTxt = "Current  " .. M.MoneyTip(cur)
   if notListed then
     sig = "last seen " .. M.DayLabel(M.SeenDay(m))
-    curTxt = "Not listed  \194\183  last " .. M.MoneyTip(cur)
+    -- the newest scan did not read the variants: no word on whether it is listed
+    if M.VariantUnread and M.VariantUnread(key) then curTxt = "Last price  " .. M.MoneyTip(cur)
+    else curTxt = "Not listed  \194\183  last " .. M.MoneyTip(cur) end
   end
   local liqTxt = m.liqLabel or ""
   if m.speed then liqTxt = string.format("~%.1f/day \194\183 %s", m.speed, m.liqLabel or "") end
@@ -348,8 +381,8 @@ local function buildLines(itemID, mode, stackN, bags)
   local function done()
     if #tooltip == 0 then return head end
     head:AddLine(" ")
-    if M.TipLineOn("price") then head:AddDoubleLine("|cffE8B44AMidas|r", sig, 0.91, 0.70, 0.29, r, g, b)
-    else head:AddLine("|cffE8B44AMidas|r", 0.91, 0.70, 0.29) end
+    if M.TipLineOn("price") then head:AddDoubleLine(title, sig, 0.91, 0.70, 0.29, r, g, b)
+    else head:AddLine(title, 0.91, 0.70, 0.29) end
     for i = 1, #tooltip do head[#head + 1] = tooltip[i] end
     return head
   end
@@ -381,7 +414,8 @@ local function buildLines(itemID, mode, stackN, bags)
     tooltip:AddDoubleLine("In AH now:  " .. curQty, "Avg in AH:  " .. avgQty, 0.78, 0.76, 0.70, 0.78, 0.76, 0.70)
   end
   -- supply ladder of the newest scan: how much sits within 10% of the floor
-  local dp = M.TipLineOn("supply") and M.GetDepth and M.GetDepth(itemID)
+  -- (kept per item id: not for one variant)
+  local dp = M.TipLineOn("supply") and key == tostring(itemID) and M.GetDepth and M.GetDepth(itemID)
   -- (left out once a live price moved the floor away from that scan's ladder)
   if dp and dp.levels[1] and (time() - (dp.ts or 0)) < 86400
      and not (m.liveTs and dp.levels[1].price ~= cur) then
@@ -416,17 +450,19 @@ local function buildLines(itemID, mode, stackN, bags)
 end
 
 -- the two lines of "Without the key" (empty = neither price is known)
-local function buildShort(itemID)
+local function buildShort(itemID, key, unknown)
   local tooltip = setmetatable({}, Rec)
-  local series = M.GetSeries(tostring(itemID))
-  local m = series and M.Metrics(series, tostring(itemID))
+  local series = M.GetSeries(key)
+  local m = series and M.Metrics(series, key)
   local cur = m and m.cur
   local sell = select(11, M.GetItemInfo(itemID))
   local rows = {}
   if type(cur) == "number" and cur > 0 then
     local txt = M.MoneyTip(cur)
-    if M.NotListed(m) then txt = "not listed  \194\183  last " .. txt end
-    rows[#rows + 1] = { "AH price", txt }
+    if M.NotListed(m) then
+      txt = (M.VariantUnread and M.VariantUnread(key) and "last " or "not listed  \194\183  last ") .. txt
+    end
+    rows[#rows + 1] = { anySuffix(key, unknown) and ("AH price " .. ANY) or "AH price", txt }
   end
   if type(sell) == "number" and sell > 0 then rows[#rows + 1] = { "Vendor price", M.MoneyTip(sell) } end
   for i, row in ipairs(rows) do
@@ -445,7 +481,7 @@ local last = {}
 -- the hover tooltip carries the two short lines, not the full set
 local shortOn = false
 
-local function annotate(tooltip, itemID)
+local function annotate(tooltip, itemID, key, unknown)
   if not itemID or not M.db then return end
   -- Settings > Item tooltip: "full" (default) / "reduced" / "off"
   local cfg = M.db.config
@@ -469,21 +505,21 @@ local function annotate(tooltip, itemID)
   local vendor = cfg and cfg.tooltipVendor
   local deRes = cfg and (tostring(cfg.tooltipDE) .. ":" .. tostring(cfg.deBonus))
   local memo = M._mCache and M._mCache.items
-  local hit = memo and memo[tostring(itemID)]
+  local hit = memo and memo[key]
   local stackN, bags
   if not short then stackN, bags = stackCount(tooltip, itemID) end
-  local sig = (short and "short:" or "") .. lineSig() .. ":" .. tostring(stackN) .. (bags and "b" or "") .. ":" .. tostring(cfg and cfg.tooltipTSM)
-  if not (last.lines and last.id == itemID and last.mode == sig and last.gen == gen
+  local sig = (short and "short:" or "") .. lineSig() .. ":" .. tostring(stackN) .. (bags and "b" or "") .. ":" .. tostring(cfg and cfg.tooltipTSM) .. (unknown and ":any" or "")
+  if not (last.lines and last.id == key and last.mode == sig and last.gen == gen
           and last.craft == craft and last.coins == coins and last.vendor == vendor and last.deRes == deRes and last.hit == hit
           and now - last.t < LINES_TTL) then
-    last.lines = short and buildShort(itemID) or buildLines(itemID, mode, stackN, bags)
+    last.lines = short and buildShort(itemID, key, unknown) or buildLines(itemID, mode, stackN, bags, key, unknown)
     if P then P.build = P.build + 1 end
     -- read after the build: that is the metrics entry these lines came from
     memo = M._mCache and M._mCache.items
-    last.id, last.mode, last.gen, last.craft, last.coins, last.t = itemID, sig, gen, craft, coins, now
+    last.id, last.mode, last.gen, last.craft, last.coins, last.t = key, sig, gen, craft, coins, now
     last.vendor = vendor
     last.deRes = deRes
-    last.hit = memo and memo[tostring(itemID)]
+    last.hit = memo and memo[key]
   end
   if tooltip == GameTooltip then shortOn = short and #last.lines > 0 end
   if #last.lines == 0 then return end
@@ -672,6 +708,7 @@ end
 local function tipShown() return GameTooltip:IsShown() and true or false end
 local function followDraw() showChart(GameTooltip, follow.id, true) end
 
+-- itemID here and in showChart: an item id or the archive key of a gear variant
 local function startFollow(itemID)
   if not follow then
     follow = CreateFrame("Frame")
@@ -719,6 +756,13 @@ end
 -- has rested on an item for SWEEP_REST seconds.
 local SWEEP_GAP, SWEEP_REST = 0.30, 0.15
 
+-- days with a price, counted up to 2 (a chart needs two)
+local function chartDays(key)
+  local series, days = M.GetSeries(key), 0
+  if series then for _ in pairs(series) do days = days + 1; if days >= 2 then break end end end
+  return days
+end
+
 -- placed = the follower's call (tooltip skin loaded), see startFollow
 showChart = function(tooltip, itemID, placed)
   if tooltip ~= GameTooltip or not M.db then return end
@@ -731,10 +775,11 @@ showChart = function(tooltip, itemID, placed)
   local owner = tooltip.GetOwner and tooltip:GetOwner()
   if owner and M.frame and owner == M.frame and not M.tipFull then hidePanel() return end
   local key = tostring(itemID)
-  local series = M.GetSeries(key)
-  local days = 0
-  if series then for _ in pairs(series) do days = days + 1; if days >= 2 then break end end end
-  if days < 2 then hidePanel() return end
+  if chartDays(key) < 2 then
+    -- a variant with its last price only: the chart of the item, named as such
+    key = M.BaseID and tostring(M.BaseID(key)) or key
+    if key == tostring(itemID) or chartDays(key) < 2 then hidePanel() return end
+  end
   local skinned = skinLoaded()
   if skinned and not placed then startFollow(itemID) return end
 
@@ -794,7 +839,8 @@ showChart = function(tooltip, itemID, placed)
       f.canvas._w, f.canvas._h = w - 12, 80
     end
     f._key, f._rng, f._gen, f._rt = key, rng, gen, now
-    f.head:SetText("MIDAS  \194\183  PRICE  \194\183  " .. (TT_RANGE_LBL[rng] or rng))
+    f.head:SetText("MIDAS  \194\183  PRICE  \194\183  " .. (TT_RANGE_LBL[rng] or rng)
+      .. (anySuffix(key) and "  \194\183  ANY SUFFIX" or ""))
     f.canvas._rangeOverride = rng
     M.RenderAllTime(f.canvas, key)
     f.canvas:EnableMouse(false)   -- belt and braces; _hoverWired skips SetupHover
@@ -805,10 +851,14 @@ end
 
 -- one item tooltip (re)built by the client; counted and timed for "/midas perf"
 local clock = rawget(_G, "debugprofilestop")
-local function onItem(tooltip, id)
+local function onItem(tooltip, id, link)
   local t0 = clock and clock()
-  if id then annotate(tooltip, id) end
-  showChart(tooltip, id)
+  local key, unknown
+  if id then
+    key, unknown = tipKeyOf(tooltip, id, link)
+    annotate(tooltip, id, key, unknown)
+  end
+  showChart(tooltip, key)
   if P then
     P.tip = P.tip + 1
     if t0 then P.tipMs = P.tipMs + (clock() - t0) end
@@ -862,7 +912,9 @@ if TooltipDataProcessor and TooltipDataProcessor.AddTooltipPostCall and Enum and
   TooltipDataProcessor.AddTooltipPostCall(Enum.TooltipDataType.Item, function(tooltip, data)
     if not data or (tooltip ~= GameTooltip and (not itemRef or tooltip ~= itemRef)) then return end
     if issecretvalue and issecretvalue(data.id) then return end   -- modern client: restricted in combat
-    onItem(tooltip, data.id)
+    local link = data.hyperlink
+    if issecretvalue and issecretvalue(link) then link = nil end
+    onItem(tooltip, data.id, link)
   end)
   ok = true
 end
@@ -871,7 +923,7 @@ if not ok then
     if self.GetItem then
       local _, link = self:GetItem()
       local id = link and tonumber(link:match("item:(%d+)"))
-      onItem(self, id)
+      onItem(self, id, link)
     end
   end
   if GameTooltip.HookScript then GameTooltip:HookScript("OnTooltipSetItem", onSetItem) end

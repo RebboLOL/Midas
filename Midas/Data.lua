@@ -885,6 +885,7 @@ end
 -- price and units, but no single auctions. Rows, newest scan day and sync as
 -- for a full scan; the offer book stays as the last snapshot left it.
 -- opts.note: text appended to the chat line.
+-- Returns true when the scan went into this market's archive.
 function M.CommitScan(acc, opts)
   if not M.db or type(acc) ~= "table" then return end
   local noDepth = opts and opts.noDepth and true or false
@@ -986,6 +987,7 @@ function M.CommitScan(acc, opts)
   -- depth = false: a price scan, the offer book is still the last snapshot's
   if M.FireAPIEvent then M.FireAPIEvent("SCAN_COMPLETE", { day = day, items = items, ts = now, market = M.MarketInfo(), depth = not noDepth }) end
   M.Fire("DATA_CHANGED", "prices", true)
+  return true
 end
 
 -- Commit a quick scan (ScannerModern: only YOUR items, while the full snapshot
@@ -1176,8 +1178,9 @@ end
 -- name the variant that was on sale; M.ItemName appends the suffix of the key.
 function M.GearBaseName(name)
   if type(name) ~= "string" then return name end
-  for i = 1, #GEAR_SUFFIX do
-    local s = GEAR_SUFFIX[i]
+  local list = M.GearLabels and M.GearLabels() or GEAR_SUFFIX
+  for i = 1, #list do
+    local s = list[i]
     if #name > #s + 1 and name:sub(-#s - 1) == " " .. s then
       return name:sub(1, -#s - 2)
     end
@@ -1245,8 +1248,9 @@ function M.GearAnyKey(key, realm)
   if M.IsGearItem(tonumber(key)) == false then return false end
   local store = M.IterItems(realm)
   local pre = "gr:" .. key .. ":"
-  for i = 1, #GEAR_SUFFIX do
-    if store[pre .. GEAR_SUFFIX[i]] ~= nil then return true end
+  local list = M.GearLabels and M.GearLabels() or GEAR_SUFFIX
+  for i = 1, #list do
+    if store[pre .. list[i]] ~= nil then return true end
   end
   return false
 end
@@ -1267,9 +1271,13 @@ function M.FoldGearKey(store, key, target)
         if type(d) ~= "table" then
           dst[day] = rec
         else
+          -- a row of the own scan may carry its price in low alone (Variants.lua)
+          if d.ts and not d.cur then d.cur = d.low end
+          local rcur = rec.cur or (rec.ts and rec.low) or nil
+          d.v = nil      -- a day two sources know is history to keep
           if rec.low and (not d.low or rec.low < d.low) then d.low = rec.low end
           if (rec.qty or 0) > (d.qty or 0) then d.qty = rec.qty end
-          if rec.ts and (not d.ts or rec.ts > d.ts) then d.ts = rec.ts; d.cur = rec.cur end
+          if rec.ts and (not d.ts or rec.ts > d.ts) then d.ts = rec.ts; d.cur = rcur end
         end
       end
     end

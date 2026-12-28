@@ -1,6 +1,10 @@
 # Midas – Changelog
 
-## 1.4.13 – 2026-12-28
+## 1.4.13 – 2026-12-29
+- **Gear with a random suffix: a price for every variant.**
+  - **Tooltips: fixed a bug where every variant shows the price of the cheapest one.** An item "of the Eagle" now shows what that variant costs, and "(any suffix)" marks the item's cheapest price where the variant has not been seen yet.
+  - **Scan: prices per suffix without Auctionator.** The full scan now stores the last price of every variant, so you find it in Charts and can put it on the watchlist or set a price alert; keep the auction house open until the chat says the suffix prices are stored.
+  - **History for the variants you follow.** A variant on the watchlist or with a price alert collects a price for every day you scan.
 
 ## 1.4.12 – 2026-12-28
 - **Crafting: craft right from the tab.** Contributed by Scubakay.
