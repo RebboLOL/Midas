@@ -2577,8 +2577,9 @@ function ct.addCraftButton(r)
       craftBatch(r.action, request.runs, request.path)
     end
   end)
-  r.craftTip = { "", r.isTopCraft and "Runs available in bags / target items. Prep makes a missing ingredient first. Click again after each recipe finishes."
-    or "Crafts this recipe only. The numbers show available runs / target items." }
+  r.craftTip = { "", "Click to start all runs available from your bags. Click again to cancel.",
+    r.isTopCraft and "Prep crafts a missing ingredient first. Click again when the batch finishes to start the next step."
+    or "The quantity below affects planning only. It does not limit this batch." }
   if T.HelpTip then T.HelpTip(r.craft, "Craft this step", r.craftTip, "ANCHOR_TOP") end
   r.craft:HookScript("OnEnter", function() ct.offerSwitch(r) end)
 end
@@ -3175,6 +3176,7 @@ function M.BuildCrafting(panel)
 
   -- start view: the best crafts at current prices
   ct.top = CreateFrame("Frame", nil, panel)
+  ct.top:HookScript("OnHide", M.RestoreCraftDialog)
   ct.top:SetPoint("TOPLEFT", 0, -TOP_H); ct.top:SetPoint("BOTTOMRIGHT", 0, 0)
   -- column headers: a click sorts by the column, the tooltip explains it
   ct.topHeads = {}
