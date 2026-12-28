@@ -1,5 +1,7 @@
 # Midas – Changelog
 
+## 1.4.13 – 2026-12-28
+
 ## 1.4.12 – 2026-12-28
 - **Crafting: craft right from the tab.** Contributed by Scubakay.
   - **A Craft button for every step.** On an item's table and in Top crafts it makes what you can from your bags, never more than the number in the footer box asks for. Switch it on under Columns, next to the bags and bank columns.
