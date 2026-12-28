@@ -70,6 +70,12 @@ local OPTS = {
     fmt = function(v) return (v * 5) .. "%" end, minL = "90%", maxL = "130%",
     desc = "Makes all Midas text larger or smaller. The windows keep their size; item tooltips keep the game font.",
     tags = { "font", "font size", "bigger text", "smaller text", "scale", "zoom", "readability", "hard to read", "ui scale", "large text" } },
+  { id = "fontFace", g = "ui", sec = "Display", title = "Font", kind = "seg", def = "inter", badge = "NEW",
+    opts = T.FaceList(),
+    get = function() return T.fontFace end,
+    set = function(k) M.SetFontFace(k) end,
+    desc = "The font of all Midas windows. Game is the one your action bars and quests use. A few input fields follow after /reload; item tooltips keep the game font.",
+    tags = { "font", "typeface", "rounder", "readable", "readability", "hard to read", "inter", "friz", "arial", "bigger text", "eyes" } },
   { id = "minimap", g = "ui", sec = "Display", title = "Minimap button", kind = "switch", def = true,
     get = function() return not cfg().minimapHide end,
     set = function(on) if M.SetMinimapShown then M.SetMinimapShown(on) end end,
@@ -424,6 +430,25 @@ local OPTS = {
     desc = "Unlocks offer book, price chart and sell helper: drag one to a place of its own and pull its bottom right corner for another size, then switch this off to lock it there. A moved helper stays where you put it and no longer follows the AH window.",
     tags = { "move", "unlock", "lock", "drag", "position", "resize", "size", "wider", "floating", "free", "undock", "detach",
       "movable", "overlap", "covers", "other addon", "shopping list", "dock", "offer book", "price chart", "sell helper" } },
+  -- pop-ups: Home.lua "Pop-ups"
+  { id = "popSold", g = "ah", sec = "Pop-ups", title = "Auction sold", kind = "switch", def = false, badge = "NEW",
+    get = function() return cfg().popSold == true end,
+    set = function(on)
+      cfg().popSold = on and true or nil
+      if on and M.PopupDemo then M.PopupDemo("sold") end
+    end,
+    changed = function() return cfg().popSold == true or cfg().popPos ~= nil end,
+    reset = function() cfg().popSold, cfg().popPos = nil, nil; if M.PopupPlace then M.PopupPlace() end end,
+    desc = "A small pop-up when one of your auctions sells, wherever you are. Drag it to where it suits you, click it for the Trades tab, right-click closes it.",
+    tags = { "popup", "pop-up", "notification", "toast", "sold", "sale", "alert", "buyer found", "message" } },
+  { id = "popUndercut", g = "ah", sec = "Pop-ups", title = "Auction undercut", kind = "switch", def = false, badge = "NEW",
+    get = function() return cfg().popUndercut == true end,
+    set = function(on)
+      cfg().popUndercut = on and true or nil
+      if on and M.PopupDemo then M.PopupDemo("undercut") end
+    end,
+    desc = "A small pop-up when a newer price is below what you ask: after a scan, an item you look at in the auction house, or prices from the data sharing. The game itself does not report undercuts. Each one shows once; weapons and armor stay out.",
+    tags = { "popup", "pop-up", "notification", "toast", "undercut", "outbid", "cheaper", "repost", "alert", "message" } },
 
   -- Charts --------------------------------------------------------------------
   { id = "chartRange", g = "chart", sec = "Timeframes", title = "Big charts", kind = "seg", def = "all",
@@ -447,6 +472,11 @@ local OPTS = {
     set = function(on) cfg().chartValueTicks = on and true or nil; redraw() end,
     desc = "Round price values with faint guide lines along the left edge of the big chart on the Charts tab.",
     tags = { "value ticks", "price labels", "axis labels", "y axis", "round numbers", "scale", "grid lines", "chart labels" } },
+  { id = "chartSpread", g = "chart", sec = "Lines", title = "Price spread", kind = "switch", def = false, badge = "NEW",
+    get = function() return cfg().chartSpread == true end,
+    set = function(on) cfg().chartSpread = on and true or nil; redraw() end,
+    desc = "Box plots of the price behind the line, one per day, week or month: lowest to highest, the middle half and the median. Also the Spread box above the big chart.",
+    tags = { "spread", "box plot", "boxplot", "range", "median", "percentile", "volatility", "high low" } },
   { id = "chartNeutral", g = "chart", sec = "Lines", title = "Neutral AH line", kind = "switch", def = false,
     get = function() return cfg().chartNeutral == true end,
     set = function(on) cfg().chartNeutral = on and true or nil; redraw() end,
@@ -550,7 +580,7 @@ local OPTS = {
         if type(i.checked) ~= "number" or i.checked <= 0 then return t .. MUT .. DOT .. "no server check yet|r" end
         local days = math.floor((time() - i.checked) / 86400)
         if days >= 2 then return t .. GOLD .. DOT .. "no server check for " .. days .. " days|r" end
-        return t .. MUT .. DOT .. "last check " .. date("%d.%m. %H:%M", i.checked) .. "|r"
+        return t .. MUT .. DOT .. "last check " .. date("%d.%m. ", i.checked) .. M.Clock(i.checked) .. "|r"
       elseif i.found then
         return GRN .. "found|r" .. MUT .. DOT .. "an update shows its version here|r"
       end
@@ -573,7 +603,7 @@ local OPTS = {
         local q, pq = i.queue or 0, i.pqueue or 0
         return string.format("Kept for the app  %s%d|r full %s" .. DOT .. "%s%d|r price %s%s",
           WHT, q, q == 1 and "scan" or "scans", WHT, pq, pq == 1 and "scan" or "scans",
-          i.newest and (MUT .. DOT .. "newest " .. date("%d.%m. %H:%M", i.newest) .. "|r") or "")
+          i.newest and (MUT .. DOT .. "newest " .. date("%d.%m. ", i.newest) .. M.Clock(i.newest) .. "|r") or "")
       end
       return ""
     end,
@@ -589,7 +619,7 @@ local OPTS = {
       if not i.prices then return MUT .. "Server prices off - Midas ignores them from the next login or /reload.|r" end
       if i.market then
         return string.format("Server prices  %s%s|r" .. DOT .. "%s" .. DOT .. "%s%d items|r", WHT, i.market,
-          date("%d.%m. %H:%M", i.priceTs or 0), WHT, i.priceItems or 0)
+          date("%d.%m. ", i.priceTs or 0) .. M.Clock(i.priceTs or 0), WHT, i.priceItems or 0)
       end
       if i.app or i.found then return MUT .. "Server prices  none for this market yet - they arrive after the next /reload.|r" end
       return MUT .. "Server prices  none - the companion app brings them.|r"
@@ -700,6 +730,10 @@ local function index(o)
   OPT[o.id] = o
   o._tags = {}
   for i, t in ipairs(o.tags or {}) do o._tags[i] = t:lower() end
+end
+-- one font only (Chinese / Korean clients): nothing to choose
+if #T.FaceList() < 2 then
+  for i, o in ipairs(OPTS) do if o.id == "fontFace" then table.remove(OPTS, i); break end end
 end
 for _, o in ipairs(OPTS) do index(o) end
 M.SETTINGS_OPTS, M.SETTINGS_GROUPS = OPTS, GROUPS
@@ -1318,8 +1352,8 @@ local function buildFair(s, r)
     if not (r:IsShown() and M.RenderFairBiasDemo) then return end
     hl = hl or (M.FairHalflife and M.FairHalflife()) or 7
     local w, h = math.floor(r.canvas:GetWidth() or 0), math.floor(r.canvas:GetHeight() or 0)
-    if r.fHl == hl and r.fW == w and r.fH == h and r.fScale == T.fontScale then return end
-    r.fHl, r.fW, r.fH, r.fScale = hl, w, h, T.fontScale
+    if r.fHl == hl and r.fW == w and r.fH == h and r.fScale == T.fontScale and r.fFace == T.fontFace then return end
+    r.fHl, r.fW, r.fH, r.fScale, r.fFace = hl, w, h, T.fontScale, T.fontFace
     M.RenderFairBiasDemo(r.canvas, hl)
   end
   function r:placeRow(w)
@@ -1581,7 +1615,7 @@ local function buildSpike(s, r)
         local n = c.pts and #c.pts or 0
         local nr = 0
         if type(c.rows) == "table" then for _ in pairs(c.rows) do nr = nr + 1 end end
-        u0.line:SetText(date("%b %d %H:%M", c.at or c.t1) .. DOT .. "above " .. M.MoneyPlain(c.above)
+        u0.line:SetText(date("%b %d ", c.at or c.t1) .. M.Clock(c.at or c.t1) .. DOT .. "above " .. M.MoneyPlain(c.above)
           .. DOT .. n .. " scan" .. (n == 1 and "" or "s") .. ", " .. nr .. " day" .. (nr == 1 and "" or "s")
           .. DOT .. date("%b %d", c.t0) .. " \226\128\147 " .. date("%b %d", c.t1))
         u0.line:ClearAllPoints(); u0.line:SetPoint("TOPLEFT", x, -y)
@@ -1933,7 +1967,7 @@ local LOG_H = 150
 local SYNC_TAG = { push = { "PUSH", "accent" }, pull = { "PULL", "green" }, warn = { "WARN", "red" }, info = { "INFO", "sub" } }
 local function syncLine(e)
   local tag = SYNC_TAG[e.dir] or SYNC_TAG.info
-  return MUT .. date("%H:%M:%S", e.t) .. "|r  " .. hx(C[tag[2]]) .. tag[1] .. "|r  " .. WHT .. (e.text or "") .. "|r"
+  return MUT .. M.Clock(e.t, true) .. "|r  " .. hx(C[tag[2]]) .. tag[1] .. "|r  " .. WHT .. (e.text or "") .. "|r"
 end
 
 local function statsText()
@@ -2739,7 +2773,7 @@ function M.BuildSettings(panel)
     local parts = { tostring(i.app), tostring(i.found), tostring(i.checked), tostring(i.share), tostring(i.prices),
       tostring(i.market), tostring(i.priceTs), tostring(i.priceItems), tostring(i.queue), tostring(i.pqueue),
       tostring(i.newest), tostring(i.legacy), tostring(i.appReady), importLine() or "",
-      tostring(s.rows.syncNow:IsShown() and OPT.syncNow.status() or ""), tostring(T.fontScale),
+      tostring(s.rows.syncNow:IsShown() and OPT.syncNow.status() or ""), tostring(T.fontScale), T.fontFace,
       -- the archive count changes when a clean-up ends
       tostring(s.rows.prune:IsShown() and OPT.prune.status() or "") }
     for _, o in ipairs(OPTS) do

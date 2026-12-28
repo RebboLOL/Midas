@@ -760,11 +760,15 @@ function M.DisenchantBonus()
   return math.min(100, math.floor(v + 0.5))
 end
 
+-- The wands enchanters make (Lesser and Greater Magic Wand, Lesser and Greater
+-- Mystic Wand): uncommon weapons, but the game refuses to disenchant them.
+local NO_DE = { [11287] = true, [11288] = true, [11289] = true, [11290] = true }
+
 -- expected disenchant value of one item: nil when it cannot be disenchanted
 -- (or its item info is not loaded yet)
 function M.DisenchantValue(id)
   id = tonumber(id)
-  if not id then return nil end
+  if not id or NO_DE[id] then return nil end
   local _, _, quality, ilvl, _, _, _, _, _, _, vendorSell, classID = M.GetItemInfo(id)
   if not (quality and ilvl and classID) then return nil end
   if (classID ~= 2 and classID ~= 4) or quality < 2 or quality > 4 then return nil end

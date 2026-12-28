@@ -971,7 +971,7 @@ local function historyText()
   local b = db.history and db.history[key]
   if type(b) == "table" then
     return string.format("Price history: %d items prepared %s, waiting for the companion app.",
-      tonumber(b.count) or 0, date("%d.%m. %H:%M", tonumber(b.created) or 0))
+      tonumber(b.count) or 0, date("%d.%m. ", tonumber(b.created) or 0) .. M.Clock(tonumber(b.created) or 0))
   elseif db.histDone and db.histDone[key] then
     return "Price history: prepared once for this market (" .. date("%d.%m.", tonumber(db.histDone[key]) or 0)
       .. "), not prepared again."
@@ -1066,7 +1066,7 @@ local function pricesText()
   local e = priceEntry()
   if not e then return "Server prices: none." end
   return string.format("Server prices: %s from %s, %d items.",
-    tostring(e.market), date("%d.%m. %H:%M", tonumber(e.ts) or 0), itemCount(e))
+    tostring(e.market), date("%d.%m. ", tonumber(e.ts) or 0) .. M.Clock(tonumber(e.ts) or 0), itemCount(e))
 end
 
 local function legacyNote()
@@ -1083,7 +1083,7 @@ local function status()
   local info = M.DatalinkInfo()
   if info.app then
     local ck = info.checked
-    say("companion app " .. info.app .. ((type(ck) == "number" and ck > 0) and (", last check " .. date("%d.%m. %H:%M", ck))
+    say("companion app " .. info.app .. ((type(ck) == "number" and ck > 0) and (", last check " .. date("%d.%m. ", ck) .. M.Clock(ck))
       or ", no server check yet") .. ".")
   elseif not info.found then
     say("companion app not found - get it at " .. M.DATALINK_URL)
@@ -1091,7 +1091,7 @@ local function status()
   local function line(s, kind)
     local mk = s.market or {}
     say(string.format("#%d  %s  %s/%s/%s/%s  %d items  (%s)",
-      s.seq or 0, date("%d.%m. %H:%M", s.ts or 0), mk.client or "?", mk.region or "?",
+      s.seq or 0, date("%d.%m. ", s.ts or 0) .. M.Clock(s.ts or 0), mk.client or "?", mk.region or "?",
       mk.ruleset or "?", mk.faction or "?", s.count or 0, kind))
   end
   local pq = db.pqueue

@@ -72,6 +72,8 @@ local A = {
   RETRY = 0.8,      -- the first look that stays unanswered is asked again after this: the one right
                     -- after a failed purchase mostly gets no answer
   AFTER = 10,       -- seconds an item is watched closely once its bait was seen last
+  MISSES = 3,       -- offers missed in a row that make an item hand its focus on
+  REST = 4,         -- and for this long at least, until every other snipe was asked for
 }
 
 local ahOpen = false
@@ -625,8 +627,9 @@ end
 -- itself for a few seconds: no other snipe and no finder is asked for, and
 -- this one as fast as its answers come. Every further trigger, every press
 -- and every purchase of the item starts the time anew. The other terminals
--- keep what they showed, nothing tells of the pause. The focus only looks
--- faster - buying stays a press.
+-- keep what they showed, nothing tells of their pause; the item's own terminal
+-- glows and counts the seconds (Page.lua). The focus only looks faster - buying
+-- stays a press.
 local focus                 -- { r = the snipe, till = until when }
 local focusEnded = false    -- it ran out since the last look at the clock
 local focusClock = CreateFrame("Frame")
@@ -646,27 +649,90 @@ local function focusRun(t)
   return nil
 end
 
+-- The rest: a fast item can be missed over and over while new offers keep coming,
+-- and each miss would start its focus anew - the other snipes were never asked
+-- for. After A.MISSES offers missed in a row (gone before the press, or a press
+-- that came too late) it hands the line on: no focus
+-- and no precedence for A.REST seconds, and until every other snipe was asked
+-- for once. Its button works on meanwhile, but a press on it neither ends nor
+-- extends the rest, nor does a further miss. A purchase that goes through ends
+-- it, and so does picking the item from the line beside the button.
+function A.resting(r, t)
+  local at = r.restAt
+  if not at then return false end
+  local others, waits = false, (t or now()) - at < A.REST
+  for _, x in ipairs(runs) do
+    if x ~= r then
+      others = true
+      if (x.sentAt or 0) <= at then waits = true end
+    end
+  end
+  if others and waits then return true end
+  r.restAt, r.misses = nil, nil
+  return false
+end
+function A.missed(r)
+  if A.resting(r) then return end
+  r.misses = (r.misses or 0) + 1
+  -- a snipe on its own keeps nobody waiting
+  if r.misses < A.MISSES or #runs < 2 then return end
+  local t = now()
+  r.restAt = t
+  if focus and focus.r == r then focus.till = t - 1; focusRun(t) end
+end
+function A.fresh(r) r.misses, r.restAt = nil, nil end
+
 -- take: a press or a purchase moves the focus to this item; a trigger alone
 -- leaves it with the item that has it
 local function focusOn(r, take)
   if not r or not r.live then return end
   local t = now()
+  if A.resting(r, t) then return end
   local cur = focusRun(t)
   if cur and cur ~= r and not take then return end
   focus = { r = r, till = t + FOCUS_HOLD }
   focusClock:Show()
 end
 
+-- the whole seconds an item still has the focus for (nil = it has none)
+function A.focusLeft(id)
+  local r = focusRun()
+  if not r or r.id ~= id then return nil end
+  return max(1, min(FOCUS_HOLD, math.ceil(focus.till - now() - 0.001)))
+end
+-- its terminal counts them: drawn when the number changes, not with every frame
+function A.countDown()
+  local id = focus and focus.r.id
+  local n = id and A.focusLeft(id) or nil
+  if n == A.counted then return end
+  A.counted = n
+  if n and S.Page and S.Page.Focus then S.Page.Focus(id) end
+end
+-- why the terminal glows, for the tooltip: lines of text
+function A.focusTip(id)
+  local n = A.focusLeft(id)
+  if not n then return nil end
+  local out = {
+    "This item is being undercut: it was just offered at or below your buy limit, and more offers often follow.",
+    string.format("For %d more second%s the auction house is asked for this item alone, so the next offer shows at once.",
+      n, n == 1 and "" or "s"),
+  }
+  if #runs > 1 then
+    out[3] = string.format("After %d offers in a row that went to others the other terminals get their turn first.", A.MISSES)
+  end
+  return out
+end
+
 -- the clock looks five times a second; in focus every frame does
 focusClock:SetScript("OnUpdate", function(self)
-  if focusRun() or A.lurking() then tick() else self:Hide() end
+  if focusRun() or A.lurking() then tick(); A.countDown() else self:Hide() end
 end)
 
 -- A bait left alone (fewer units than Min qty) is what others undercut to: the
 -- offers worth a press come while it stands and in the seconds after it went.
 -- So its item gets every second question of the line, as fast as the answers
 -- come; the other snipes share the rest and are never shut out.
-function A.lurks(r, t) return r.baitTill ~= nil and (t or now()) <= r.baitTill end
+function A.lurks(r, t) return r.baitTill ~= nil and not r.restAt and (t or now()) <= r.baitTill end
 function A.lurking()
   local t = now()
   for _, r in ipairs(runs) do
@@ -819,6 +885,9 @@ local function evaluate(r, answer)
   if r.low and (not r.seen or r.low < r.seen) then r.seen, r.seenAt = r.low, now() end
   r.noSell = r.sellMin > 0 and have > 0 and kind == nil
   if plan.kind ~= "wait" then r.missed = nil end   -- the next chance is here
+  -- the offers went before the player pressed: others bought them (an empty
+  -- answer proves nothing yet)
+  if answer and was == "buy" and plan.kind ~= "buy" and not r.bareAt then A.missed(r) end
   if plan.small then
     r.baitTill = now() + A.AFTER
     r.due = min(r.due or 0, (r.sentAt or 0) + FOCUS_GAP)
@@ -843,7 +912,9 @@ end
 -- before go: after a purchase or a post they no longer show the market.
 -- why: a purchase that did not happen ("fast", "silent", "lapsed", "failed");
 -- the button names it for a few seconds, so a miss never looks like a hang.
-local function rescan(r, why)
+-- through: the purchase went through. Every other end of a purchase is a miss,
+-- but for a price the player did not confirm: that was no race lost.
+local function rescan(r, why, through)
   if not r or not r.live then return end
   local bought = r.plan ~= nil and r.plan.kind == "buy"
   r.phase, r.phaseAt, r.plan, r.due = "scan", now(), nil, 0
@@ -854,7 +925,10 @@ local function rescan(r, why)
   r.rows, r.rowsAt, r.pending = nil, nil, false
   r.bare, r.bareAt, r.asked = nil, nil, nil
   -- a purchase, made or missed: what comes next at this price is due first
-  if bought then focusOn(r, true) end
+  if bought then
+    if through then A.fresh(r) elseif why ~= "lapsed" then A.missed(r) end
+    focusOn(r, true)
+  end
   redraw()
 end
 
@@ -885,6 +959,8 @@ end
 --   * the player's own searches and Midas' scans go before every question,
 --   * an item in focus (its price just triggered, see above) is the only one
 --     asked for, and that as fast as its answers come,
+--   * an item that rests after missed purchases (A.resting) comes last, armed or
+--     not,
 --   * an item with bait left alone (A.lurks) takes every second question.
 -- Otherwise the snipe that has waited longest is asked for next.
 tick = function()
@@ -915,7 +991,7 @@ tick = function()
       r.phase, r.plan = "scan", nil
       dirty = true
     end
-    if armedBuy(r) and t - (r.armedAt or 0) <= HOT_HOLD then hot = true end
+    if not A.resting(r, t) and armedBuy(r) and t - (r.armedAt or 0) <= HOT_HOLD then hot = true end
   end
   fr = focusRun(t)            -- a purchase that timed out above has moved it
   -- the focus ran out: everything is drawn once, the others take their turns again
@@ -934,8 +1010,10 @@ tick = function()
   local nextUp, bait
   for _, r in ipairs(runs) do
     if not r.pending and t >= r.due and (r.phase == "scan" or r.phase == "ready")
-        and (not hot or armedBuy(r)) then
-      if not nextUp or r.sentAt < nextUp.sentAt then nextUp = r end
+        and (not hot or (armedBuy(r) and not r.restAt)) then
+      -- an item that rests waits behind all others that are due
+      local mine, theirs = r.restAt ~= nil, nextUp ~= nil and nextUp.restAt ~= nil
+      if not nextUp or (theirs and not mine) or (mine == theirs and r.sentAt < nextUp.sentAt) then nextUp = r end
       if A.lurks(r, t) and (not bait or r.sentAt < bait.sentAt) then bait = r end
     end
   end
@@ -1557,7 +1635,9 @@ local function act(r)
         if x ~= r then x.due = 0 end
       end
     end
-    if not r.pending and t - r.sentAt >= FOCUS_GAP and t >= quietUntil and throttleReady() and not midasScans() then
+    -- while the item rests the others go first, so its question waits for its turn
+    if not r.pending and t - r.sentAt >= FOCUS_GAP and t >= quietUntil and throttleReady() and not midasScans()
+        and not A.resting(r, t) then
       r.due = t + every
       sendQuery(r)
     else
@@ -2121,7 +2201,8 @@ function A.serve(id)
   local r = runOf(id)
   if not (r and A.armed(r)) then return false end
   A.first = { r = r, at = now() }
-  if armedBuy(r) then focusOn(r, true) end     -- its offers are asked for first, so they stay fresh
+  -- its offers are asked for first, so they stay fresh; the pick ends a rest
+  if armedBuy(r) then A.fresh(r); focusOn(r, true) end
   redraw()
   return true
 end
@@ -3148,13 +3229,14 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
         stats.spent = stats.spent + paid
         if (db().budget or 0) > 0 then db().used = (db().used or 0) + paid end
         pay = nil
+        A.fresh(r)       -- gold left: no miss, however late the answer came
         -- an item purchase is through when the gold has left
         if r.live and r.phase == "buying" and r.plan and not r.plan.commodity then
           stats.bought = stats.bought + 1
           r.got = (r.got or 0) + 1
           record("b", r.id, 1, paid)
           say(string.format("bought %s for %s.", itemName(r.id), L.Money(paid)))
-          rescan(r)
+          rescan(r, nil, true)
         end
       end
     end
@@ -3185,7 +3267,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
       record("b", r.id, r.plan.qty or 0, r.plan.quote or r.plan.total)
       say(string.format("bought %d x %s for %s.", r.plan.qty or 0, itemName(r.id),
         L.Money(r.plan.quote or r.plan.total)))
-      rescan(r)
+      rescan(r, nil, true)
       reweigh()
     end
   elseif event == "COMMODITY_PURCHASE_FAILED" then
@@ -3200,7 +3282,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
       r.got = (r.got or 0) + 1
       record("b", r.id, 1, r.plan.total)
       say(string.format("bought %s for %s.", itemName(r.id), L.Money(r.plan.total)))
-      rescan(r)
+      rescan(r, nil, true)
       reweigh()
     end
   elseif event == "AUCTION_HOUSE_AUCTION_CREATED" then
@@ -3432,13 +3514,15 @@ local ok, err, field = MidasAPI.RegisterModule({
         .. "The snipes take turns asking the auction house, so with more items each one's turn comes later - the bar above the tiles says how long a round takes. "
         .. "Speed goes to the purchase: while a BUY is armed only that item is asked for again, a purchase under way has the line to itself, "
         .. "and the offer books follow a moment after the buttons. "
+        .. "A glowing terminal with FOCUS and a number of seconds is being undercut: only its item is asked for until the time is over, so the next offer shows at once. "
+        .. "The button keeps serving the item that armed first. After three offers in a row that went to others it lets the other terminals go first for a round. "
         .. "There is one action button for all items, below the tiles (the dock at the auction house shows the same button): "
         .. "it serves the item that armed first, then the next, so the mouse stays where it is. "
         .. "The strip shows the item it serves at the left and the armed items that wait at the right, under Next in line: "
         .. "a click on one of them turns the button to it. A BUY that arms after that still goes before a SELL you picked. "
         .. "The terminals need no dock - its x only hides it. Full screen gives the board the whole screen. "
         .. "Nothing is bought or posted without your press.",
-      tags = { "terminal", "tiles", "order", "sort", "arrange", "move", "drag", "add item", "new terminal", "several items", "multi", "watch list", "break even", "loss", "profit", "cut", "vendor", "next in line", "queue" },
+      tags = { "terminal", "tiles", "order", "sort", "arrange", "move", "drag", "add item", "new terminal", "several items", "multi", "watch list", "break even", "loss", "profit", "cut", "vendor", "next in line", "queue", "focus", "glow", "missed", "stuck on one item" },
       go = { { "Vendor price", { setting = "vendor" } } } },
     { id = "way", title = "Live Snipe: back from the mailbox",
       body = "Settings > Live Snipe > Play button at the minimap switches it on. While the auction house is closed, a play arrow stands at the edge of the minimap, in cities where you have opened the auction house before. "
@@ -3633,6 +3717,8 @@ S.core = {
   least = A.least,
   setLeast = function(id, n) A.setLeast(id, n) end,
   leastTip = A.LEAST_TIP,
+  -- the item in focus: its whole seconds (nil = not this one), why
+  focusLeft = A.focusLeft, focusTip = A.focusTip,
   -- Auto: the limits of an item come from its market
   auto = A.is,
   setAuto = function(id, on) A.set(id, on) end,
@@ -3723,4 +3809,5 @@ S._test = {
   focusLeft = function() return focusRun() and (focus.till - now()) or 0 end,
   frame = function() focusClock:GetScript("OnUpdate")(focusClock, 0) end,
   FOCUS = { hold = FOCUS_HOLD, gap = FOCUS_GAP, armed = FOCUS_ARMED, wait = FOCUS_WAIT },
+  resting = function(id) local r = runOf(id); return r ~= nil and A.resting(r) end,
 }

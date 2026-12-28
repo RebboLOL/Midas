@@ -759,6 +759,37 @@ function M.DayLabelW(day)
   return date("%a %b %d", day * 86400 + M.C.SCAN_DAY_0)
 end
 
+-- The time of day the way the game's own clock shows it (its "24 hour mode",
+-- a click on the clock at the minimap): "14:05" or "2:05 PM". sec = with
+-- seconds, tight = "2:05pm" for a narrow column. A client that does not answer
+-- keeps the 24 hours.
+function M.Clock24()
+  local get = (C_CVar and C_CVar.GetCVar) or GetCVar
+  if not get then return true end
+  local ok, v = pcall(get, "timeMgrUseMilitaryTime")
+  return not ok or v ~= "0"
+end
+
+function M.Clock(ts, sec, tight)
+  if M.Clock24() then return date(sec and "%H:%M:%S" or "%H:%M", ts) end
+  if tight then return (date("%I:%M%p", ts):gsub("^0", ""):lower()) end
+  return (date(sec and "%I:%M:%S %p" or "%I:%M %p", ts):gsub("^0", ""))
+end
+
+-- From-to: "14:00-17:00" or "2:00-5:00 PM" (AM / PM once when both ends share
+-- it). short drops the minutes of a full hour: "14-17", "2-5 PM".
+function M.ClockSpan(a, b, short)
+  local h24 = M.Clock24()
+  local function part(t, mark)
+    local full = short and date("%M", t) == "00"
+    if h24 then return date(full and "%H" or "%H:%M", t) end
+    local s = date(full and "%I" or "%I:%M", t):gsub("^0", "")
+    return mark and (s .. " " .. date("%p", t)) or s
+  end
+  local both = h24 or date("%p", a) ~= date("%p", b)
+  return part(a, both) .. "\226\128\147" .. part(b, true)
+end
+
 -- ===== Realm name ============================================================
 -- WoW Forever hides the realm since its hotfix of 20.11.2026: GetRealmName()
 -- and GetNormalizedRealmName() answer "" and GetRealmID() 0. Every store keys
@@ -1139,7 +1170,7 @@ function M.PrintMarketProbe()
   M.Print(string.format("market: %s / %s / %s / %s / %s   (realm key \"%s\")",
     mk.client, mk.region, mk.realm, mk.faction, mk.ruleset, M.RealmKey()))
   M.Print(string.format("last offer-book scan: %s, %d items",
-    (d and d.ts) and date("%Y-%m-%d %H:%M", d.ts) or "none", n))
+    (d and d.ts) and date("%Y-%m-%d ", d.ts) .. M.Clock(d.ts) or "none", n))
   for _, r in ipairs(raw) do print("   " .. r[1] .. " = " .. r[2]) end
   if M.db and M.db.config then
     M.db.config.marketProbe = M.db.config.marketProbe or {}

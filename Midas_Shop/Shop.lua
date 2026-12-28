@@ -754,6 +754,22 @@ local function importText(text)
   return line .. ".", #res.missing == 0 and res.full == 0
 end
 
+-- every item of the list you look at onto Midas' watchlist, in a group with
+-- the name of the list; says in one sentence what happened
+local function toWatchlist()
+  local list = L.Active(db())
+  local keys = {}
+  for _, it in ipairs(list.items) do keys[#keys + 1] = it.key end
+  if #keys == 0 then return "this list is empty - add an item first." end
+  local ok, added, known, group = pcall(MidasAPI.AddToWatchlist, keys, list.name)
+  if not (ok and added) then return "the watchlist did not take the list." end
+  local line = added .. (added == 1 and " item" or " items") .. " added to your watchlist"
+  if group then line = line .. ", group " .. group end
+  if known > 0 then line = line .. " (" .. known .. " already there)" end
+  if not group then line = line .. ". No room for another group" end
+  return line .. "."
+end
+
 local function exportText()
   return L.Export(L.Active(db()), realName)
 end
@@ -905,6 +921,7 @@ local desc = {
         .. "Names are those of items Midas has seen in a scan, in the language of your game; a part of the name is enough when only one item fits.\n\n"
         .. "Import / Export opens a text field with the shown list in the format of Auctionator: copy it with Ctrl+C, or paste lists over it and press Import. "
         .. "Imported items join a list of the same name, price limits and quantities come along, and nothing on your lists is removed.\n\n"
+        .. "Watch all puts every item of the shown list on your watchlist, in a group named after the list.\n\n"
         .. "The module never buys anything. A click on an item opens it in the auction house window; buying it is your own click there.",
       go = { { "Open the tab", { tab = ID } } } },
     { id = "deals", title = "Disenchant deals",
@@ -1027,6 +1044,8 @@ S.core = {
   addLine = addLine,
   import = importText,
   export = exportText,
+  toWatchlist = toWatchlist,
+  canWatch = function() return has("watchlist.add") end,
   setLimit = setLimit,
   setQty = setQty,
   rows = listRows,

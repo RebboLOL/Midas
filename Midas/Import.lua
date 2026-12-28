@@ -26,8 +26,8 @@ function M.RegisterImportSource(def) sources[#sources + 1] = def end
 -- Per item: { l={[dayStr]=lowestLow}, h={[dayStr]=highestLow}, a={[dayStr]=qty},
 -- m=lastMin }. Day index and realm key are IDENTICAL to ours (same 2020-01-01
 -- epoch, same "<Realm> <Faction>" key). Daily minimum = l[day] or h[day].
--- m is NOT imported: it has no timestamp, so mapping it to cur would let the
--- LWW sync mesh propagate a fabricated "current" price.
+-- m has no timestamp: it becomes the cur of the newest day for gear with a
+-- random suffix only (see Rows), in rows without a ts, which never enter the sync.
 M.RegisterImportSource({
   name = "Auctionator",
   Available = function()
@@ -45,9 +45,15 @@ M.RegisterImportSource({
     -- snapshot / summary scan on the modern one), any never-seen item (count),
     -- and a new calendar day (at most one full re-walk per day). Same-day
     -- browse increments are picked up next day at the latest -- the 21-day
-    -- window and the MIN/MAX merge make a skipped increment harmless.
-    local n = 0
-    for _ in pairs(rt) do n = n + 1 end
+    -- window and the MIN/MAX merge make a skipped increment harmless. The price
+    -- seen last of gear with a suffix (m, see Rows) counts on the same day.
+    local n, seen = 0, 0
+    for k, v in pairs(rt) do
+      n = n + 1
+      if type(v) == "table" and type(v.m) == "number" and type(k) == "string" and k:byte(1) == 103 and k:byte(2) == 114 then
+        seen = seen + v.m
+      end
+    end
     local sv = AUCTIONATOR_SAVEDVARS
     local t = 0
     if type(sv) == "table" then
@@ -56,7 +62,7 @@ M.RegisterImportSource({
         if v and v > t then t = v end
       end
     end
-    return n .. ":" .. t .. ":" .. M.GetScanDay()
+    return n .. ":" .. t .. ":" .. M.GetScanDay() .. (seen > 0 and (":" .. seen) or "")
   end,
   Keys = function(rt)
     local keys, n = {}, 0
@@ -94,6 +100,16 @@ M.RegisterImportSource({
     if type(v.h) == "table" then for dayStr in pairs(v.h) do take(dayStr) end end
     if type(v.l) == "table" then for dayStr in pairs(v.l) do take(dayStr) end end
     if not any then return nil end
+    -- Gear with a random suffix has no scan of its own: besides the lowest
+    -- price of a day Auctionator keeps the one it saw last (m). It belongs to
+    -- the newest day and is what the variant costs now; without it a cheap
+    -- auction that sold in the morning stayed "Current" for the rest of the day.
+    local last = type(v.m) == "number" and v.m
+    if last and last > 0 and last <= 5e8 and key:sub(1, 3) == "gr:" then
+      local newest
+      for d in pairs(out) do if not newest or d > newest then newest = d end end
+      if last >= out[newest][1] then out[newest][3] = last end
+    end
     -- WoW Forever: "gr:<id>:<suffix number>" is filed under the suffix text
     -- like on the classic auction house (Data.lua "Gear with a random suffix")
     return M.GearKey(key), out
@@ -189,6 +205,9 @@ local function runImport(src, handle, fp, force)
   -- rows (Core.lua M.KeepImportedDays) - for every source, also one an addon
   -- registered through MidasAPI
   local minDay = M.GetScanDay() - (M.KeepImportedDays and M.KeepImportedDays() or M.C.PRUNE_DAYS or 730)
+  -- the price seen last (suffix gear), written after the walk: two suffix
+  -- numbers can carry the same text and share a row - the cheaper one counts
+  local last, counted = {}, {}   -- counted: rows of these items the walk has counted already
   for i = 1, #keys do
     local okRow, itemKey, days = pcall(src.Rows, handle, keys[i])
     if okRow and itemKey and days then
@@ -215,9 +234,15 @@ local function runImport(src, handle, fp, force)
         -- price, a row without a scan is not made
         if old and not (rec and rec.ts) then neutral = true end
         if not neutral then
+          if lq[3] and not (M.NeutralBlocks and M.NeutralBlocks(itemKey, day, lq[3])) then
+            local l = last[itemKey]
+            if not l then l = {}; last[itemKey] = l end
+            if not l[day] or lq[3] < l[day] then l[day] = lq[3] end
+          end
           if not rec then
             it[day] = { low = lq[1], qty = lq[2] }
             rows = rows + 1; touched = true
+            if lq[3] then counted[itemKey] = counted[itemKey] or {}; counted[itemKey][day] = true end
             if type(day) == "number" and day > newest then newest = day end
           else
             local ch = false
@@ -231,6 +256,21 @@ local function runImport(src, handle, fp, force)
       if next(it) == nil then store[itemKey] = nil end
     end
     if i % CHUNK == 0 then coroutine.yield() end
+  end
+  -- a scanned row keeps its own price
+  local walked = 0
+  for itemKey, l in pairs(last) do
+    local ch = false
+    walked = walked + 1
+    if walked % CHUNK == 0 then coroutine.yield() end
+    for day, cur in pairs(l) do
+      local rec = store[itemKey] and store[itemKey][day]
+      if rec and not rec.ts and rec.cur ~= cur then
+        rec.cur = cur; ch = true
+        if not (counted[itemKey] and counted[itemKey][day]) then rows = rows + 1 end
+      end
+    end
+    if ch and not counted[itemKey] then items = items + 1; dirty[#dirty + 1] = itemKey end
   end
   -- finalize (frame-atomic): remember the fingerprint, refresh once
   M.db.config.impSrc = M.db.config.impSrc or {}

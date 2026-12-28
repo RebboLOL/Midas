@@ -301,8 +301,9 @@ end
 
 -- UNDERCUT: your live listing asks more than the cheapest in a NEWER scan.
 -- Listings older than the longest auction run (24h; 48h on TBC Anniversary)
--- have sold or expired already
-local function undercuts(lastDay, now)
+-- have sold or expired already. all = every lower price (the pop-up), not only
+-- those worth a line here; a cheaper listing of your own is no undercut there
+local function undercuts(lastDay, now, all)
   local maxAge = ((M.CLIENT_FLAVOR == "tbc") and 48 or 24) * 3600
   local out, byKey = {}, {}
   for ck, c in pairs((M.db and M.db.chars) or {}) do
@@ -315,8 +316,8 @@ local function undercuts(lastDay, now)
         local cur, curTs = newestCur(key, lastDay)
         local units = ask and ((a.lv and a.lv[ask]) or a.qty or 1) or 0
         -- a newer scan, a cheaper ask, and enough at stake to be worth a repost
-        if ask and cur and curTs and curTs > c.auctionsTs and cur < ask and (ask - cur) * units >= 1000
-           and ask * units >= 10000 then
+        if ask and cur and curTs and curTs > c.auctionsTs and cur < ask
+             and (all or ((ask - cur) * units >= 1000 and ask * units >= 10000)) then
           local e = byKey[key]
           if not e or (ask - cur) * units > e.margin then
             e = { kind = "undercut", key = key, ask = ask, cur = cur, units = units, seenH = (now - c.auctionsTs) / 3600,
@@ -329,6 +330,19 @@ local function undercuts(lastDay, now)
     end
   end
   for i, e in ipairs(out) do out[i] = byKey[e.key] end
+  if all then
+    local mine = {}
+    for _, c in pairs((M.db and M.db.chars) or {}) do
+      if inScope(c) and type(c.auctions) == "table" and c.auctionsTs and (now - c.auctionsTs) <= maxAge then
+        for id, a in pairs(c.auctions) do
+          for u in pairs(a.lv or {}) do mine[tostring(id) .. ":" .. u] = true end
+        end
+      end
+    end
+    for i = #out, 1, -1 do
+      if mine[out[i].key .. ":" .. out[i].cur] then table.remove(out, i) end
+    end
+  end
   table.sort(out, function(a, b)
     if a.margin ~= b.margin then return a.margin > b.margin end
     return a.key < b.key
@@ -2389,7 +2403,7 @@ local function moveTip(self)
   else
     tipKV("Limit", ((e.side == "below") and "below " or "above ") .. M.MoneyPlain(e.limit or 0))
     tipKV("Now", e.cur and M.MoneyPlain(e.cur) or "not in the newest scan")
-    if e.hit then tipLine("Fired " .. date("%b %d %H:%M", e.ts) .. ".", C.accent)
+    if e.hit then tipLine("Fired " .. date("%b %d ", e.ts) .. M.Clock(e.ts) .. ".", C.accent)
     elseif e.past then tipLine("Fired earlier and still past the limit.", C.sub)
     elseif e.dist then tipLine(string.format("%.0f%% away from the limit.", e.dist * 100), C.sub) end
   end
@@ -3111,6 +3125,211 @@ M.RegisterSlash("tiles", function(rest)
   end
 end, "/midas tiles  -  arrange the Start page: drag its tiles, change their width; /midas tiles reset puts it back",
   { owner = "ui", order = 33 })
+
+-- ===== Pop-ups: an auction sold, an auction undercut (Settings > Auction house) =====
+-- Both off by default. Sold: the game says so anywhere in the world - the
+-- classic auction house by a line in the chat, the modern one by an event of its
+-- own; both are heard until the event came once, from then on only the event. Undercut: only a newer
+-- price can tell, any price below yours (undercuts above, all). Weapons and armor stay out there: the
+-- newest price of an item with random suffixes is the cheapest of any suffix.
+do
+  local MAXN, HOLD, FADE = 3, 7, 0.6
+  local W, H = 290, 50
+  local pops = {}
+  local anchor
+
+  function M.PopupPlace()
+    if not anchor then return end
+    local pos = conf() and conf().popPos
+    anchor:ClearAllPoints()
+    if type(pos) == "table" and tonumber(pos[1]) and tonumber(pos[2]) then
+      anchor:SetPoint("TOPLEFT", UIParent, "BOTTOMLEFT", pos[1], pos[2])
+    else
+      anchor:SetPoint("TOP", UIParent, "TOP", 0, -150)
+    end
+  end
+
+  local function stack()
+    local y = 0
+    for _, p in ipairs(pops) do
+      if p:IsShown() then
+        p:ClearAllPoints(); p:SetPoint("TOPLEFT", anchor, "TOPLEFT", 0, -y)
+        y = y + p:GetHeight() + 6
+      end
+    end
+  end
+
+  local function make()
+    if not anchor then
+      anchor = CreateFrame("Frame", "MidasPopupAnchor", UIParent)
+      anchor:SetSize(W, H); anchor:SetMovable(true); anchor:SetClampedToScreen(true)
+      M.PopupPlace()
+    end
+    local p = T.Surface(UIParent, "bg1", "borderlt")
+    p:SetFrameStrata("HIGH"); p:EnableMouse(true)
+    p:RegisterForDrag("LeftButton")
+    p.bar = p:CreateTexture(nil, "ARTWORK"); p.bar:SetPoint("TOPLEFT", 1, -1); p.bar:SetPoint("BOTTOMLEFT", 1, 1); p.bar:SetWidth(2)
+    p.icon = p:CreateTexture(nil, "ARTWORK"); p.icon:SetPoint("LEFT", 11, 0); p.icon:SetSize(30, 30)
+    p.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    p.tag = T.Text(p, T.SIZE.tiny, nil, T.FONT_SEMI)
+    p.name = T.Text(p, T.SIZE.body, "text", T.FONT_MED)
+    p.line = T.Text(p, T.SIZE.small, "sub")
+    for _, fs in ipairs({ p.tag, p.name, p.line }) do fs:SetJustifyH("LEFT"); fs:SetWidth(W - 60) end
+    p:SetScript("OnDragStart", function(self)
+      self.dragged = GetTime() + 3600
+      anchor:StartMoving()
+    end)
+    p:SetScript("OnDragStop", function(self)
+      anchor:StopMovingOrSizing()
+      local x, y = anchor:GetLeft(), anchor:GetTop()
+      if x and y and conf() then conf().popPos = { floor(x + 0.5), floor(y + 0.5) } end
+      M.PopupPlace()
+      self.dragged = GetTime() + 0.2   -- the release that ends the drag is no click
+    end)
+    p:SetScript("OnMouseUp", function(self, btn)
+      if self.dragged and GetTime() < self.dragged then return end
+      local key, go = self.key, self.go
+      self:Hide(); stack()
+      if btn == "RightButton" or self.demo then return end
+      if not key then M.Go("tab", (go == "trades") and M.TAB.Trades or M.TAB.Start)
+      else M.Go(go, key) end
+    end)
+    p:SetScript("OnUpdate", function(self, el)
+      if self:IsMouseOver() then self.left = max(self.left, 2); self:SetAlpha(1); return end
+      self.left = self.left - el
+      if self.left <= 0 then self:Hide(); stack()
+      elseif self.left < FADE then self:SetAlpha(self.left / FADE) end
+    end)
+    p:SetScript("OnHide", function(self)   -- gone while dragged: never leave the stack at the pointer
+      if self.dragged and GetTime() < self.dragged then anchor:StopMovingOrSizing(); self.dragged = nil end
+    end)
+    p:Hide()
+    return p
+  end
+
+  -- one pop-up; the same kind and item again counts up in the one on screen
+  local function show(kind, key, name, line, demo)
+    local p
+    for _, q in ipairs(pops) do
+      if q:IsShown() and q.kind == kind and q.what == name and not q.demo then p = q; p.n = p.n + 1 end
+    end
+    if not p then
+      for _, q in ipairs(pops) do if not q:IsShown() then p = q; break end end
+      if not p and #pops < MAXN then p = make(); pops[#pops + 1] = p end
+      if not p then
+        p = pops[1]
+        for _, q in ipairs(pops) do if q.left < p.left then p = q end end
+      end
+      p.n = 1
+    end
+    p.kind, p.what, p.key, p.demo, p.left = kind, name, key, demo, HOLD
+    p.go = (kind == "sold") and "trades" or "chart"
+    local c = (kind == "sold") and C.green or C.purple
+    p.bar:SetColorTexture(c[1], c[2], c[3], 1)
+    p.tag:SetTextColor(c[1], c[2], c[3])
+    p.tag:SetText(((kind == "sold") and "SOLD" or "UNDERCUT") .. (p.n > 1 and ("  x" .. p.n) or ""))
+    p.name:SetText(name); p.line:SetText(line or "")
+    local id = key and M.BaseID and M.BaseID(key)
+    p.icon:SetTexture((id and M.GetItemIcon and M.GetItemIcon(id)) or COIN)
+    -- the rows follow the text size
+    local a, b = math.ceil(T.Scaled(T.SIZE.tiny) * 1.25), math.ceil(T.Scaled(T.SIZE.body) * 1.25)
+    local h = 7 + a + b + math.ceil(T.Scaled(T.SIZE.small) * 1.25) + 7
+    p:SetSize(W, max(H, h))
+    p.tag:ClearAllPoints(); p.tag:SetPoint("TOPLEFT", 50, -7)
+    p.name:ClearAllPoints(); p.name:SetPoint("TOPLEFT", 50, -7 - a)
+    p.line:ClearAllPoints(); p.line:SetPoint("TOPLEFT", 50, -7 - a - b)
+    p:SetAlpha(1); p:Show(); stack()
+    return p
+  end
+
+  -- switched on in Settings: what it looks like, and where to put it
+  function M.PopupDemo(kind)
+    show(kind, nil, (kind == "sold") and "This is how a sale shows" or "This is how an undercut shows",
+      "Drag it to where you want it.", true)
+  end
+
+  -- the item a message names: among the auctions of this character (the game
+  -- tells nobody else), for icon and price - the price only when it is certain
+  local function ownByName(name)
+    local c = M.db and M.db.chars and M.db.chars[M.CharKey()]
+    for id, a in pairs((c and type(c.auctions) == "table" and c.auctions) or {}) do
+      if M.ItemName and M.ItemName(tostring(id)) == name then
+        local ask = a.lv and next(a.lv)
+        if ask and next(a.lv, ask) then ask = nil end
+        return tostring(id), ask
+      end
+    end
+  end
+
+  local SOLD = ERR_AUCTION_SOLD_S
+    and ("^" .. ERR_AUCTION_SOLD_S:gsub("%%%d+%$s", "%%s"):gsub("[%(%)%.%+%-%*%?%[%]%^%$]", "%%%0"):gsub("%%s", "(.+)") .. "$")
+  local ev = CreateFrame("Frame")
+  local NOTE = "AUCTION_HOUSE_SHOW_FORMATTED_NOTIFICATION"
+  if SOLD then M.SafeRegister(ev, "CHAT_MSG_SYSTEM") end
+  M.SafeRegister(ev, NOTE)
+  local function secret(v) return issecretvalue and issecretvalue(v) end
+  local byEvent, told, toldBy, toldAt
+  ev:SetScript("OnEvent", function(_, event, a, b)
+    local cfg = conf()
+    if not (cfg and cfg.popSold == true) then return end
+    local name
+    if event == NOTE then
+      local kinds = Enum and Enum.AuctionHouseNotification
+      if secret(a) or secret(b) or not kinds or a ~= kinds.AuctionSold then return end
+      name, byEvent = b, true
+    elseif not byEvent and not secret(a) and type(a) == "string" then
+      name = a:match(SOLD)
+    end
+    if type(name) ~= "string" or name == "" then return end
+    name = name:match("|h%[(.-)%]|h") or name
+    -- the first sale of a session, told by the chat line and then by the event
+    if told == name and toldBy ~= event and GetTime() - toldAt < 2 then told, toldBy = nil, event; return end
+    told, toldBy, toldAt = name, event, GetTime()
+    local key, ask = ownByName(name)
+    show("sold", key, name, ask and ("You asked " .. M.MoneyPlain(ask) .. " each. The gold comes by mail.") or "The gold comes by mail.")
+  end)
+
+  -- cfg.popSeen: what has been shown already, { [itemKey] = your price }. It
+  -- keeps only what is undercut right now, so a new price of yours, or a rival
+  -- who went away and came back, shows again.
+  function M.CheckUndercuts()
+    local cfg = conf()
+    if not (cfg and cfg.popUndercut == true) then return end
+    local seen, now, fresh = type(cfg.popSeen) == "table" and cfg.popSeen or {}, {}, {}
+    local realm = M.RealmKey()
+    for _, e in ipairs(undercuts(M.LastScanDay(realm), time(), true)) do
+      if M.IsGearItem(tonumber(e.key)) ~= true then
+        local k = realm .. "|" .. e.key
+        now[k] = e.ask
+        if seen[k] ~= e.ask then fresh[#fresh + 1] = e end
+      end
+    end
+    for k, v in pairs(seen) do
+      if k:sub(1, #realm + 1) ~= realm .. "|" then now[k] = v end   -- another realm's stay
+    end
+    cfg.popSeen = next(now) and now or nil
+    if #fresh > MAXN then
+      local names = {}
+      for i = 1, #fresh do names[i] = M.ItemName(fresh[i].key) end
+      show("undercut", nil, #fresh .. " of your items", table.concat(names, ", "))
+      return
+    end
+    for _, e in ipairs(fresh) do
+      show("undercut", e.key, M.ItemName(e.key), "Now " .. M.MoneyPlain(e.cur) .. ", you ask " .. M.MoneyPlain(e.ask))
+    end
+  end
+
+  local waiting
+  M.On("DATA_CHANGED", function(scope)
+    if waiting or not (scope == "prices" or scope == "live" or scope == "sync" or scope == "inventory") then return end
+    local cfg = conf()
+    if not (cfg and cfg.popUndercut == true) then return end
+    waiting = true
+    C_Timer.After(1.5, function() waiting = nil; M.CheckUndercuts() end)
+  end)
+
+  M._popups = pops   -- for the tests
+end
 
 -- tab 1 of the window (the tab registry is missing only after a /reload into a new version)
 if M.RegisterTab then

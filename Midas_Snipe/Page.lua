@@ -20,7 +20,7 @@ local L = S.Logic
 local P = {}
 S.Page = P
 
-local floor, max, min = math.floor, math.max, math.min
+local floor, max, min, abs = math.floor, math.max, math.min, math.abs
 
 local PAD, GAP, CARD_H = 8, 10, 92
 local GAIN_H = 66                              -- the profit strip of the results
@@ -156,12 +156,111 @@ local function short(s)
   return s
 end
 
+-- The terminal in focus (Snipe.lua, the focus): a soft gold line around it that
+-- breathes, and the seconds left in the head of its book, between SUPPLY and
+-- TOTAL; on a tile without the room it stands in for SUPPLY as long as it lasts
+-- (the seconds alone would read as silver). The line lies on the tile's own
+-- border and in the gap to its neighbours, so it covers nothing. Built with a
+-- tile's first focus; the game moves the light by itself, no script runs for it.
+local GLOW = { 0.80, 0.34, 0.20, 0.10, 0.04 }  -- the border, then one px further out each
+local function textW(fs, least)
+  local w = fs:GetStringWidth()
+  return type(w) == "number" and w > 0 and w or least
+end
+local function focusTip(h)
+  local lines = h.id and GameTooltip and S.core.focusTip(h.id)
+  if not lines then return end
+  GameTooltip:SetOwner(h, "ANCHOR_TOP")
+  GameTooltip:SetText("In focus", 1, 1, 1)
+  for _, line in ipairs(lines) do GameTooltip:AddLine(line, 0.82, 0.85, 0.92, true) end
+  GameTooltip:Show()
+end
+local function buildFocus(t)
+  local core = S.core
+  local g = CreateFrame("Frame", nil, t)
+  g:SetAllPoints(t)
+  for i, a in ipairs(GLOW) do
+    local o = i - 1
+    local function side(p1, x1, y1, p2, x2, y2, wide)
+      local tex = g:CreateTexture(nil, "ARTWORK")
+      tex:SetColorTexture(core.color("accent", a))
+      tex:SetPoint(p1, x1, y1)
+      tex:SetPoint(p2, x2, y2)
+      if wide then tex:SetHeight(1) else tex:SetWidth(1) end
+    end
+    side("TOPLEFT", -o, o, "TOPRIGHT", o, o, true)
+    side("BOTTOMLEFT", -o, -o, "BOTTOMRIGHT", o, -o, true)
+    side("TOPLEFT", -o, o - 1, "BOTTOMLEFT", -o, 1 - o)
+    side("TOPRIGHT", o, o - 1, "BOTTOMRIGHT", o, 1 - o)
+  end
+  local anim = g.CreateAnimationGroup and g:CreateAnimationGroup()
+  local fade = anim and anim:CreateAnimation("Alpha")
+  if fade then
+    fade:SetFromAlpha(1)
+    fade:SetToAlpha(0.45)
+    fade:SetDuration(1.2)
+    fade:SetSmoothing("IN_OUT")
+    anim:SetLooping("BOUNCE")
+    g:SetScript("OnShow", function() anim:Play() end)
+    g:SetScript("OnHide", function() anim:Stop() end)
+  end
+  g:Hide()
+  t.glow = g
+
+  local h = CreateFrame("Frame", nil, t.body)
+  h.wash = h:CreateTexture(nil, "BACKGROUND")
+  h.wash:SetAllPoints()
+  h.wash:SetColorTexture(core.color("accent", 0.14))
+  h.text = ui.Text(h, "tiny", "accent", "semi")
+  h.text:SetPoint("CENTER", 0, 0)
+  h.text:SetWordWrap(false)
+  h:EnableMouse(true)
+  h:SetScript("OnEnter", focusTip)
+  h:SetScript("OnLeave", function(self)
+    if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
+  end)
+  h:Hide()
+  t.hint = h
+end
+local function paintFocus(t, left)
+  local h = t.hint
+  if not left then
+    if h and h.left then
+      h.left = nil
+      if GameTooltip and GameTooltip:IsOwned(h) then GameTooltip:Hide() end
+      h:Hide()
+      t.glow:Hide()
+      t.sizeHead:Show()
+    end
+    return
+  end
+  local tw = t.tw or TILE_W
+  if h and h.left == left and h.id == t.id and h.tw == tw then return end
+  if not h then buildFocus(t); h = t.hint end
+  h.left, h.id, h.tw = left, t.id, tw
+  local supply = 8 + (t.pw or BOOK_PRICE) + 8
+  local total = tw - 8 - textW(t.sumHead, 30)
+  h.text:SetText("FOCUS " .. left .. "s")
+  local w = textW(h.text, 48) + 6
+  local x = total - 4 - w
+  local beside = x >= supply + textW(t.sizeHead, 40) + 4
+  if not beside then x = supply - 3 end
+  t.sizeHead:SetShown(beside)
+  h:SetSize(w, BOOK_Y - BOOK_HEAD - 1)
+  h:ClearAllPoints()
+  h:SetPoint("TOPLEFT", t.body, "TOPLEFT", x, 1 - BOOK_HEAD)
+  h:Show()
+  t.glow:Show()
+  if GameTooltip and GameTooltip:IsOwned(h) then focusTip(h) end     -- an open tooltip counts along
+end
+
 -- the state of one terminal: runs with every answer
 local function paintTile(t)
   local core = S.core
   local id = t.id
   if not id then return end
   local r = core.runOf(id)
+  paintFocus(t, core.focusLeft(id))
   local mode, big, small = core.face(id)
   if not r then
     local buy, sell = core.limits(id)
@@ -1188,7 +1287,9 @@ end
 -- the strip and its button grow with the room: big on the full screen. sw is
 -- the room at each side of the button.
 local function shapeDeck(dh, bw, sw)
-  if deck.dh == dh and deck.bw == bw and deck.sw == sw then return end
+  -- another font or text size gave the labels their base size back
+  local f0, s0 = deck.btn.big:GetFont()
+  if deck.dh == dh and deck.bw == bw and deck.sw == sw and deck.bigF == f0 and abs((s0 or 0) - (deck.bigS or 0)) < 0.1 then return end
   deck.dh, deck.bw, deck.sw = dh, bw, sw
   local tall = dh >= DECK_TALL
   deck.tall = tall
@@ -1198,6 +1299,7 @@ local function shapeDeck(dh, bw, sw)
   local size = dh >= 110 and 30 or (dh >= 80 and 24 or 17)
   local file, _, flags = b.big:GetFont()
   if file then b.big:SetFont(file, size, flags or "") end
+  deck.bigF, deck.bigS = file, size
   local f2, _, fl2 = b.small:GetFont()
   if f2 then b.small:SetFont(f2, dh >= 80 and 13 or 11, fl2 or "") end
   b.big:ClearAllPoints()
@@ -1489,8 +1591,8 @@ end
 -- names as well. No field ever drops out.
 local function fitQty(t, tw)
   local file, size, flags = t.bookNote:GetFont()    -- the font the names start from
-  if t.qtyW == tw and t.qtySize == size then return end
-  t.qtyW, t.qtySize = tw, size
+  if t.qtyW == tw and t.qtySize == size and t.qtyFont == file then return end
+  t.qtyW, t.qtySize, t.qtyFont = tw, size, file
   local names, labels, boxes, gaps
   if tw >= LEAST_W then
     names = { "Post qty", "Buy qty", "Min qty" }
@@ -1660,6 +1762,7 @@ local function layoutTiles(on, w, h)
         end
       else
         t.shownId, t.on, t.autoOn = nil, nil, nil
+        paintFocus(t, nil)
         t.strip:SetColorTexture(1, 1, 1, 0)
         if firstFree then
           firstFree = false
@@ -1938,12 +2041,15 @@ paintFeed = function()
     feed.find:SetText(#f.found > 0 and ("finder: " .. #f.found .. " found, stopped") or "finder: off")
   end
   local log = d.log or {}
+  local tw = 0
   feed.empty:SetShown(#log == 0)
   for i, line in ipairs(feed.lines) do
     local e = i <= (feed.fit or 0) and log[#log - i + 1] or nil
     if type(e) == "table" then
       local buy = e.k == "b"
-      line.time:SetText(date("%H:%M", e.t or 0))
+      local clock = MidasAPI and MidasAPI.FormatClock            -- as the game clock: 14:05 or 2:05pm
+      line.time:SetText(clock and clock(e.t or 0, nil, true) or date("%H:%M", e.t or 0))
+      tw = max(tw, textW(line.time, 30))
       line.kind:SetText(buy and "BUY" or "POST")
       line.kind:SetTextColor(core.color(buy and "green" or "red"))
       -- the price of one piece, where the entry holds more than one: in a
@@ -1960,6 +2066,17 @@ paintFeed = function()
     else
       line.time:SetText(""); line.kind:SetText(""); line.what:SetText(""); line.sum:SetText("")
       line.each:SetText("")
+    end
+  end
+  -- a wider time ("12:31pm") moves the two columns behind it, and only then
+  local dx = max(0, math.ceil(tw) + 4 - 36)
+  if dx ~= feed.dx then
+    feed.dx = dx
+    for i, line in ipairs(feed.lines) do
+      local y = -84 - (i - 1) * FEED_STEP
+      line.kind:SetPoint("TOPLEFT", 46 + dx, y)
+      line.what:SetPoint("TOPLEFT", 80 + dx, y)
+      line.what:SetWidth(max(40, (feed.nw or 40) - dx))
     end
   end
 end
@@ -2050,6 +2167,7 @@ layoutFeed = function(fw, room)
   -- the price per piece gets a column of its own where the name keeps its room
   feed.each = fw - 80 - 74 - 14 - 74 >= 70
   local nw = fw - 80 - 74 - 14 - (feed.each and 74 or 0)
+  feed.nw, feed.dx = nw, nil          -- paintFeed makes room for the time
   for _, line in ipairs(feed.lines) do
     line.what:SetWidth(max(40, nw))
     line.each:SetShown(feed.each)
@@ -2071,6 +2189,14 @@ function P.Paint(only)
   end
   for _, t in ipairs(tiles) do
     if t.id and t:IsShown() and (not only or t.id == only) then paintTile(t) end
+  end
+end
+
+-- a second of the focus is gone: its terminal alone counts on
+function P.Focus(id)
+  if not (shown and ui and bar and view == "term" and S.core.enabled()) then return end
+  for _, t in ipairs(tiles) do
+    if t.id == id and t:IsShown() then paintFocus(t, S.core.focusLeft(id)) end
   end
 end
 

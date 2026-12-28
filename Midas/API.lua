@@ -87,6 +87,14 @@
 --       group = nil for ungrouped items
 --   MidasAPI.IsWatched(item)          -> boolean         false without data; a link of suffixed
 --                                        gear checks its BASE item (variants via their gr: key)
+--   MidasAPI.AddToWatchlist(items, group) -> added, known, group | nil, err
+--       puts items ({ item, ... }, links, ids or itemKeys) on the player's watchlist, new
+--       ones and those without a group into group (created when missing; cut to 24 bytes;
+--       at most 20 groups). known = on the list before; an item keeps the group it has.
+--       group in the answer = nil when there was no room for it. Changes what the player
+--       set up: call it from a click of theirs only. Has("watchlist.add"), since 1.4.12
+--   MidasAPI.FormatClock(ts, seconds, tight) -> string | nil   a time of day as the player's
+--       game clock shows it: "14:05" or "2:05 PM"; tight = "2:05pm". Has("clock"), since 1.4.12
 --   MidasAPI.GetAlerts()              -> table | nil     your price alerts, this realm:
 --       { [itemKey] = { below, above, belowFired, aboveFired, belowAt, aboveAt } }
 --       below/above = limits (copper, nil = unset); *Fired = the side has fired and not
@@ -216,6 +224,7 @@
 --           OpenItem, ItemPages, LinkBar);
 --           disenchant (GetDisenchantValue, since Midas 1.4.7);
 --           tradelog, owned (GetTradeLog, GetOwned, since Midas 1.4.11);
+--           watchlist.add, clock (AddToWatchlist, FormatClock, since Midas 1.4.12);
 --           since Midas 1.4.9 with the window MidasAPI.UI.API_VERSION = 3: Book
 --           (the offer book as a widget)
 --
@@ -398,6 +407,7 @@ local FEATURES = {
   ["modules.pages"] = true,
   disenchant = true,
   tradelog = true, owned = true,
+  ["watchlist.add"] = true, clock = true,
 }
 
 -- Background searches ----------------------------------------------------------
@@ -877,6 +887,27 @@ function API.IsWatched(item)
   local key = keyV2(item)
   if not (key and M.IsWatched and type(M.db.watch) == "table") then return false end
   return M.IsWatched(key) == true
+end
+
+function API.AddToWatchlist(items, group)
+  if not (M.db and M.WatchAddAll) then return nil, "data" end
+  if type(items) ~= "table" then return nil, "items" end
+  if group ~= nil and type(group) ~= "string" then return nil, "group" end
+  local keys = {}
+  for i = 1, #items do
+    local key = keyV2(items[i])
+    local id = key and (tonumber(key) or tonumber(key:match("^gr?:(%d+)")))
+    if key and not (id and id >= PSEUDO_MIN) then keys[#keys + 1] = key end
+  end
+  local added, known, name = M.WatchAddAll(keys, group)
+  if added > 0 or known > 0 then M.Fire("DATA_CHANGED", "watch", true) end
+  return added, known, name
+end
+
+function API.FormatClock(ts, seconds, tight)
+  ts = tonumber(ts)
+  if not (ts and M.Clock) then return nil end
+  return M.Clock(ts, seconds and true or nil, tight and true or nil)
 end
 
 function API.GetAlerts()

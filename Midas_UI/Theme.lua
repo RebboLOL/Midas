@@ -33,6 +33,33 @@ if LOCALE == "zhTW" or LOCALE == "zhCN" or LOCALE == "koKR" then
   if sys then T.FONT, T.FONT_MED, T.FONT_SEMI = sys, sys, sys; T.CJK = true end
 end
 
+-- Settings > Interface > "Font" (config.fontFace, nil = Inter). T.FONT,
+-- T.FONT_MED and T.FONT_SEMI stay the names of the three weights everywhere;
+-- T.Face puts the chosen font behind them at the moment one is set. A font the
+-- client cannot load is not offered. No choice on Chinese / Korean clients.
+local FACES = {
+  { key = "inter", label = "Inter", T.FONT, T.FONT_MED, T.FONT_SEMI },
+  { key = "game", label = "Game", STANDARD_TEXT_FONT or "Fonts\\FRIZQT__.TTF" },
+  { key = "narrow", label = "Narrow", "Fonts\\ARIALN.TTF" },
+}
+T.fontFace = "inter"
+local faceNow = FACES[1]
+function T.FaceList()
+  local out = {}
+  if T.CJK then return out end
+  for i, f in ipairs(FACES) do
+    if i == 1 or loadable(f[1]) then out[#out + 1] = { key = f.key, label = f.label } end
+  end
+  return out
+end
+function T.Face(font)
+  if faceNow == FACES[1] or T.CJK then return font end
+  if font == T.FONT_SEMI and font ~= T.FONT then return faceNow[3] or faceNow[1] end
+  if font == T.FONT_MED and font ~= T.FONT then return faceNow[2] or faceNow[1] end
+  if font == T.FONT then return faceNow[1] end
+  return font
+end
+
 -- The game's CJK fonts lack some typographic signs Inter has (the chip arrow
 -- among them): on those clients they are swapped for plain ASCII (#cjkglyph)
 local GLYPH_SUB = {
@@ -110,7 +137,7 @@ T.Scaled = scaled
 function T.RegFont(fs, font, size, fixed)
   fs._mFont, fs._mSize = font, size
   if fixed then fontReg[fs] = nil else fontReg[fs] = true end
-  fs:SetFont(font, fixed and size or scaled(size), "")
+  fs:SetFont(fixed and font or T.Face(font), fixed and size or scaled(size), "")
   -- CJK clients: this font string filters its own text (instance field only,
   -- the shared FontString methods stay untouched)
   if T.CJK and not fs._midasSafe and fs.GetObjectType and fs:GetObjectType() == "FontString" then
@@ -130,10 +157,10 @@ function T.OnFontScale(fn) relayout[#relayout + 1] = fn end
 local function fitNow(fs)
   local base, w = fs._mSize, fs._mFit
   local size = scaled(base)
-  fs:SetFont(fs._mFont, size, "")
+  fs:SetFont(T.Face(fs._mFont), size, "")
   if T.fontScale <= 1 or not w or w <= 0 then return end
   local nat = (fs.GetUnboundedStringWidth or fs.GetStringWidth)(fs) or 0
-  if nat > w then fs:SetFont(fs._mFont, math.max(base, math.floor(size * w / nat * 2) / 2), "") end
+  if nat > w then fs:SetFont(T.Face(fs._mFont), math.max(base, math.floor(size * w / nat * 2) / 2), "") end
 end
 function T.FitLabel(fs, w)
   if not fs._mSize then return end
@@ -143,6 +170,26 @@ function T.FitLabel(fs, w)
   if first then T.OnFontScale(function() fitNow(fs) end) end
 end
 
+local function refont()
+  for fs in pairs(fontReg) do fs:SetFont(T.Face(fs._mFont), scaled(fs._mSize), "") end
+  for _, fn in ipairs(relayout) do
+    local ok, err = pcall(fn)
+    if not ok and geterrorhandler then geterrorhandler()(err) end
+  end
+end
+
+-- Set the font (a key of T.FaceList, nil = Inter); returns true when it changed.
+function T.SetFontFace(key)
+  local to = FACES[1]
+  if key and not T.CJK then
+    for i = 2, #FACES do if FACES[i].key == key and loadable(FACES[i][1]) then to = FACES[i] end end
+  end
+  if to == faceNow then return false end
+  faceNow, T.fontFace = to, to.key
+  refont()
+  return true
+end
+
 -- Set the text size (1 = 100 %, 5 % steps); returns true when it changed.
 function T.SetFontScale(v)
   v = tonumber(v) or 1
@@ -150,11 +197,7 @@ function T.SetFontScale(v)
   v = math.floor(v * 20 + 0.5) / 20
   if v == T.fontScale then return false end
   T.fontScale = v
-  for fs in pairs(fontReg) do fs:SetFont(fs._mFont, scaled(fs._mSize), "") end
-  for _, fn in ipairs(relayout) do
-    local ok, err = pcall(fn)
-    if not ok and geterrorhandler then geterrorhandler()(err) end
-  end
+  refont()
   return true
 end
 
@@ -647,7 +690,7 @@ function T.TabBar(parent, labels, onSelect)
     local n = #list
     local function measure(size)
       for _, b in ipairs(list) do
-        b.fs:SetFont(T.FONT_MED, size, "")
+        b.fs:SetFont(T.Face(T.FONT_MED), size, "")
         b.textW = math.floor(b.fs:GetStringWidth() + 0.5)
       end
     end
@@ -1018,6 +1061,9 @@ function T.HelpText(key)
   return table.concat(out, "\n\n")
 end
 
--- text size (Settings): set as soon as the saved config is there, before the
+-- font and text size (Settings): set as soon as the saved config is there, before the
 -- login steps build any font string (Core.lua fires DB_READY)
-M.On("DB_READY", function() T.SetFontScale((M.db.config.fontScale) or 1) end)
+M.On("DB_READY", function()
+  T.SetFontFace(M.db.config.fontFace)
+  T.SetFontScale((M.db.config.fontScale) or 1)
+end)

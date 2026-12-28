@@ -2221,7 +2221,7 @@ function M.PrintStatus()
   M.Print(string.format("Realm %s: %d items, %d daily values. Last scan day: %s.",
     realm, items, rows, last >= 0 and M.DayLabel(last) or "-"))
   if M.db.config.lastIngest then
-    M.Print("Last scan: " .. date("%Y-%m-%d %H:%M", M.db.config.lastIngest))
+    M.Print("Last scan: " .. date("%Y-%m-%d ", M.db.config.lastIngest) .. M.Clock(M.db.config.lastIngest))
   end
 end
 

@@ -43,9 +43,13 @@ local function median(list)
 end
 
 -- ===== Data =================================================================
--- "06" for a window starting on the full hour, else "05:30" (half-hour zones)
+-- "06" for a window starting on the full hour, else "05:30" (half-hour zones);
+-- "6 AM" when the game's clock runs on 12 hours
 local function hm(t)
-  return (date("%M", t) == "00") and date("%H", t) or date("%H:%M", t)
+  if not M.Clock24() then
+    return (date(date("%M", t) == "00" and "%I %p" or "%I:%M %p", t):gsub("^0", ""))
+  end
+  return (date("%M", t) == "00") and date("%H", t) or M.Clock(t)
 end
 
 -- local midnight that starts the oldest day of the grid
@@ -245,8 +249,8 @@ function M.HeatModel(key, now)
     local b = colB0[c]
     local col = { c = c, b0 = b, past = 0, n = 0, short = "", range = "" }
     if b then
-      col.short = hm(b) .. DASH .. hm(b + STEP)
-      col.range = date("%H:%M", b) .. DASH .. date("%H:%M", b + STEP)
+      col.short = M.ClockSpan(b, b + STEP, true)
+      col.range = M.ClockSpan(b, b + STEP)
     end
     local sl, sq = 0, 0
     for r = 1, NROW do
@@ -307,7 +311,7 @@ function M.HeatRanges(model, list)
   local out, s, p = {}, nil, nil
   local function push()
     local a, b = model.cols[s].b0, model.cols[p].b0
-    if a and b then out[#out + 1] = date("%H:%M", a) .. DASH .. date("%H:%M", b + STEP) end
+    if a and b then out[#out + 1] = M.ClockSpan(a, b + STEP) end
   end
   for _, c in ipairs(list) do
     if not s then s, p = c, c
@@ -697,11 +701,11 @@ function M.HeatPaintSel()
   end
   hv.selEdge:Place(g.x0 + (c - 1) * (g.colW + GAP), -(g.y0 + (r - 1) * (g.rowH + GAP)), g.colW, g.rowH, C.text, 1)
   local row = model.rows[r]
-  A.when:SetText(date("%a %d %b", row.ts) .. SEP .. date("%H:%M", cell.b0) .. DASH .. date("%H:%M", cell.b1))
+  A.when:SetText(date("%a %d %b", row.ts) .. SEP .. M.ClockSpan(cell.b0, cell.b1))
   local metric = metricNow()
   if cell.has then
     local srcTxt
-    if cell.own == 1 and cell.lastOwn then srcTxt = "Your scan at " .. date("%H:%M", cell.lastOwn)
+    if cell.own == 1 and cell.lastOwn then srcTxt = "Your scan at " .. M.Clock(cell.lastOwn)
     elseif cell.own == 1 then srcTxt = "Your scan, price unchanged until the next one"
     elseif cell.own > 1 then srcTxt = cell.own .. " scans of yours, their median counts"
     else srcTxt = "Midas Server  \194\183  all scanners" end

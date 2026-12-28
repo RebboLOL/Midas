@@ -564,7 +564,7 @@ function M.CommInfo()
   local log = {}
   for i = #commLog, 1, -1 do
     local e = commLog[i]
-    log[#log + 1] = { dir = e.dir, text = e.text, clock = date("%H:%M:%S", e.t) }
+    log[#log + 1] = { dir = e.dir, text = e.text, clock = M.Clock(e.t, true) }
     if #log >= 16 then break end
   end
   return {

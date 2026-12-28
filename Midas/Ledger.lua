@@ -2085,7 +2085,7 @@ local function eventText(e)
   else
     what = string.format("%+d x %s", e.q or 0, (e.id and M.ItemName and M.ItemName(tostring(e.id))) or tostring(e.id))
   end
-  return string.format("%s  %s  %s  (%s)", date("%H:%M:%S", e.ts or 0), def and def.label or tostring(e.cat), what, e.src or "?")
+  return string.format("%s  %s  %s  (%s)", M.Clock(e.ts or 0, true), def and def.label or tostring(e.cat), what, e.src or "?")
 end
 
 function M.LedgerSlash(arg)

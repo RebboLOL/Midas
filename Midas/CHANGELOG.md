@@ -12,12 +12,23 @@
   - **Charts: trades at a neutral auction house stand out.** Their dots carry a rose ring, and hovering one names the auction house.
   - **Watchlist: a Neutral AH checkbox.** It switches the table to the prices of your scans at a neutral auction house, next to Fair and the price at home.
   - **Start: the neutral price in Next moves.** BUY and SELL ideas name what the item last cost at a neutral auction house, if you scanned one within two weeks.
-- **Live Snipe: two fixes.**
-  - **Min qty on every terminal.** The field no longer disappears on narrow terminals; there the three quantity fields share the line under the short names Post, Buy and Min.
+- **Live Snipe: the focus shows, and it moves on.**
+  - **See which item is being undercut.** Its terminal glows and counts the seconds for which the auction house is asked for this item alone; hover the count for the reason.
+  - **Three misses, then the others.** An item whose offers go to others three times in a row lets the other terminals go first for a round, instead of keeping the focus for minutes.
+  - **Fixed: Min qty missing on narrow terminals.** The field no longer disappears on narrow terminals; there the three quantity fields share the line under the short names Post, Buy and Min.
   - **Fixed: BREAK EVEN did not follow Buy to.** With units in your bags the line stood at what those had cost, whatever you typed. It is now always the lowest price without a loss for a unit bought at Buy to, after the 5 % auction house cut.
 - **Tooltips: more in the Midas window, less elsewhere if you like.**
   - **Just the prices, the rest on Shift.** Settings > Tooltips > Without the key leaves only the auction house price and the vendor price on an item until you hold Shift, Ctrl or Alt.
   - **The Midas lines inside the Midas window.** Hovering an item in the Watchlist, Trades, Crafting and every other tab now shows the same lines as in your bags, with the disenchant value and the AH supply.
+- **Charts: how far a price spreads.** Tick Spread above the chart and box plots stand behind the price line, one per day, week or month: lowest and highest price, the middle half and the median, with the numbers when you hover.
+- **Pop-ups: sold and undercut, if you want them.**
+  - **Auction sold.** A small pop-up names the item the moment one of your auctions sells, wherever you are. Settings > Auction house > Auction sold switches it on.
+  - **Auction undercut.** Another one tells you when Midas sees a price below yours: after a scan, when you look at the item in the auction house, or through data sharing. Switch it on in the same place; drag either one to where you want it.
+- **Shopping Lists: watch a whole list.** Watch all puts every item of a list on your watchlist, in a group named after the list.
+- **Settings: a font of your choice.** Settings > Interface > Font switches all Midas windows between Inter, the game's own font and a narrow one.
+- **Times follow your game clock.** With the 12-hour clock in the game's settings, Midas now writes 2:05 PM instead of 14:05 everywhere.
+- **Fixed: Current for gear with a suffix.** For weapons and armor "of the ..." taken over from Auctionator, Current now is the price seen last instead of the lowest of the day.
+- **Fixed: crafted wands and disenchanting.** Lesser and Greater Magic Wand and Lesser and Greater Mystic Wand no longer show a disenchant value; the game does not let you disenchant them.
 - **Watchlist: two fixes.**
   - **Fixed a bug where many groups run into the preview chart.** Group chips that do not fit now wrap onto the next line, and the table moves down with them.
   - **Fixed a bug where "price alerts" covers the preview's title and help.** The link now has a line of its own.

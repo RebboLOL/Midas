@@ -331,6 +331,16 @@ local function buildHead(panel)
   ui.HelpTip(head.io, "Import / Export", {
     "Shows this list as text, in the format of Auctionator. Copy it, or paste lists over it and press Import.",
   })
+  head.watch = ui.Button(head, "Watch all", 76, 22)
+  head.watch:SetPoint("RIGHT", head.io, "LEFT", -6, 0)
+  head.watch:SetScript("OnClick", function()
+    tools.note, tools.noteAt = core().toWatchlist(), GetTime()
+    P.Refresh()
+  end)
+  ui.HelpTip(head.watch, "Watch all", {
+    "Puts every item of this list on your Midas watchlist, in a group with the name of the list.",
+    "Items you watch already stay in the group they have. The list itself does not change.",
+  })
   head.redo = ui.Button(head, "Recompute", 92, 22)
   head.redo:SetPoint("RIGHT", head.check, "LEFT", -6, 0)
   head.redo:SetScript("OnClick", function() core().computeDeals() end)
@@ -759,6 +769,8 @@ function P.Refresh()
   head.del:SetShown(not de)
   head.ren:SetShown(not de)
   head.io:SetShown(not de)
+  local canWatch = not de and c.canWatch()
+  head.watch:SetShown(canWatch)
   head.redo:SetShown(de)
   -- right to left; each button as wide as its label needs
   local btnW
@@ -769,6 +781,7 @@ function P.Refresh()
   else
     btnW = fitButton(head.check, 92) + 6 + fitButton(head.del, 70) + 6 + fitButton(head.ren, 70)
       + 6 + fitButton(head.io, 112)
+    if canWatch then btnW = btnW + 6 + fitButton(head.watch, 76) end
   end
   head.title:SetWidth(max(80, mw - btnW - 12))
   head.title:SetText(de and "Disenchant deals" or L.Active(d).name)

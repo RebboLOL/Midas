@@ -178,9 +178,9 @@ local E = {
     body = "Even at the trimmed market level one auction is unlikely to sell: more is listed than buyers take. Fair stays at the market level instead of chasing the price down \226\128\148 post fewer, not cheaper.",
     tags = { "oversupplied", "too many", "flooded", "saturated", "low odds" } },
   { id = "lines", t = "prices", sec = "On the chart", title = "Lines and dots",
-    body = "Gold: the daily cheapest price, with a faint glow under it; a dashed gap is a day without a scan. Purple: Fair. Blue: Floor MA. Dots: your own buys and sells, with a rose ring when made at a neutral auction house; a small rose dot at the edge of the Charts tab is a neutral trade off the scale, hover it for the price. Mint: Crafted, what the item cost to make (Crafting, beta). Rose: your scans at a neutral auction house (Settings > Charts). Faint grey lines with the values at the left edge mark round prices, if you switch them on (Settings > Charts). Crafted, Fair, My trades and Floor MA switch on and off at the top right of the window.",
-    go = { { "Neutral AH line", openSetting("chartNeutral") }, { "Price axis labels", openSetting("chartValueTicks") }, { "Line style", openSetting("lineStyle") } },
-    tags = { "legend", "colors", "purple line", "blue line", "mint line", "rose line", "dots", "dashed", "glow", "chart lines", "price labels", "axis labels", "grid lines" } },
+    body = "Gold: the daily cheapest price, with a faint glow under it; a dashed gap is a day without a scan. Purple: Fair. Blue: Floor MA. Dots: your own buys and sells, with a rose ring when made at a neutral auction house; a small rose dot at the edge of the Charts tab is a neutral trade off the scale, hover it for the price. Mint: Crafted, what the item cost to make (Crafting, beta). Rose: your scans at a neutral auction house (Settings > Charts). Faint grey lines with the values at the left edge mark round prices, if you switch them on (Settings > Charts). Spread, above the chart, puts box plots behind the line, one per day, week or month: the thin stem runs from the lowest to the highest price, the box holds the middle half and the line in it is the median; with fewer than five prices only the stem is drawn. Crafted, Fair, My trades and Floor MA switch on and off at the top right of the window.",
+    go = { { "Price spread", openSetting("chartSpread") }, { "Neutral AH line", openSetting("chartNeutral") }, { "Price axis labels", openSetting("chartValueTicks") }, { "Line style", openSetting("lineStyle") } },
+    tags = { "legend", "colors", "spread", "box plot", "median", "range", "purple line", "blue line", "mint line", "rose line", "dots", "dashed", "glow", "chart lines", "price labels", "axis labels", "grid lines" } },
   { id = "floorma", t = "prices", sec = "On the chart", title = "Floor MA \226\128\148 the blue line",
     body = "The moving average of the daily cheapest prices over 20 days \226\128\148 a third of the history while it is shorter than 60 days, at least 4. It runs over the whole history, so the line stays the same in every timeframe.",
     tags = { "moving average", "ma", "average", "trend", "blue line", "floor" } },
@@ -428,9 +428,9 @@ local E = {
     body = "Midas keeps every store per realm and faction. /midas realms lists them; /midas realmmerge <old name> moves the old history into the current market.",
     cmd = "/midas realms", tags = { "lost data", "missing history", "realm rename", "merge", "data gone" } },
   { id = "fx_notsell", t = "fix", sec = "Trading", title = "Auctions do not sell",
-    body = "Check the sell odds and the sell speed in the tooltip. Low odds even at Fair mean oversupply: post fewer at a time rather than undercutting harder. The Trades tab shows your sell-through per item.",
+    body = "Check the sell odds and the sell speed in the tooltip. Low odds even at Fair mean oversupply: post fewer at a time rather than undercutting harder. The Trades tab shows your sell-through per item. Settings > Auction house > Auction undercut shows a small pop-up when Midas sees a price below yours.",
     go = { { "Sell odds", "@odds" }, { "Sell speed", "@speed" } },
-    tags = { "not selling", "won't sell", "wont sell", "expired", "returned", "no buyers", "undercut" } },
+    tags = { "not selling", "won't sell", "wont sell", "expired", "returned", "no buyers", "undercut", "pop-up", "popup", "notification" } },
   { id = "fx_missing", t = "fix", sec = "Trading", title = "A sale is missing in Trades or the Ledger",
     body = "Trades reads the AH mail while your mailbox is open and dates a sale by its mail. The Ledger counts gold when it lands in your bags, so a sale still waiting in the mailbox joins when you take it \226\128\148 the two can differ for a few days.",
     tags = { "missing sale", "not recorded", "trade log", "mail", "ledger wrong", "sale not counted" } },
@@ -450,9 +450,9 @@ local E = {
   { id = "fx_tip", t = "fix", sec = "Window and settings", title = "The tooltip shows too much",
     body = "Settings > Tooltips: Full, Reduced (the signal and Current vs Fair), Custom or Off. Custom shows the market lines you pick: signal and price, sell speed, AH supply, sell odds, what you paid. The docked tooltip chart and the craft lines have switches of their own; the disenchant results, the stack price, the vendor price, the TSM values (with TradeSkillMaster installed) and the value of a kill on a creature's tooltip are off unless you switch them on. " .. LQ .. "Show on key" .. RQ .. " keeps the tooltip plain until you hold Shift, Ctrl or Alt over an item; " .. LQ .. "Without the key" .. RQ .. " leaves the auction house price and the vendor price on it until then.",
     go = { { "Tooltip lines", openSetting("tooltipMode") }, { "Show on key", openSetting("tooltipKey") }, { "Only the prices", openSetting("tooltipShort") } }, tags = { "only price", "vendor price", "tooltip too big", "too much text", "hide tooltip", "compact", "clutter" } },
-  { id = "fx_text", t = "fix", sec = "Window and settings", title = "The text is too small",
-    body = "Settings > Interface > Text size scales the text of every Midas window from 90 to 130%; the windows keep their size and item tooltips the game font.",
-    go = { { "Text size", openSetting("textSize") } }, tags = { "font", "small text", "hard to read", "bigger", "scale", "font size" } },
+  { id = "fx_text", t = "fix", sec = "Window and settings", title = "The text is too small or hard to read",
+    body = "Settings > Interface > Text size scales the text of every Midas window from 90 to 130%; the windows keep their size. " .. (T.CJK and "" or "Font, right below it, switches between Inter, the font of your game and a narrow one. ") .. "Item tooltips keep the game font.",
+    go = { { "Text size", openSetting("textSize") }, not T.CJK and { "Font", openSetting("fontFace") } or nil }, tags = { "font", "typeface", "lettering", "small text", "hard to read", "bigger", "scale", "font size" } },
   { id = "fx_open", t = "fix", sec = "Window and settings", title = "The window opens by itself",
     body = LQ .. "Open Midas with the auction house" .. RQ .. " in Settings > Interface; the coin button next to Midas Scan and /midas open it either way.",
     go = { { "Open with the AH", openSetting("openWithAH") } }, tags = { "auto open", "popup", "opens itself", "annoying" } },
@@ -1124,7 +1124,7 @@ function M.BuildHelp(panel)
     if not fn then return end
     local w, h = math.floor(r.canvas:GetWidth() or 0), math.floor(r.canvas:GetHeight() or 0)
     local hl = (M.FairHalflife and M.FairHalflife()) or 7
-    local key = w .. "x" .. h .. "@" .. T.fontScale .. "/" .. hl
+    local key = w .. "x" .. h .. "@" .. T.fontScale .. T.fontFace .. "/" .. hl
     if r.demoKey == key then return end
     r.demoKey = key
     fn(r.canvas)

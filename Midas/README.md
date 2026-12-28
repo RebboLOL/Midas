@@ -173,6 +173,12 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    layout? The **Dashboard | Classic** switch next to the tabs brings back the earlier start page
    (net worth, market today, buy low / sell high, movers with price alerts, your trades); Midas
    remembers the choice.
+   **Pop-ups** (off until you switch them on, Settings > Auction house): a small one names the item the moment
+   one of your auctions sells; another one says when Midas learns of a price below yours – after a scan, when you
+   look at the item in the auction house, or through data sharing. The game itself does not report undercuts, so
+   nothing shows without a newer price or when your auctions were last seen more than a day ago (two days on TBC
+   Anniversary), and weapons and armor stay out because their variants differ in worth.
+   Drag a pop-up to where you want it; a click opens the item, a right-click closes it.
 2. **Watchlist** – the heart of Midas: your **account-wide** watchlist as a full ranked table (shared
    across all your characters). **Type in the search box to find & add items**, **right-click a row to
    remove** it, click column headers to sort; **hover a row** for the mini price chart + stats on the
@@ -260,7 +266,8 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    use for it ("font size", "gold icons", "lag", "missing data" ...) and says why a row matched;
    **Show in <group>** opens the group with that option marked. **Changed** lists every option that
    differs from a fresh install, each with a **Reset**, and every group has **Reset group**. Highlights:
-   the item-tooltip style with a live preview, the text size of every Midas window (90-130%), the
+   the item-tooltip style with a live preview, the text size of every Midas window (90-130%) and
+   its font (Inter, the font of your game, a narrow one), pop-ups for sold and undercut auctions, the
    click-shortcut keys, the chart timeframes and lines, the Fair half-life with a live chart, the
    beta modules, a "what leaves your PC" summary for the Datalink and the community sync, and under
    **Advanced** the sync log, price imports, the archive (how long it keeps prices, cleanup) and a
@@ -548,6 +555,9 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   window header, left of *Fair*, hides the line. The preview charts of the Watchlist and Trades tabs draw the
   same line by day; there the same tick box hides it, and Midas remembers both choices apart. Hover the underlined value
   or the *Craft tree* chip next to the name for a small preview of the tree, click to open it.
+- **Spread** – the tick box above the big chart (off by default) puts box plots behind the price line: one per day
+  on 1W, per week on 1M and longer, per month when weeks get too narrow. Stem = lowest to highest price, box = the
+  middle half, line in it = the median; hover for the numbers. With fewer than five prices only the stem shows.
 - **Beta switch** – crafting is in beta. **Enable crafting** next to the BETA plaque in the tab (or Settings >
   *Crafting (beta)*) turns all of it off: the tree, the Crafted price and line in Charts, the tooltip craft
   lines and the *Craft tree* links. The recipes your characters know keep being recorded meanwhile.
@@ -613,7 +623,9 @@ with an item take room. **Full screen** gives the same board the whole screen (E
 was left is the budget, and a budget used up buys nothing until you set a new one. One button serves all items - the one on the dock and the one under the tiles are
 the same press - and it takes the item that armed first. The armed items that wait stand beside it under the tiles; a click on one turns the button to it. An armed BUY goes before every other look, and
 for a few seconds after a BUY arms and after each purchase only that item is asked for, so the offers
-that follow at that price show at once. While the button has nothing to buy or post, a press on it asks
+that follow at that price show at once. The terminal in focus glows and counts these seconds; hover them for the
+reason. An item whose offers went to others three times in a row
+lets the rest go first for a round. While the button has nothing to buy or post, a press on it asks
 the auction house right away.
 
 For the way to the mailbox and back there is a **play button at the minimap** (Settings > Live Snipe, off by default).
@@ -643,7 +655,8 @@ A shopping list holds the items you want to buy, each with a **price limit** of 
 Midas' Fair price, and an amount if you like. The tab shows the newest price Midas knows for each item,
 how far it is from your limit and how old that price is; what is at or below its limit stands on top in
 green. Add an item from its item menu (**Add to shopping list**), by its name, its ID or a shift-clicked link in the
-field of the tab, or with `/midas shop-add`. Up to 20 lists of 200 items each.
+field of the tab, or with `/midas shop-add`. Up to 20 lists of 200 items each. **Watch all** puts every item of
+the shown list on your watchlist, in a group named after the list; items that have a group already stay in it.
 
 **Import / Export** shows the list as text in Auctionator's format: copy it, or paste lists over it and
 press Import. Price limits and quantities come along, items join a list of the same name, and nothing on
@@ -738,6 +751,11 @@ a full **item link**, or a raw archive key (`gr:...` for suffixed gear).
   stores nothing.
 - `MidasAPI.GetWatchlist()` / `IsWatched(item)` – your watchlist with its groups;
   `GetAlerts()` – your price alerts on this realm.
+- `MidasAPI.AddToWatchlist(items, group)` – puts a list of items on the watchlist, into the group of that name
+  (made if there is room); returns how many were added, how many were on it already and the group's name.
+  Call it from a click of the player. `Has("watchlist.add")`, since Midas 1.4.12.
+- `MidasAPI.FormatClock(ts, seconds, tight)` – a time of day the way the player's game clock shows it
+  (14:05 or 2:05 PM). `Has("clock")`, since Midas 1.4.12.
 - `MidasAPI.GetCraftCost(item)` – what one unit costs to make `{now, fair, complete, spellID, yield}`.
 - `MidasAPI.GetDisenchantValue(item)` – what disenchanting one of the item is worth
   `{now, fair, complete, vendor, best, quality, ilvl, results}` (weapons and armor, uncommon to epic;
@@ -763,7 +781,7 @@ a full **item link**, or a raw archive key (`gr:...` for suffixed gear).
   `scan.request`, `events.scan`, `events.alert`, `events.trade`, `events.ah`, `events.server`,
   `modules` and `modules.ui` (only while the Midas window is loaded), `tiles` (API version 4: a
   module's tile on the Start page), `search.background` (since Midas 1.4.2, on clients with item
-  searches), `modules.pages` (API version 5: a module's pages of an item), `disenchant` (since Midas 1.4.7),
+  searches), `modules.pages` (API version 5: a module's pages of an item), `disenchant` (since Midas 1.4.7), `watchlist.add` and `clock` (since Midas 1.4.12),
   `tradelog` and `owned` (since Midas 1.4.11);
   unknown names return `false`.
 - `MidasAPI.BackgroundSearch(itemID)` – call it right before your own

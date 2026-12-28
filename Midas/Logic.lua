@@ -1343,6 +1343,37 @@ function M.WatchGroupSet(key, group)
   cfg.watchGroupOf[tostring(key)] = group
 end
 
+-- Many items at once (a shopping list), into one group: made when it is
+-- missing, found without regard to upper and lower case. An item that sits in
+-- a group stays there. Returns how many are new, how many were watched before,
+-- and the group's name (nil = none asked for, or no room for one more).
+function M.WatchAddAll(keys, group)
+  local cfg = M.db.config
+  local name
+  if type(group) == "string" and group:find("%S") then
+    local want = cutUtf8(group:gsub("^%s+", ""), 24):gsub("%s+$", "")
+    local function find()
+      for _, g in ipairs(cfg.watchGroups or {}) do
+        if g:lower() == want:lower() then return g end
+      end
+    end
+    name = find()
+    if not name and #keys > 0 and M.WatchGroupAdd(want) then name = find() end
+  end
+  local added, known = 0, 0
+  local of = cfg.watchGroupOf
+  for _, key in ipairs(keys) do
+    key = tostring(key)
+    if M.IsWatched(key) then known = known + 1
+    else M.ToggleWatch(key); added = added + 1 end
+    if name and not (of and of[key]) then
+      M.WatchGroupSet(key, name)
+      of = cfg.watchGroupOf
+    end
+  end
+  return added, known, name
+end
+
 -- Every watched item with its metrics (m = nil if no data on this realm yet)
 function M.RankWatch()
   local out = {}

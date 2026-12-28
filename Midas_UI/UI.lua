@@ -109,7 +109,7 @@ M.ScanSource("Charts", {
 -- ===== Build ================================================================
 function M.EnsureUI()
   if M.frame then return end
-  if M.db and M.db.config then T.SetFontScale(M.db.config.fontScale or 1) end
+  if M.db and M.db.config then T.SetFontFace(M.db.config.fontFace); T.SetFontScale(M.db.config.fontScale or 1) end
   local f = CreateFrame("Frame", "MidasFrame", UIParent, "BackdropTemplate")
   M.frame = f
   f:SetSize(980, 560); f:SetPoint("CENTER")
@@ -804,6 +804,16 @@ function M.SetFontScale(v)
   v = math.floor(v * 20 + 0.5) / 20
   M.db.config.fontScale = (v ~= 1) and v or nil
   if T.SetFontScale(v) then
+    if M.RerenderCharts then M.RerenderCharts() end
+    if M.RefreshUI then M.RefreshUI() end
+  end
+end
+
+-- config.fontFace (nil = Inter): the same way for the font itself
+function M.SetFontFace(key)
+  if not (M.db and M.db.config) then return end
+  M.db.config.fontFace = (key ~= "inter") and key or nil
+  if T.SetFontFace(M.db.config.fontFace) then
     if M.RerenderCharts then M.RerenderCharts() end
     if M.RefreshUI then M.RefreshUI() end
   end
@@ -4780,7 +4790,8 @@ function M.BuildTrades(panel)
         btn.key = w.id and tostring(w.id) or nil
         local fs = btn.fs
         local function put(c, txt, col) c:SetText(txt or DASH); colorize(c, txt and col or C.muted) end
-        put(fs.ts, date("%b %d  %H:%M", e.ts), C.sub)
+        put(fs.ts, date(M.Clock24() and "%b %d  " or "%b %d ", e.ts) .. M.Clock(e.ts, nil, true), C.sub)
+        T.FitLabel(fs.ts, 92)
         put(fs.kind, tradeKindLabel(e.kind, e.src, e.id or w.id))
         put(fs.house, houseLabel(e))
         fs.iname:SetText(w.nm)
@@ -4953,7 +4964,8 @@ function M.BuildTrades(panel)
           local ev, sub = d.ev, btn.sub
           local function put(c, txt, col) c:SetText(txt or DASH); colorize(c, txt and col or C.muted) end
           btn.zb:SetShown((r % 2) == 0); btn.key = d.id and tostring(d.id) or nil
-          put(sub.date, date("%b %d  %H:%M", ev.ts), C.muted)
+          put(sub.date, date(M.Clock24() and "%b %d  " or "%b %d ", ev.ts) .. M.Clock(ev.ts, nil, true), C.muted)
+          T.FitLabel(sub.date, 84)
           put(sub.kind, tradeKindLabel(ev.kind, ev.src, ev.id or d.id))
           put(sub.house, houseLabel(ev))
           local gross = ev.gross or 0
@@ -6988,7 +7000,7 @@ function M.RefreshWealth()
         local t = (ni[i].ts - M.C.SCAN_DAY_0) / 86400
         if t >= w0 then
           refVal, intraRef = ni[i].t, true
-          refLbl = M.DayLabel(math.floor(t)) .. " " .. date("%H:%M", ni[i].ts)
+          refLbl = M.DayLabel(math.floor(t)) .. " " .. M.Clock(ni[i].ts)
           break
         end
       end
@@ -6999,7 +7011,7 @@ function M.RefreshWealth()
       local d = math.floor((ni[i].ts - M.C.SCAN_DAY_0) / 86400)
       if d == tRef then
         refVal, intraRef = ni[i].t, true
-        refLbl = refLbl .. " " .. date("%H:%M", ni[i].ts)
+        refLbl = refLbl .. " " .. M.Clock(ni[i].ts)
         break
       elseif d > tRef then
         break
