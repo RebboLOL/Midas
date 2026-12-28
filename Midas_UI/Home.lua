@@ -1547,6 +1547,7 @@ local function buildTradingTile(tr, h)
     tipKV("Sales after AH cut", amount(sm.grossSells - sm.fees), C.green)
     tipKV("AH buys", amount(sm.buyCost), C.red)
     if (sm.vendorBack or 0) > 0 then tipKV("Sold back to vendors", M.MoneyPlain(sm.vendorBack), C.green) end
+    if (sm.deposits or 0) > 0 then tipKV("Deposits lost (returned auctions)", M.MoneyPlain(sm.deposits), C.red) end
     tipKV("Net P/L", signedMoney(sm.net, false, true))
     if hm.at then
       -- the same window as the net-worth pill: every line adds up exactly
@@ -2342,6 +2343,22 @@ local VERB = { sell = { "SELL", "red" }, buy = { "BUY", "green" }, undercut = { 
                alert = { "ALERT", "accent" } }
 local MV_ROWH = 32
 
+-- the item's price at a neutral auction house, from your own scans there;
+-- older than two weeks it is no help for a decision today
+local NEUTRAL_FRESH = 14
+local function neutralNow(key)
+  if not M.NeutralPrice then return nil end
+  local cur, ts = M.NeutralPrice(key)
+  if not cur then return nil end
+  local txt, days = M.NeutralAge(ts)
+  if days > NEUTRAL_FRESH then return nil end
+  return cur, txt
+end
+local function neutralTip(key)
+  local cur, age = neutralNow(key)
+  if cur then tipKV("Neutral AH (" .. (age == "today" and age or age .. " ago") .. ")", M.MoneyPlain(cur), C.neutral) end
+end
+
 local function moveTip(self)
   local e = self.move
   if not e then return end
@@ -2354,11 +2371,13 @@ local function moveTip(self)
     table.sort(who)
     if #who > 0 then tipLine(table.concat(who, ", "), C.muted, true) end
     tipKV("Now / Fair", M.MoneyPlain(e.m.cur) .. " / " .. M.MoneyPlain(e.m.fair))
+    neutralTip(e.key)
     tipKV("List at or under", M.MoneyPlain(e.ask), C.accent)
     if e.m.liqLabel then tipKV("Moves", e.m.liqLabel) end
     tipLine("Asks far above Fair rarely sell; at most 15% over Fair keeps the odds up. Post what the market takes per day.", C.muted, true)
   elseif e.kind == "buy" then
     tipKV("Now / Fair", M.MoneyPlain(e.m.cur) .. " / " .. M.MoneyPlain(e.m.fair))
+    neutralTip(e.key)
     tipKV("Margin per unit (after cut)", M.MoneyPlain(e.unit), C.green)
     if e.m.liqLabel then tipKV("Moves", e.m.liqLabel) end
     if e.new then tipLine("Not on your watchlist yet - right-click to add it.", C.muted, true) end
@@ -2407,6 +2426,19 @@ local function chip(h, i)
   return c
 end
 
+local function neutralWhy(key)
+  local cur = neutralNow(key)
+  return cur and DOT .. hex(C.neutral) .. "neutral " .. short(cur) .. "|r" or ""
+end
+
+-- the longest of the texts that fits the row (the hover has it all)
+local function setFitting(fs, w, ...)
+  for i = 1, select("#", ...) do
+    fs:SetText((select(i, ...)))
+    if ((fs.GetUnboundedStringWidth or fs.GetStringWidth)(fs) or 0) <= w then return end
+  end
+end
+
 local function refreshMoves(h, mo, w)
   local card = h.cards.moves
   local mv = mo.moves
@@ -2422,12 +2454,17 @@ local function refreshMoves(h, mo, w)
       r.icon:SetTexture(itemIcon(e.key))
       setName(r.name, e.key)
       local why, val, vrgb = "", "", C.text
+      local why2, why3
       if e.kind == "sell" then
         val, vrgb = LEQ .. " " .. short(e.ask), C.accent
-        why = e.qty .. " held" .. DOT .. pct(e.prem, false, true, true) .. " over Fair"
+        local over, neu = pct(e.prem, false, true, true) .. " over Fair", neutralWhy(e.key)
+        why = e.qty .. " held" .. DOT .. over .. neu
+        if neu ~= "" then why2, why3 = over .. neu, neu:sub(#DOT + 1) end
       elseif e.kind == "buy" then
         val, vrgb = "+" .. short(e.unit) .. " ea", C.green
-        why = pct(e.m.delta, false, true, true) .. " under Fair"
+        local under, neu = pct(e.m.delta, false, true, true) .. " under Fair", neutralWhy(e.key)
+        why = under .. neu
+        if neu ~= "" then why2, why3 = why, neu:sub(#DOT + 1) end
         if e.m.liqLabel == "Slow" or e.m.liqLabel == "Illiquid" then why = why .. DOT .. e.m.liqLabel:lower() end
         if e.new then why = why .. DOT .. "new" end
       elseif e.kind == "undercut" then
@@ -2440,7 +2477,7 @@ local function refreshMoves(h, mo, w)
         else val, vrgb = pct(e.dist, true, true) .. " away", C.sub end
       end
       r.val:SetText(val); colorize(r.val, vrgb)
-      r.why:SetText(why)
+      setFitting(r.why, rowW - 64, why, why2 or why, why3 or why)
       local dim = stale and (e.kind == "sell" or e.kind == "buy" or e.kind == "undercut")
       r:SetAlpha(dim and 0.5 or 1)
       r.key, r.move = e.key, e

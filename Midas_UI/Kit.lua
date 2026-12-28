@@ -47,10 +47,10 @@ local function vline(parent, x)
   return t
 end
 
--- Show the real item tooltip just outside the window. Table rows and detail
--- cards already show the Midas numbers, so their tooltip stays plain; `full`
--- adds the Midas lines and the price chart (the start page's tiles and short
--- rows show no more than a percent). Tooltip.lua reads M.tipFull.
+-- Show the real item tooltip just outside the window, with the Midas lines as
+-- everywhere else. `full` adds the price chart (the start page's tiles and
+-- short rows show none). Tooltip.lua reads M.tipFull.
+-- An item you saw at a neutral auction house gets that price as one more line.
 local function ShowItemTip(key, full)
   local id = M.BaseID and M.BaseID(key)
   if not id or not M.frame then GameTooltip:Hide(); return end
@@ -65,6 +65,13 @@ local function ShowItemTip(key, full)
   -- a gear key asks for its variant (Data.lua M.ItemTipLink): the stats of
   -- "of the Eagle" instead of the bare item
   if M.SetTipItem then M.SetTipItem(GameTooltip, key) else GameTooltip:SetHyperlink("item:" .. id) end
+  local nCur, nTs
+  if M.NeutralPrice then nCur, nTs = M.NeutralPrice(key) end
+  if nCur then
+    local n = C.neutral
+    GameTooltip:AddDoubleLine("Neutral AH", M.MoneyPlain(nCur) .. "  \194\183  " .. M.NeutralAge(nTs):gsub("d$", "d ago"),
+      n[1], n[2], n[3], C.text[1], C.text[2], C.text[3])
+  end
   GameTooltip:Show()
 end
 M.ShowItemTip = ShowItemTip

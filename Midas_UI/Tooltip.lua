@@ -150,6 +150,15 @@ local function tipHeld()
   return (down and down()) and true or false
 end
 
+-- Settings > "Without the key" (opt-in, config.tooltipShort): until the key of
+-- "Show on key" is down the hover tooltip shows two lines, what the item costs
+-- at the auction house and what a merchant pays for it. The key brings the
+-- lines of "Tooltip lines" and the chart in their place.
+local function tipShort()
+  local cfg = M.db and M.db.config
+  return cfg and cfg.tooltipShort == true and tipKey() ~= nil
+end
+
 -- Settings > "Tooltip lines" (config.tooltipMode): "full" and "reduced" are
 -- fixed sets of the market lines, "custom" reads the set the player switched
 -- together (config.tipLines, one boolean per line), "off" writes nothing.
@@ -406,11 +415,35 @@ local function buildLines(itemID, mode, stackN, bags)
   return done()
 end
 
+-- the two lines of "Without the key" (empty = neither price is known)
+local function buildShort(itemID)
+  local tooltip = setmetatable({}, Rec)
+  local series = M.GetSeries(tostring(itemID))
+  local m = series and M.Metrics(series, tostring(itemID))
+  local cur = m and m.cur
+  local sell = select(11, M.GetItemInfo(itemID))
+  local rows = {}
+  if type(cur) == "number" and cur > 0 then
+    local txt = M.MoneyTip(cur)
+    if M.NotListed(m) then txt = "not listed  \194\183  last " .. txt end
+    rows[#rows + 1] = { "AH price", txt }
+  end
+  if type(sell) == "number" and sell > 0 then rows[#rows + 1] = { "Vendor price", M.MoneyTip(sell) } end
+  for i, row in ipairs(rows) do
+    if i == 1 then tooltip:AddLine(" ") end
+    local left = (i == 1) and ("|cffE8B44AMidas|r  " .. row[1]) or row[1]
+    tooltip:AddDoubleLine(left, row[2], 0.78, 0.76, 0.70, 1, 1, 1)
+  end
+  return tooltip
+end
+
 -- the lines of the item last shown: valid while the data generation and the
 -- settings stand, and for LINES_TTL seconds at most (stock ladder, live
 -- prices and "last seen" move without a new generation)
 local LINES_TTL = 2
 local last = {}
+-- the hover tooltip carries the two short lines, not the full set
+local shortOn = false
 
 local function annotate(tooltip, itemID)
   if not itemID or not M.db then return end
@@ -418,14 +451,17 @@ local function annotate(tooltip, itemID)
   local cfg = M.db.config
   local mode = tipMode()
   if mode == "off" then return end
-  -- Settings > Show on key: the hover tooltip stays plain until the key is down
-  if tooltip == GameTooltip and not tipHeld() then return end
-  -- inside the Midas window the table row and the detail card already show
-  -- these numbers -- the in-window item tooltip stays vanilla (no third copy),
-  -- unless the caller asked for the full tooltip (start page, M.ShowItemTip)
-  local owner = tooltip.GetOwner and tooltip:GetOwner()
-  if owner and M.frame and owner == M.frame and not M.tipFull then return end
-  if hasMidas(tooltip) then return end
+  -- Settings > Show on key: the hover tooltip stays plain until the key is
+  -- down, or shows the two prices of "Without the key"
+  local short = false
+  if tooltip == GameTooltip and not tipHeld() then
+    if not tipShort() then return end
+    short = true
+  end
+  -- the key went down on a tooltip that could not be filled again: the full
+  -- lines join the two short ones
+  local join = shortOn and not short and tooltip == GameTooltip
+  if hasMidas(tooltip) and not join then return end
   local now = GetTime()
   local gen = M._analysisGen or 0
   local craft = cfg and cfg.tooltipCraft
@@ -434,12 +470,13 @@ local function annotate(tooltip, itemID)
   local deRes = cfg and (tostring(cfg.tooltipDE) .. ":" .. tostring(cfg.deBonus))
   local memo = M._mCache and M._mCache.items
   local hit = memo and memo[tostring(itemID)]
-  local stackN, bags = stackCount(tooltip, itemID)
-  local sig = lineSig() .. ":" .. tostring(stackN) .. (bags and "b" or "") .. ":" .. tostring(cfg and cfg.tooltipTSM)
+  local stackN, bags
+  if not short then stackN, bags = stackCount(tooltip, itemID) end
+  local sig = (short and "short:" or "") .. lineSig() .. ":" .. tostring(stackN) .. (bags and "b" or "") .. ":" .. tostring(cfg and cfg.tooltipTSM)
   if not (last.lines and last.id == itemID and last.mode == sig and last.gen == gen
           and last.craft == craft and last.coins == coins and last.vendor == vendor and last.deRes == deRes and last.hit == hit
           and now - last.t < LINES_TTL) then
-    last.lines = buildLines(itemID, mode, stackN, bags)
+    last.lines = short and buildShort(itemID) or buildLines(itemID, mode, stackN, bags)
     if P then P.build = P.build + 1 end
     -- read after the build: that is the metrics entry these lines came from
     memo = M._mCache and M._mCache.items
@@ -448,6 +485,7 @@ local function annotate(tooltip, itemID)
     last.deRes = deRes
     last.hit = memo and memo[tostring(itemID)]
   end
+  if tooltip == GameTooltip then shortOn = short and #last.lines > 0 end
   if #last.lines == 0 then return end
   replay(tooltip, last.lines)
   tooltip:Show()
@@ -687,8 +725,9 @@ showChart = function(tooltip, itemID, placed)
   local rng = (M.db.config and M.db.config.tooltipRange) or "30"
   if rng == "off" or not itemID then hidePanel() return end
   if not tipHeld() then hidePanel() return end   -- Settings > Show on key
-  -- inside the Midas window the big chart is one click away - keep it clean
-  -- (the start page asks for the full tooltip: its tiles carry no chart)
+  -- inside the Midas window the big chart is one click away: the tooltip there
+  -- carries the lines, not the chart (the start page asks for it with
+  -- M.ShowItemTip(key, true): its tiles carry no chart)
   local owner = tooltip.GetOwner and tooltip:GetOwner()
   if owner and M.frame and owner == M.frame and not M.tipFull then hidePanel() return end
   local key = tostring(itemID)

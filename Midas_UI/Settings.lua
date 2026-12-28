@@ -175,6 +175,17 @@ local OPTS = {
     desc = "Always: every item tooltip carries the Midas lines and the chart. With a key they appear only while you hold it over an item. Shift also opens the game's item comparison on gear.",
     tags = { "tooltip", "modifier", "hold shift", "hold key", "only when holding", "on demand", "shift", "ctrl", "alt",
       "clean tooltip", "hide until", "too much text" } },
+  -- needs a key: picking the prices while "Show on key" stands on Always sets Shift
+  { id = "tooltipShort", g = "tip", sec = "Item tooltip", title = "Without the key", kind = "seg", def = "NONE", badge = "NEW",
+    opts = { { key = "NONE", label = "Nothing" }, { key = "PRICES", label = "AH + vendor price" } },
+    get = function() return (cfg().tooltipShort == true and cfg().tooltipKey) and "PRICES" or "NONE" end,
+    set = function(k)
+      cfg().tooltipShort = (k == "PRICES") and true or nil
+      if k == "PRICES" and not cfg().tooltipKey then cfg().tooltipKey = "SHIFT" end
+    end,
+    desc = "What an item tooltip shows until you hold the key of Show on key: nothing from Midas, or just the auction house price and the vendor price. The key brings the rest and the chart. With Show on key at Always, picking the prices sets it to Shift.",
+    tags = { "simple tooltip", "short tooltip", "only price", "just the price", "vendor price", "ah price", "hide details", "hide detailed info",
+      "details on shift", "hold shift", "modifier", "compact tooltip", "minimal", "less info", "too much text", "auctionator" } },
   { id = "tooltipChart", g = "tip", sec = "Item tooltip", title = "Tooltip chart", kind = "seg", def = "30",
     opts = { RANGE4[1], RANGE4[2], RANGE4[3], RANGE4[4], { key = "off", label = "Off" } },
     get = function() return cfg().tooltipRange or "30" end,
@@ -1264,7 +1275,10 @@ local function buildPreview(r)
     self.pv:SetHeight(self.pvH)
     local rng = c.tooltipRange or "30"
     local rtxt = ({ ["7"] = "last week", ["30"] = "last month", ["90"] = "last 3 months", all = "all history" })[rng]
+    local kl = ({ SHIFT = "Shift", CTRL = "Ctrl", ALT = "Alt" })[c.tooltipKey]
     self.note:SetText("Follows the tooltip options as you change them." .. "\n\n"
+      .. ((kl and mode ~= "off") and ("Shown while you hold " .. kl .. "; without it "
+        .. (c.tooltipShort == true and "only the AH and vendor price." or "nothing from Midas.") .. "\n\n") or "")
       .. (rtxt and ("The tooltip chart docks beside the tooltip and shows the " .. rtxt .. ".") or "The tooltip chart is off.")
       .. "\n\n" .. "Item tooltips use the game's own font, so Text size leaves them alone.")
   end

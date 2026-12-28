@@ -239,6 +239,269 @@ local function takeLegacy(t, idx, base, expiry)
   return true
 end
 
+-- ===== Which auction house, and what the listing cost =======================
+-- A mail names neither the auction house in a way every client shares nor the
+-- deposit a returned auction lost. So what this character posts and bids is noted
+-- as it happens, with the house it happened at, and matched to the mail later:
+--   trade.posts[char] = { { id, q, left, unit, dep, ts, h }, ... }
+--   trade.buys[char]  = { { id, q, amt, ts, h }, ... }
+-- h = "n" at a neutral auction house, "f" at the faction's; run = the duration as
+-- the client was told. Where several notes fit a mail and differ, the mail stays
+-- without that value and the notes stay for the mails still to come.
+local NOTE_KEEP = 32 * 86400   -- s: an auction runs up to 2 days, its mail waits 30
+local NOTE_MAX  = 600          -- per character
+local RUN_MAX   = 49 * 3600    -- s: longest auction plus the hour a sale's gold travels
+local RUN_SLACK = 120          -- s: the arrival worked out from daysLeft wobbles
+-- hours an auction runs by the choice made (the clients differ: 2/8/24 or 12/24/48)
+local RUNS      = { { 2, 12 }, { 8, 24 }, { 24, 48 } }
+local RUN_ANY   = { 2, 8, 12, 24, 48 }
+local RUN_NEAR  = 900          -- s: an expired auction's mail comes this close to its end
+local NOTE_WAIT = 10           -- s a post or a bid waits for its gold to leave
+
+local function clean(v) return v ~= nil and not (issecretvalue and issecretvalue(v)) end
+local function int(v) return clean(v) and type(v) == "number" and v or nil end
+
+-- notes of every character past their time go once per session: a character
+-- that never logs in again would keep its own for good
+local notesPruned
+local function pruneNotes(t)
+  notesPruned = true
+  local cut = time() - NOTE_KEEP
+  for _, field in ipairs({ "posts", "buys" }) do
+    for char, list in pairs(type(t[field]) == "table" and t[field] or {}) do
+      for i = #list, 1, -1 do if (list[i].ts or 0) < cut then table.remove(list, i) end end
+      if not list[1] then t[field][char] = nil end
+    end
+  end
+end
+
+local function storeNote(field, o)
+  local t = tradeDB(); if not t then return end
+  if not notesPruned then pruneNotes(t) end
+  if type(t[field]) ~= "table" then t[field] = {} end
+  local char = charKey()
+  local list = t[field][char]
+  if not list then list = {}; t[field][char] = list end
+  while list[1] and (#list >= NOTE_MAX or time() - (list[1].ts or 0) > NOTE_KEEP) do table.remove(list, 1) end
+  list[#list + 1] = o
+end
+
+-- The hooks run when the client asks, and the server may still refuse. A note
+-- counts once gold has left: the deposit of a post, the price of a bid.
+local waiting, purse = {}, nil
+local function myGold() return GetMoney and int(GetMoney()) or nil end
+
+local function addNote(field, o, cost, wait)
+  o.ts, o.h = time(), M.AtNeutralAH() and "n" or "f"
+  local gold = myGold()
+  if not cost or not gold then storeNote(field, o) return end
+  purse = purse or gold
+  local now = GetTime()
+  for i = #waiting, 1, -1 do if now > waiting[i].to then table.remove(waiting, i) end end
+  waiting[#waiting + 1] = { field = field, o = o, cost = cost, to = now + (wait or NOTE_WAIT) }
+end
+
+local function onPurse()
+  local gold = myGold(); if not gold then return end
+  local spent = (purse or gold) - gold
+  purse = gold
+  if spent <= 0 or not waiting[1] then return end
+  local now = GetTime()
+  local function take(i)
+    local w = table.remove(waiting, i)
+    storeNote(w.field, w.o)
+    return w.cost
+  end
+  for i = #waiting, 1, -1 do if now > waiting[i].to then table.remove(waiting, i) end end
+  -- the newest that cost just this
+  for i = #waiting, 1, -1 do
+    if math.abs(waiting[i].cost - spent) <= 1 then take(i) return end
+  end
+  -- a purchase whose price is not known (cost 0) accounts for any sum
+  for i = #waiting, 1, -1 do
+    if waiting[i].cost == 0 then take(i) return end
+  end
+  -- several answers in one update, or a deposit the client estimated a little
+  -- high: newest first, as far as the sum goes
+  for i = #waiting, 1, -1 do
+    if waiting[i].cost <= spent * 1.1 + 1 then spent = spent - take(i) end
+  end
+end
+do
+  local ev = CreateFrame("Frame")
+  M.SafeRegister(ev, "PLAYER_MONEY")
+  ev:SetScript("OnEvent", onPurse)
+end
+
+-- q units of one item at `unit` copper each; dep = deposit paid for all of them
+local function notePost(id, q, unit, dep, run, wait)
+  id, q, unit, dep = int(id), int(q), int(unit), int(dep)
+  if not id or not q or q <= 0 then return end
+  dep = (dep and dep > 0) and dep or nil
+  addNote("posts", { id = id, q = q, left = q, unit = unit, dep = dep, run = int(run) }, dep, wait)
+end
+
+local function noteBuy(id, q, amt)
+  id, q, amt = int(id), int(q), int(amt)
+  if not (id or amt) then return end
+  addNote("buys", { id = id, q = q, amt = amt }, amt or 0)
+end
+
+-- The note a mail belongs to. fits(o, age) = nil (another auction) or a score;
+-- the best score wins, and of several with that score the oldest. Second value:
+-- all notes with that score.
+local function findNote(list, arrived, fits)
+  local best, bestS, tier
+  for i = 1, #(list or {}) do
+    local o = list[i]
+    local age = arrived and arrived - (o.ts or 0)
+    if not age or (age >= -RUN_SLACK and age <= RUN_MAX + RUN_SLACK) then
+      local s = fits(o, age)
+      if s then
+        if age and age < 0 then s = s - 8 end   -- posted after the mail: only the wobble allows it
+        if not bestS or s > bestS then best, bestS, tier = i, s, { o }
+        elseif s == bestS then tier[#tier + 1] = o end
+      end
+    end
+  end
+  return best, tier
+end
+
+-- what all notes of a tier agree on (numbers within a copper), nil when not
+local function agreed(tier, value)
+  local v = value(tier[1])
+  for i = 2, #tier do
+    local x = value(tier[i])
+    if v == nil or x == nil then return nil end
+    if type(v) == "number" then
+      if math.abs(x - v) > 1 then return nil end
+    elseif x ~= v then return nil end
+  end
+  return v
+end
+
+-- How an age stands to the end of a posting: true at its end (one of the ends
+-- the choice can mean), false once it must be over, nil while it may still run.
+local function atEnd(o, age)
+  local run = o.run
+  local hours = run and RUNS[run] or RUN_ANY
+  if run and run > 48 then hours = { run / 60 } end   -- minutes on old clients
+  for _, h in ipairs(hours) do
+    if math.abs(age - h * 3600) <= RUN_NEAR then return true end
+  end
+  if age > hours[#hours] * 3600 + RUN_NEAR then return false end
+  return nil
+end
+
+-- The sender of an auction mail: "Horde Auction House" / "Blackwater Auction
+-- House" on Classic, those say it for certain. WoW Forever writes just "Horde",
+-- and whether a neutral auction house there does the same is not known: a sale
+-- shows its house by the cut, so sales teach which sender stands for which
+-- house (trade.senders, "x" = both). A learned name counts only when another
+-- name was learned for the other house. Second value: certain.
+local function senderHouse(t, sender)
+  if not clean(sender) or type(sender) ~= "string" or sender == "" then return nil end
+  local known = t.senders and t.senders[sender]
+  if sender:find("Blackwater", 1, true) and (known or "n") == "n" then return "n", true end
+  for _, w in ipairs({ "Alliance", "Horde", FACTION_ALLIANCE or false, FACTION_HORDE or false }) do
+    if type(w) == "string" and w ~= "" and sender ~= w and sender:find(w, 1, true)
+       and (known or "f") == "f" then return "f", true end
+  end
+  if known and known ~= "x" then
+    for _, h in pairs(t.senders) do
+      if h ~= "x" and h ~= known then return known, false end
+    end
+  end
+  return nil
+end
+
+local function learnSender(t, sender, house)
+  if not clean(sender) or type(sender) ~= "string" or sender == "" then return end
+  t.senders = t.senders or {}
+  -- a faction's bare name on a neutral sale: that client signs both with it
+  if house == "n" and (sender == "Alliance" or sender == "Horde"
+     or sender == FACTION_ALLIANCE or sender == FACTION_HORDE) then house = "x" end
+  local known = t.senders[sender]
+  if known == nil then t.senders[sender] = house
+  elseif known ~= house then t.senders[sender] = "x" end
+end
+
+-- One newly logged mail: its auction house, and for an auction that came back
+-- the lost deposit and the price that was asked (both nil when it was posted
+-- without Midas watching, or when several postings fit and differ). Uses up the
+-- units of the matching note when it is the only one that fits.
+-- sized: the mail told how many units sold.
+local function settleNote(t, char, e, sender, arrived, sized)
+  local bySender, certain = senderHouse(t, sender)
+  local n = (e.count and e.count > 0) and e.count or 1
+  local function house(o) return o.h end
+  if e.kind == "bought" then
+    local list = t.buys and t.buys[char]
+    local i, tier = findNote(list, arrived, function(o, age)
+      if o.id and e.id and o.id ~= e.id then return nil end
+      if certain and o.h and o.h ~= bySender then return nil end
+      -- a buyout's mail comes at once, a won bid's at the end of the auction
+      local s = (age and age <= 600) and 4 or 0
+      if o.amt then return math.abs(o.amt - (e.gross or 0)) <= 1 and s + 2 or nil end
+      return (o.id and o.id == e.id and o.q == n) and s + 1 or nil
+    end)
+    local h = i and agreed(tier, house)
+    if i and #tier == 1 then table.remove(list, i) end
+    e.house = certain and bySender or h or bySender
+    return
+  end
+  if e.kind ~= "sold" and e.kind ~= "returned" and e.kind ~= "cancelled" then
+    e.house = bySender
+    return
+  end
+  local byCut
+  if e.kind == "sold" and (e.gross or 0) >= 100 then
+    byCut = M.NeutralSale(e) and "n" or "f"
+    learnSender(t, sender, byCut)
+  end
+  local want = byCut or (certain and bySender) or nil
+  local list = t.posts and t.posts[char]
+  local i, tier = findNote(list, arrived, function(o, age)
+    if not e.id or o.id ~= e.id then return nil end
+    if want and o.h and o.h ~= want then return nil end
+    local left = o.left or 0
+    if e.kind == "sold" and not sized then   -- only the whole rest at its price proves itself
+      return (o.unit and math.abs(o.unit * left - (e.gross or 0)) <= left) and 2 or nil
+    end
+    if left < n then return nil end
+    local s = (left == n) and 1 or 0
+    if e.kind == "sold" and o.unit and math.abs(o.unit * n - (e.gross or 0)) <= n then s = s + 2 end
+    if age then
+      local ends = atEnd(o, age)
+      if e.kind == "returned" then
+        -- it comes back when its time is up. Until one mail has shown that the
+        -- ends work out on this client, another age is let through.
+        if ends then s = s + 4
+        elseif ends == false or t.runSeen then return nil end
+      elseif ends == false and (e.kind ~= "sold" or age > RUN_MAX) then return nil end
+    end
+    return s
+  end)
+  local h
+  if i then
+    local o = list[i]
+    local used = (e.kind == "sold" and not sized) and o.left or n
+    if e.kind == "returned" and arrived and atEnd(o, arrived - o.ts) then t.runSeen = true end
+    h = agreed(tier, house)
+    if e.kind ~= "sold" then
+      local dep = agreed(tier, function(x) return x.dep and x.dep * n / x.q end)
+      local ask = agreed(tier, function(x) return x.unit and x.unit * n end)
+      if dep then e.dep = math.floor(dep + 0.5) end
+      if ask and ask > 0 then e.ask = math.floor(ask + 0.5) end
+    end
+    if #tier == 1 then
+      o.left = o.left - used
+      if o.left <= 0 then table.remove(list, i) end
+    end
+  end
+  e.house = want or h or bySender
+end
+
 -- ===== Scan the inbox and append new trade events ===========================
 function M.ScanTradeMail()
   local t = tradeDB(); if not t then return end
@@ -261,9 +524,10 @@ function M.ScanTradeMail()
   -- for the analysis: the window start before the first change, the item ids
   -- whose entries came or went
   local ws0, ids = nil, {}
+  local news = {}           -- the entries of this pass, still without their house
 
   for i = 1, n do
-    local _, _, _, subject, money, _, daysLeft = GetInboxHeaderInfo(i)
+    local _, _, sender, subject, money, _, daysLeft = GetInboxHeaderInfo(i)
     local at = now
     if daysLeft then
       at = dlAnchor[daysLeft] or now
@@ -306,6 +570,7 @@ function M.ScanTradeMail()
 
       -- money breakdown via invoice (may be nil); mail money = net ground truth
       local gross, fee, net = 0, 0, 0
+      local sized = true
       local _, _, _, bid, buyout, deposit, consignment
       if GetInboxInvoiceInfo then
         _, _, _, bid, buyout, deposit, consignment = GetInboxInvoiceInfo(i)
@@ -318,7 +583,11 @@ function M.ScanTradeMail()
         net   = money - deposit
         fee   = consignment or 0
         gross = net + fee     -- sale price = proceeds + AH cut; robust (invoice buyout is unreliable, gross >= net)
-        if not count or count == 0 then count = (id and gross > 0 and M.AuctionSize(id, gross)) or 1 end
+        if not count or count == 0 then
+          count = id and gross > 0 and M.AuctionSize(id, gross) or nil
+          sized = count ~= nil
+          count = count or 1
+        end
       elseif kind == "bought" then
         local paid = bid or buyout or money or 0
         gross, net = paid, -paid
@@ -365,19 +634,22 @@ function M.ScanTradeMail()
         end
         if fresh then
           -- the trade happened when the mail arrived, not when it was collected
-          local tday = day
+          local tday, arrived = day, nil
           if daysLeft and daysLeft > 0 and daysLeft <= 30 then
-            tday = math.floor((expiry - MAIL_LIFE - M.C.SCAN_DAY_0) / 86400)
+            arrived = expiry - MAIL_LIFE
+            tday = math.floor((arrived - M.C.SCAN_DAY_0) / 86400)
           end
           ws0 = ws0 or windowStart(t, realm)
           if id then ids[id] = true end
-          logTrade(t, {
+          local entry = {
             ts = now, day = tday, kind = kind,
             id = id, name = name, count = count,
             gross = gross, fee = fee, net = net,
             listPrice = listPrice,
             char = char, realm = realm,
-          })
+          }
+          news[#news + 1] = { e = entry, n = #news, sender = sender, at = arrived, day = tday, sized = sized }
+          logTrade(t, entry)
           added = added + 1
           -- this mail proves the listing ended: drop it from the still-cached
           -- owner list, or the inbox content and the stale auction row would
@@ -386,27 +658,42 @@ function M.ScanTradeMail()
              and (kind == "sold" or kind == "returned" or kind == "cancelled") then
             M.AuctionSettled(id, (count and count > 0) and count or 1, kind)
           end
-          -- feed the sell-odds calibration (Fair price v2). A sold outcome only
-          -- counts while the listings cache could also have priced an expiry of
-          -- this item -- same observability for both outcomes keeps the measured
-          -- sell-through honest (else sales would be over-counted).
-          -- (a sale at a neutral AH says nothing about your own market)
-          local calPrice
-          if kind == "sold" then
-            if t.listings and id and t.listings[id] and #t.listings[id] > 0
-               and not M.NeutralSale({ kind = kind, gross = gross, fee = fee }) then calPrice = gross end
-          elseif kind == "returned" then
-            calPrice = listPrice
-          end
-          if M.CurveNote and id and calPrice and calPrice > 0 then
-            local cnt = (count and count > 0) and count or 1
-            local s = M.GetSeries(tostring(id))
-            local f7 = s and M.Floor7 and M.Floor7(s, tday)
-            if f7 and f7 > 0 then
-              M.CurveNote(M.LiqClass(s), (calPrice / cnt) / f7, kind == "sold")
-            end
-          end
         end
+      end
+    end
+  end
+
+  -- The inbox may show the newest mail first; the notes are used up in the order
+  -- the auctions ended. A cancelled one proves nothing by its time or price: it
+  -- comes last and finds what the others left.
+  table.sort(news, function(a, b)
+    local ca, cb = a.e.kind == "cancelled", b.e.kind == "cancelled"
+    if ca ~= cb then return cb end
+    local x, y = a.at or math.huge, b.at or math.huge
+    if x ~= y then return x < y end
+    return a.n < b.n
+  end)
+  for _, m in ipairs(news) do
+    local e = m.e
+    settleNote(t, char, e, m.sender, m.at, m.sized)
+    -- feed the sell-odds calibration (Fair price v2). A sold outcome only
+    -- counts while the listings cache could also have priced an expiry of
+    -- this item -- same observability for both outcomes keeps the measured
+    -- sell-through honest (else sales would be over-counted).
+    -- (an auction at a neutral AH says nothing about your own market)
+    local id, calPrice = e.id, nil
+    if e.kind == "sold" then
+      if t.listings and id and t.listings[id] and #t.listings[id] > 0
+         and e.house ~= "n" then calPrice = e.gross end
+    elseif e.kind == "returned" and e.house ~= "n" then
+      calPrice = e.listPrice
+    end
+    if M.CurveNote and id and calPrice and calPrice > 0 then
+      local cnt = (e.count and e.count > 0) and e.count or 1
+      local s = M.GetSeries(tostring(id))
+      local f7 = s and M.Floor7 and M.Floor7(s, m.day)
+      if f7 and f7 > 0 then
+        M.CurveNote(M.LiqClass(s), (calPrice / cnt) / f7, e.kind == "sold")
       end
     end
   end
@@ -659,7 +946,7 @@ function M.SeedCurve()
   if not t0 then return 0 end
   local n = 0
   for _, e in ipairs(t.log) do
-    if e.realm == realm and e.id and (e.day or 0) >= t0 and e.src ~= "trade" and not M.NeutralSale(e)
+    if e.realm == realm and e.id and (e.day or 0) >= t0 and e.src ~= "trade" and M.TradeHouse(e) ~= "n"
        and (e.kind == "sold" or (e.kind == "returned" and (e.listPrice or 0) > 0)) then
       local cnt = (e.count and e.count > 0) and e.count or 1
       local unit = ((e.kind == "sold") and (e.gross or 0) or e.listPrice) / cnt
@@ -693,8 +980,8 @@ function M.OutcomeCounts(key, realm)
       local cutoff = M.GetScanDay() - (M.C.SELL_WINDOW or 60)
       for _, e in ipairs(t.log) do
         -- auction outcomes only: a trade-window sale says nothing about how
-        -- an ask fares at the AH, nor does a sale at a neutral AH
-        if e.realm == realm and e.id and (e.day or 0) >= cutoff and e.src ~= "trade" and not M.NeutralSale(e) then
+        -- an ask fares at the AH, nor does an auction at a neutral AH
+        if e.realm == realm and e.id and (e.day or 0) >= cutoff and e.src ~= "trade" and M.TradeHouse(e) ~= "n" then
           if e.kind == "sold" or e.kind == "returned" then
             local r = cache[e.id]
             if not r then r = { s = 0, n = 0 }; cache[e.id] = r end
@@ -772,7 +1059,7 @@ function M.RealizedSell(key, realm)
       for _, e in ipairs(t.log) do
         if e.realm == realm and e.day and (not oldest or e.day < oldest) then oldest = e.day end
         if e.kind == "sold" and e.src ~= "trade" and e.realm == realm and e.id and (e.day or 0) >= cutoff
-           and not M.NeutralSale(e) then
+           and M.TradeHouse(e) ~= "n" then
           local cnt = (e.count and e.count > 0) and e.count or 1
           local unit = (e.gross or 0) / cnt
           if unit > 0 then
@@ -924,7 +1211,8 @@ end
 -- Everything over SELL_WINDOW, so every column of an item row covers the same
 -- days as its sellability rating. Own-use vendor buys are not trades and an
 -- outbid mail only returns your own bid, so neither touches net. Bought units
--- that went to a vendor bring their gold back into net.
+-- that went to a vendor bring their gold back into net. An auction that came back
+-- costs its deposit (deps, part of net); a sale's deposit is refunded.
 function M.TradeStats(realm)
   realm = realm or M.RealmKey()
   syncDay()
@@ -944,7 +1232,7 @@ function M.TradeStats(realm)
         local s = stats[key]
         if not s then
           s = { soldStacks = 0, retStacks = 0, soldUnits = 0, retUnits = 0,
-                boughtUnits = 0, gross = 0, fees = 0, net = 0, lastTs = 0,
+                boughtUnits = 0, gross = 0, fees = 0, deps = 0, net = 0, lastTs = 0,
                 soldW = 0, retW = 0, id = id, name = cleanItemName(e.name) }
           stats[key] = s
         end
@@ -966,6 +1254,10 @@ function M.TradeStats(realm)
         elseif e.kind == "bought" then
           s.boughtUnits = s.boughtUnits + (e.count or 0)
           s.net = s.net + (e.net or 0)
+        end
+        if e.dep then
+          s.deps = s.deps + e.dep
+          s.net  = s.net - e.dep
         end
         if not s.id and id then s.id = id end
         if not s.name and e.name then s.name = cleanItemName(e.name) end
@@ -1010,6 +1302,7 @@ end
 -- the end of afterDay). days = calendar days the window spans, today included.
 -- Outbid refunds and own-use vendor buys (ownUse = their cost) stay out of net.
 -- vendorBack = what a vendor paid for units bought in the window, part of net.
+-- deposits = lost with auctions that came back unsold, part of net.
 function M.TradeSummary(realm, windowDays, afterDay)
   realm = realm or M.RealmKey()
   local today = M.GetScanDay()
@@ -1020,7 +1313,7 @@ function M.TradeSummary(realm, windowDays, afterDay)
     cutoff, days = today - windowDays, windowDays + 1
   end
   local s = { grossSells = 0, fees = 0, buyCost = 0, net = 0, sold = 0, ret = 0, bought = 0,
-              ownUse = 0, vendorBack = 0, days = days }
+              ownUse = 0, vendorBack = 0, deposits = 0, days = days }
   local t = tradeDB()
   if t then
     local units = {}
@@ -1043,6 +1336,10 @@ function M.TradeSummary(realm, windowDays, afterDay)
             if e.id then units[e.id] = (units[e.id] or 0) + (e.count or 0) end
           end
         end
+        if e.dep then
+          s.deposits = s.deposits + e.dep
+          s.net = s.net - e.dep
+        end
       end
     end
     for id, sale in pairs(M.VendorSales(realm, cutoff)) do
@@ -1063,10 +1360,73 @@ function M.PrintTrades()
     win, s.net >= 0 and "+" or "-", M.MoneyPlain(math.abs(s.net)), s.sold, s.ret, s.bought))
   if s.sellThrough then
     M.Print(string.format("sell-through %.0f%%   \194\183   gross sells %s, AH fees %s",
-      s.sellThrough * 100, M.MoneyPlain(s.grossSells), M.MoneyPlain(s.fees)))
+      s.sellThrough * 100, M.MoneyPlain(s.grossSells), M.MoneyPlain(s.fees + s.deposits)))
   else
     M.Print("No completed sales/returns recorded yet - collect your AH mail.")
   end
+end
+
+-- ===== Notes on own auctions and bids =======================================
+-- see "Which auction house, and what the listing cost" above
+do
+  local function guard(fn)   -- a note must never break the call it follows
+    return function(...) pcall(fn, ...) end
+  end
+  local function hookG(name, fn)
+    if type(_G[name]) == "function" then hooksecurefunc(name, guard(fn)) end
+  end
+  local AH = C_AuctionHouse
+  local function hookAH(name, fn)
+    if AH and type(AH[name]) == "function" then hooksecurefunc(AH, name, guard(fn)) end
+  end
+  local function itemOf(loc)
+    if not (C_Item and C_Item.GetItemID) then return nil end
+    local ok, id = pcall(C_Item.GetItemID, loc)
+    return ok and int(id) or nil
+  end
+  local function deposit(fn, ...)
+    if not fn then return nil end
+    local ok, v = pcall(fn, ...)
+    return ok and int(v) or nil
+  end
+
+  hookAH("PostItem", function(item, duration, quantity, bid, buyout)
+    notePost(itemOf(item), quantity, int(buyout) or bid, deposit(AH.CalculateItemDeposit, item, duration, quantity), duration)
+  end)
+  hookAH("PostCommodity", function(item, duration, quantity, unitPrice)
+    local id = itemOf(item)
+    notePost(id, quantity, unitPrice, id and deposit(AH.CalculateCommodityDeposit, id, duration, quantity), duration)
+  end)
+  hookAH("PlaceBid", function(auctionID, bid)
+    local info = AH.GetAuctionInfoByID and AH.GetAuctionInfoByID(auctionID)
+    local ik = type(info) == "table" and clean(info) and info.itemKey
+    noteBuy(type(ik) == "table" and ik.itemID or nil, nil, bid)
+  end)
+  hookAH("ConfirmCommoditiesPurchase", function(itemID, quantity) noteBuy(itemID, quantity, nil) end)
+
+  -- classic auction house: the posted stack is still in the sell slot here
+  hookG("PostAuction", function(minBid, buyout, runTime, stackSize, numStacks)
+    if not GetAuctionSellItemInfo then return end
+    local name, _, count, _, _, _, _, _, _, id = GetAuctionSellItemInfo()
+    id = int(id) or (clean(name) and M.NameToID(name)) or nil
+    stackSize = int(stackSize) or int(count) or 1
+    if stackSize <= 0 then return end
+    local price = (int(buyout) and buyout > 0) and buyout or int(minBid)
+    local dep = deposit(_G.GetAuctionDeposit, runTime, minBid, buyout, stackSize, 1)
+             or deposit(_G.CalculateAuctionDeposit, runTime, stackSize, 1)
+    local stacks = math.min(math.max(int(numStacks) or 1, 1), 100)
+    for _ = 1, stacks do   -- the client posts them one after the other
+      notePost(id, stackSize, price and price / stackSize, dep, runTime, NOTE_WAIT + 3 * stacks)
+    end
+  end)
+  hookG("PlaceAuctionBid", function(listType, index, bid)
+    local id, count
+    if M.AuctionRowPrice then
+      local _, _, rid, rc = M.AuctionRowPrice(listType, index)
+      id, count = rid, rc
+    end
+    noteBuy(id, count, bid)
+  end)
 end
 
 -- ===== Vendor purchases =====================================================

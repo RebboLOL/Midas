@@ -1,6 +1,6 @@
 -- Midas – Core: namespace, constants, helpers, events, slash, init
 local ADDON, M = ...
-M.version = "1.4.11"
+M.version = "1.4.12"
 -- Folders of this Midas that may share the namespace. A folder gets M only
 -- with the same version stamp: an old Midas_UI next to a new base stays off
 -- instead of half-working. Asking again gives M again. A module folder (true
@@ -1000,6 +1000,16 @@ function M.IsNeutralKey(k) return type(k) == "string" and k:sub(-8) == " Neutral
 -- Below 1s the 1c rounding of the cut blurs the two rates.
 function M.NeutralSale(e)
   return e.kind == "sold" and (e.gross or 0) >= 100 and (e.fee or 0) > e.gross * 0.10
+end
+
+-- Which auction house a trade of the log ran at: "f" = the faction AH, "n" = a
+-- neutral one, nil = unknown (or no auction at all: vendor, trade window).
+-- Trades.lua stamps e.house since 1.4.12; an older sale still shows it by its cut.
+function M.TradeHouse(e)
+  if e.src then return nil end
+  if e.house then return e.house end
+  if e.kind ~= "sold" or (e.gross or 0) < 100 then return nil end
+  return M.NeutralSale(e) and "n" or "f"
 end
 
 -- WoW Forever characters carry a surname, which UnitName hands back as its

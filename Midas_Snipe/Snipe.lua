@@ -280,6 +280,13 @@ function A.cost(r)
   if (r.buyMax or 0) > 0 then return r.buyMax, false end
   return nil
 end
+-- What the BREAK EVEN line and the marker of a dragged SELL FROM start from: the
+-- buy limit, so that the line moves with it; without one what the units cost.
+-- The loss SELL names goes by A.cost, the units it posts have been paid for.
+function A.basis(r)
+  if r and (r.buyMax or 0) > 0 then return r.buyMax end
+  return (A.cost(r))
+end
 
 -- what a merchant pays for one unit (Settings: Vendor price in the offer book)
 function A.vendor(id)
@@ -1986,7 +1993,7 @@ local function moneyRow(parent, x, y, title, onChange, spec)
     -- a click anywhere in the field, also on its unit letter, starts typing
     box:SetScript("OnMouseDown", function() eb:SetFocus() end)
     boxes[i] = eb
-    row.box = row.box or box
+    row.box, row.unit = row.box or box, row.unit or unit
     bx = bx + def[2] + 3
   end
   function row:Set(copper)
@@ -3403,7 +3410,7 @@ local ok, err, field = MidasAPI.RegisterModule({
         .. "With a number set, the next lot is offered only when your last post is sold. "
         .. "Buy qty is the most units a snipe buys, counted from Start; empty sets no such limit. On the dock the two fields are called Buy and Post. "
         .. "Min qty on a terminal is the fewest units worth a purchase: with 3 typed, one or two cheap units do not arm BUY. Such bait costs the button several seconds, "
-        .. "and the big offers that undercut it come in that time; left alone, the item is asked for more often instead. A narrow terminal has no room for the field - widen the window or use Full screen. "
+        .. "and the big offers that undercut it come in that time; left alone, the item is asked for more often instead. On a narrow terminal the three fields are called Post, Buy and Min. "
         .. "Budget is the most a run may spend; 0 means your gold is the only limit. "
         .. "The Live Snipe tab of the Midas window shows every running item as a terminal and adds up what your presses bought and posted.",
       tags = { "snipe", "undercut", "buy limit", "sell limit", "quantity", "max quantity", "min quantity", "buy qty", "min qty", "bait", "post qty", "hotkey", "keybind" },
@@ -3417,9 +3424,10 @@ local ok, err, field = MidasAPI.RegisterModule({
         .. "Add open item takes the item that is open in the auction house, Live Snipe this item stands in any item's menu. "
         .. "To change the order, hold the left mouse button on an item's name and drop it on another terminal: it takes that place, and the order is saved. "
         .. "In the offer book of a running terminal the SELL FROM line can be dragged: drop it between two offers and the sell limit goes one copper under the offer below it. "
-        .. "The BREAK EVEN line is the lowest price that brings back what a unit cost once the auction house has taken its 5 % cut: "
-        .. "the price you paid for the units in your bags, or Buy to while none of your purchases are there. The deposit is not counted. "
-        .. "While you drag, the marker names the profit or loss per unit, and SELL names a loss before you press. "
+        .. "The BREAK EVEN line is the lowest price without a loss for a unit bought at Buy to, once the auction house has taken its 5 % cut. "
+        .. "It moves with Buy to; without a Buy to it goes by what you paid for the units in your bags. The deposit is not counted. "
+        .. "While you drag, the marker names the profit or loss per unit bought at Buy to. "
+        .. "SELL names a loss before you press, measured by what you paid for the units in your bags. "
         .. "Start runs one terminal, Start all every terminal with limits; the auction house has to be open. "
         .. "The snipes take turns asking the auction house, so with more items each one's turn comes later - the bar above the tiles says how long a round takes. "
         .. "Speed goes to the purchase: while a BUY is armed only that item is asked for again, a purchase under way has the line to itself, "
@@ -3590,7 +3598,7 @@ S.core = {
   runs = function() return runs end,
   runOf = runOf,
   fairFixed = fairFixed,
-  cost = A.cost, vendor = A.vendor, profit = A.profit,
+  cost = A.cost, basis = A.basis, vendor = A.vendor, profit = A.profit,
   -- the character's gold, the budget set (0 = none), what this visit's
   -- purchases cost and what a BUY may still spend
   -- and what was spent against the budget since it was set

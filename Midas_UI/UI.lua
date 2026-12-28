@@ -286,7 +286,7 @@ function M.EnsureUI()
   M.trToggle = trToggle
   if T.HelpTip then
     T.HelpTip(trToggle, "My trades", {
-      "Shows your own trades in the charts: green dots = buys, red dots = sells, at their day and realized unit price (market chart) or on your holding's value line (Net Worth item view).",
+      "Shows your own trades in the charts: green dots = buys, red dots = sells (with a rose ring: at a neutral auction house), at their day and realized unit price (market chart) or on your holding's value line (Net Worth item view).",
       "Hover a traded day for the total quantity and volume-weighted average price. Vendor buys are included." })
   end
 
@@ -2951,6 +2951,17 @@ local COL_HELP = {
   today    = { "Today's call", "BUY / NEUTRAL / SELL from current price vs Fair (threshold +/-15%). Click to sort." },
 }
 
+-- The same table with "Neutral AH" ticked: the prices of your own scans at a
+-- neutral auction house, next to what the item costs at yours.
+local NEU_COLS = {
+  category = { "Your AH", "Your auction house", "The last price seen at your faction's auction house, to compare with the neutral one." },
+  today    = { "Seen", "Last seen", "When you last saw the item at a neutral auction house." },
+  cur      = { "Neutral", "Neutral price", "The cheapest price of your newest scan at a neutral auction house (Booty Bay, Gadgetzan, Everlook)." },
+  delta    = { "vs Fair", "Neutral price vs Fair", "The neutral price against the item's Fair price at your auction house.\n\n|cff5BD178Below (green)|r = cheaper there than it is worth at home, a buy.\n|cffF0635AAbove (red)|r = pricier there, a place to sell (the neutral cut is 15%, not 5%)." },
+  avgQty   = { "Qty", "Quantity", "Units listed at the neutral auction house on the day you last saw it." },
+  days     = { "Days", "Days of data", "On how many of the last 60 days you scanned the item at a neutral auction house." },
+}
+
 -- Today's recommendation from the latest price vs Fair (Top-Picks logic).
 local function todaySignal(m)
   if not m or not m.delta then return nil end
@@ -2964,10 +2975,23 @@ end
 -- Strings are memoized on the entry: with the browse view the comparator runs
 -- O(n log n) times over thousands of rows, and ItemName/ItemCategory + :lower()
 -- per COMPARISON would hammer the GC.
-local function rankSortVal(e, fld)
+-- `neu` = the neutral view's lookup (key -> its neutral price, or false): the
+-- columns NEU_COLS renames sort by what they show there.
+local function rankSortVal(e, fld, neu)
   if fld == "name" then
     e._nm = e._nm or M.ItemName(e.key):lower()
     return e._nm
+  end
+  if neu and NEU_COLS[fld] then
+    if fld == "category" then return e.m and e.m.cur end
+    local n = neu(e.key)
+    if not n then return nil end
+    if fld == "today" then return n.ts
+    elseif fld == "cur" then return n.cur
+    elseif fld == "avgQty" then return n.qty
+    elseif fld == "days" then return n.days end
+    local fair = e.m and e.m.fair
+    return (fair and fair > 0) and (n.cur / fair - 1) or nil
   end
   if fld == "category" then
     e._ct = e._ct or (M.ItemCategory(e.key) or ""):lower()
@@ -3053,8 +3077,35 @@ local function CreateRankTab(panel, opts)
   local saved = opts.persistKey and M.db and M.db.config and M.db.config[opts.persistKey]
   local st = { search = "", sort = { field = saved and saved.f or "score",
                                      asc = saved and saved.asc or false } }
+  -- "Neutral AH" ticked: the lookup of the neutral prices, else nil. Kept until
+  -- the next neutral scan (M._neuGen): the browse view asks for thousands of items.
+  local neuGen, neuBy = nil, {}
+  local function neuOf(key)
+    local gen = M._neuGen or 0
+    if neuGen ~= gen then neuGen, neuBy = gen, {} end
+    local n = neuBy[key]
+    if n == nil then
+      local cur, ts, qty, _, days = M.NeutralPrice(key)
+      n = cur and { cur = cur, ts = ts, qty = qty, days = days } or false
+      neuBy[key] = n
+    end
+    return n
+  end
+  local function neutralView()
+    return (opts.neutral and M.db and M.db.config and M.db.config.watchNeutral) and neuOf or nil
+  end
   -- with groups, a permanent chip row sits between the search and the headers
   local TOP_OFF = opts.groups and 20 or 0
+  -- headers, scroll frame and rows hang on this anchor: it moves down when the
+  -- group chips need more than one line (setTop, called by st.Refresh)
+  local top = CreateFrame("Frame", nil, panel)
+  top:SetSize(1, 1); top:SetPoint("TOPLEFT", 0, -TOP_OFF)
+  local topExtra = 0
+  local function setTop(extra)
+    if extra == topExtra then return end
+    topExtra = extra
+    top:ClearAllPoints(); top:SetPoint("TOPLEFT", 0, -TOP_OFF - extra)
+  end
   vline(panel, 696)
 
   local search = T.Input(panel, opts.groups and 240 or 300, 22, opts.placeholder, function(txt)
@@ -3131,6 +3182,22 @@ local function CreateRankTab(panel, opts)
       T.HelpTip(bg2, "All items", {
         "Switches the table to EVERY item your scans and syncs have touched on this realm - not just your watchlist.",
         "Sort by any column, search as usual; a gold edge marks items already on your watchlist, right-click adds or removes one. Items below the ranking gate (too few days or too little supply) show price and supply only." })
+    end
+
+    -- your auction house <-> the neutral ones, for every view of the table; sits
+    -- left of the browse link and moves with its text (st.Refresh)
+    if opts.neutral then
+      local nb = T.Checkbox(panel, "Neutral AH", function(on)
+        if M.db and M.db.config then M.db.config.watchNeutral = on or nil end
+        if M.alertsView then M.alertsView:Hide() end
+        st.Refresh()
+      end)
+      st.neuToggle = nb
+      if T.HelpTip then
+        T.HelpTip(nb, "Neutral AH", {
+          "Shows the prices of the neutral auction houses (Booty Bay, Gadgetzan, Everlook) instead of your own: last neutral price, when you saw it, and how it compares with Fair and with the price at home.",
+          "They come from your own scans there: open a neutral auction house and scan. \"Browse all items\" then lists everything you saw." })
+      end
     end
 
     -- third sub-view: this realm's price alerts with their CURRENT prices.
@@ -3261,14 +3328,14 @@ local function CreateRankTab(panel, opts)
   for _, d in ipairs(CH_COLS) do
     if d.sort then
       local b = CreateFrame("Button", nil, panel)
-      b:SetSize(d.w, 16); b:SetPoint("TOPLEFT", hx, -32 - TOP_OFF)
+      b:SetSize(d.w, 16); b:SetPoint("TOPLEFT", top, "TOPLEFT", hx, -32)
       local tt = b:CreateFontString(nil, "OVERLAY")
       T.RegFont(tt, T.FONT_MED, T.SIZE.tiny); tt:SetAllPoints(); tt:SetJustifyH(d.just)
       tt:SetText(d.name:upper()); tt:SetTextColor(T.Unpack(C.muted)); T.FitLabel(tt, d.w)
-      b.tt, b.field = tt, d.sort
+      b.tt, b.field, b.name, b.w = tt, d.sort, d.name, d.w
       b:SetScript("OnClick", function()
         if st.sort.field == d.sort then st.sort.asc = not st.sort.asc
-        else st.sort.field = d.sort; st.sort.asc = (d.sort == "name" or d.sort == "category") end
+        else st.sort.field = d.sort; st.sort.asc = (d.sort == "name" or (d.sort == "category" and not neutralView())) end
         if opts.persistKey and M.db and M.db.config then
           M.db.config[opts.persistKey] = { f = st.sort.field, asc = st.sort.asc }
         end
@@ -3277,6 +3344,8 @@ local function CreateRankTab(panel, opts)
       b:SetScript("OnEnter", function()
         if st.sort.field ~= d.sort then tt:SetTextColor(T.Unpack(C.sub)) end
         local h = COL_HELP[d.sort]
+        local nh = neutralView() and NEU_COLS[d.sort]
+        if nh then h = { nh[2], nh[3] } end
         if h then
           GameTooltip:SetOwner(b, "ANCHOR_TOP")   -- above the header, so it never covers the rows
           GameTooltip:SetMinimumWidth(300)        -- uniform wrap width; texts are whole paragraphs
@@ -3293,13 +3362,14 @@ local function CreateRankTab(panel, opts)
       headers[#headers + 1] = b
     else
       local tt = cell(panel, hx, -32 - TOP_OFF, d.w, d.just, T.SIZE.tiny, "muted", T.FONT_MED)
+      tt:ClearAllPoints(); tt:SetPoint("TOPLEFT", top, "TOPLEFT", hx, -32)
       tt:SetText(d.name:upper())
     end
     hx = hx + d.w + 4
   end
 
   local scroll = CreateFrame("ScrollFrame", opts.scrollName, panel, "FauxScrollFrameTemplate")
-  scroll:SetPoint("TOPLEFT", 0, -50 - TOP_OFF)
+  scroll:SetPoint("TOPLEFT", top, "TOPLEFT", 0, -50)
   scroll:SetPoint("BOTTOMRIGHT", panel, "BOTTOMLEFT", 690, 0)
   scroll:SetScript("OnVerticalScroll", function(self, offset)
     FauxScrollFrame_OnVerticalScroll(self, offset, CH_ROWH, st.Refresh)
@@ -3311,8 +3381,10 @@ local function CreateRankTab(panel, opts)
   scroll:EnableMouseWheel(true); scroll:SetScript("OnMouseWheel", onWheel)
   T.StyleScrollbar(opts.scrollName)
 
-  -- (the rank tab is the Watchlist: its card draws the Crafted line)
+  -- (the rank tab is the Watchlist: its card draws the Crafted line and starts
+  -- below the "price alerts" link, which else lies on its title and "?")
   local card = CreateChartCard(panel, 702, 250, 420, { craft = true })
+  if opts.browseTab then card.frame:SetPoint("TOPLEFT", 702, -18) end
 
   -- permanent group-chip row between the search and the column headers
   -- (watchlist views only): click a chip to FILTER the list to that group
@@ -3320,12 +3392,15 @@ local function CreateRankTab(panel, opts)
   -- filters/files the rest. Hidden in the browse and removed views.
   -- A chip or header dragged onto another group moves the group; right-click
   -- opens the group menu (both defined below, once the rows exist).
+  -- Chips that do not fit wrap onto further lines, never into the preview card;
+  -- updateChips returns the height those lines add.
+  local CHIP_W, CHIP_LINE = 690, 24
   local chipBar, updateChips
   local groupMenu, groupDragStart, groupDragStop, groupHint, groupDelete
   if opts.groups then
     chipBar = CreateFrame("Frame", nil, panel)
     chipBar:SetPoint("TOPLEFT", 0, -26)
-    chipBar:SetPoint("TOPRIGHT", panel, "TOPLEFT", 690, -26)
+    chipBar:SetPoint("TOPRIGHT", panel, "TOPLEFT", CHIP_W, -26)
     chipBar:SetHeight(20)
     chipBar.chips = {}
     chipBar.empty = T.Text(chipBar, T.SIZE.tiny, "muted")
@@ -3356,9 +3431,18 @@ local function CreateRankTab(panel, opts)
       st.Refresh()
     end)
     updateChips = function(visible)
-      if not visible then chipBar:Hide(); return end
+      if not visible then chipBar:Hide(); return 0 end
       local groups = (M.WatchGroups and M.WatchGroups()) or {}
-      local x = 0
+      local fold = (M.db.config and M.db.config.watchGroupFold) or {}
+      local anyOpen = not fold["~rest"]
+      if not anyOpen then
+        for _, g in ipairs(groups) do if not fold[g] then anyOpen = true; break end end
+      end
+      chipBar.foldAll.fs:SetText(anyOpen and "collapse all" or "expand all")
+      chipBar.foldAll:SetShown(groups[1] ~= nil)
+      -- the first line ends before the fold link at its right edge
+      local firstW = CHIP_W - math.max(90, chipBar.foldAll.fs:GetStringWidth() or 0) - 8
+      local x, line = 0, 0
       local function chip(i, label, group, fkey)
         local c = chipBar.chips[i]
         if not c then
@@ -3394,9 +3478,11 @@ local function CreateRankTab(panel, opts)
         if active then c.fs:SetTextColor(T.Unpack(C.text))
         elseif group then c.fs:SetTextColor(T.Unpack(C.accent))
         else c.fs:SetTextColor(T.Unpack(C.sub)) end
-        c:SetWidth((c.fs:GetStringWidth() or 40) + 18)
-        c:ClearAllPoints(); c:SetPoint("TOPLEFT", x, 0)
-        x = x + c:GetWidth() + 6
+        local w = (c.fs:GetStringWidth() or 40) + 18
+        if x > 0 and x + w > (line == 0 and firstW or CHIP_W) then x, line = 0, line + 1 end
+        c:SetWidth(w)
+        c:ClearAllPoints(); c:SetPoint("TOPLEFT", x, -line * CHIP_LINE)
+        x = x + w + 6
         c:Show()
       end
       local i = 0
@@ -3404,14 +3490,9 @@ local function CreateRankTab(panel, opts)
       if groups[1] then i = i + 1; chip(i, "UNGROUPED", nil, "~rest") end
       for j = i + 1, #chipBar.chips do chipBar.chips[j]:Hide() end
       chipBar.empty:SetShown(i == 0)
-      local fold = (M.db.config and M.db.config.watchGroupFold) or {}
-      local anyOpen = not fold["~rest"]
-      if not anyOpen then
-        for _, g in ipairs(groups) do if not fold[g] then anyOpen = true; break end end
-      end
-      chipBar.foldAll.fs:SetText(anyOpen and "collapse all" or "expand all")
-      chipBar.foldAll:SetShown(groups[1] ~= nil)
+      chipBar:SetHeight(20 + line * CHIP_LINE)
       chipBar:Show()
+      return line * CHIP_LINE
     end
   end
 
@@ -3593,7 +3674,7 @@ local function CreateRankTab(panel, opts)
 
   local function mkRow(r)
     local btn = CreateFrame("Button", nil, panel)
-    btn:SetSize(672, CH_ROWH); btn:SetPoint("TOPLEFT", 0, -50 - TOP_OFF - (r - 1) * CH_ROWH)
+    btn:SetSize(672, CH_ROWH); btn:SetPoint("TOPLEFT", top, "TOPLEFT", 0, -50 - (r - 1) * CH_ROWH)
     btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     local zb = btn:CreateTexture(nil, "BACKGROUND"); zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, 0.02); zb:Hide()
     btn.zb = zb
@@ -3689,10 +3770,26 @@ local function CreateRankTab(panel, opts)
   end
   for r = 1, CH_ROWS do mkRow(r) end
 
+  -- the cells of a row in the neutral view (n = its neutral price or false)
+  function st.FillNeutral(fs, m, n)
+    local fair = m and m.fair
+    local function put(i, txt, col) fs[i]:SetText(txt or "\226\128\147"); colorize(fs[i], txt and col or C.muted) end
+    put(2, m and m.cur and M.MoneyPlain(m.cur) or nil, C.sub)
+    put(3, n and M.NeutralAge(n.ts) or nil, C.sub)
+    put(4, n and M.MoneyPlain(n.cur) or nil, C.neutral)
+    put(5, fair and M.MoneyPlain(fair) or nil, C.sub)
+    local d = (n and fair and fair > 0) and (n.cur / fair - 1) or nil
+    put(6, d and string.format("%+.0f%%", d * 100) or nil, d and C[M.DeltaColor and M.DeltaColor(d) or "sub"] or C.sub)
+    put(7, n and tostring(math.floor((n.qty or 0) + 0.5)) or nil, C.sub)
+    put(8, n and tostring(n.days) or nil, C.sub)
+    put(9, fair and m.score and string.format("%.2f", m.score) or nil, C.accent)
+  end
+
   function st.Refresh()
     local q = (st.search ~= "" and st.search) or nil
     local removedView = opts.recentTab and st.showRemoved
     local browseView = opts.browseTab and st.showAll and not removedView
+    local neu = neutralView()
     local data
     if removedView then
       data = {}
@@ -3725,7 +3822,7 @@ local function CreateRankTab(panel, opts)
     -- dataFn returns a fresh table each call, and 200 rows sort instantly).
     -- one comparator for the table and for the search's "+ item" candidates
     local function rowLess(a, b)
-      local av, bv = rankSortVal(a, fld), rankSortVal(b, fld)
+      local av, bv = rankSortVal(a, fld, neu), rankSortVal(b, fld, neu)
       if type(av) == "string" or type(bv) == "string" then
         av = av or ""; bv = bv or ""
         if av ~= bv then if asc then return av < bv else return av > bv end end
@@ -3744,13 +3841,32 @@ local function CreateRankTab(panel, opts)
     end
     local sorted
     local bc = browseView and st._bCache
-    if bc and bc.src == data and bc.q == q and bc.fld == fld and bc.asc == asc then
+    local ngen = neu and (M._neuGen or 0)
+    if bc and bc.src == data and bc.q == q and bc.fld == fld and bc.asc == asc and bc.neu == ngen then
       sorted = bc.view
     else
       sorted = {}
       local gOf = gFilter and ((M.db.config and M.db.config.watchGroupOf) or {})
-      for i = 1, #data do
-        local e = data[i]
+      local list = data
+      if neu and browseView then
+        -- everything seen at a neutral AH, also what your own never showed
+        list = {}
+        local have = {}
+        for i = 1, #data do
+          local e = data[i]
+          if neu(e.key) then
+            list[#list + 1] = e
+            have[e.key] = true
+            local base = tostring(e.key):match("^g:(%d+)")
+            if base then have[base] = true end
+          end
+        end
+        for key in pairs(M.db.realms[M.NeutralKey()] or {}) do
+          if not have[key] and neu(key) then list[#list + 1] = { key = key } end
+        end
+      end
+      for i = 1, #list do
+        local e = list[i]
         local keep = not q or M.TextMatch(rankSortVal(e, "name"), q) or M.TextMatch(rankSortVal(e, "category"), q)
         if keep and gFilter then
           local g = gOf[e.key]
@@ -3760,7 +3876,7 @@ local function CreateRankTab(panel, opts)
       end
       table.sort(sorted, rowLess)
       if browseView then
-        st._bCache = { src = data, q = q, fld = fld, asc = asc, view = sorted }
+        st._bCache = { src = data, q = q, fld = fld, asc = asc, neu = ngen, view = sorted }
       end
     end
     -- Watchlist: let the search also surface items not yet watched, to add them.
@@ -3842,13 +3958,15 @@ local function CreateRankTab(panel, opts)
       sorted[#sorted + 1] = { addGroup = true }
     end
     for _, b in ipairs(headers) do
+      local nc = neu and NEU_COLS[b.field]
+      b.tt:SetText((nc and nc[1] or b.name):upper()); T.FitLabel(b.tt, b.w)
       if b.field == fld then b.tt:SetTextColor(T.Unpack(C.accent)) else b.tt:SetTextColor(T.Unpack(C.muted)) end
     end
     local total = browseView and #sorted or math.min(#sorted, opts.maxRows or M.C.RANK_TOP)
     if removedView then
       count:SetText(nItems .. (q and " matches" or " recently removed"))
     elseif browseView then
-      count:SetText(nItems .. (q and " matches" or " items in the archive"))
+      count:SetText(nItems .. (q and " matches" or (neu and " seen at a neutral AH") or " items in the archive"))
     else
       count:SetText(nItems .. (q and " matches" or (opts.unit or " items")))
     end
@@ -3858,7 +3976,7 @@ local function CreateRankTab(panel, opts)
         st.toggle.tf:SetText("< back to watchlist"); st.toggle.tf:SetTextColor(T.Unpack(C.accent))
       else
         local nrem = (M.RecentlyRemoved and #M.RecentlyRemoved()) or 0
-        st.toggle.tf:SetText("recently removed (" .. nrem .. ")"); st.toggle.tf:SetTextColor(T.Unpack(C.sub))
+        st.toggle.tf:SetText("removed (" .. nrem .. ")"); st.toggle.tf:SetTextColor(T.Unpack(C.sub))
       end
     end
     if st.browseToggle then
@@ -3868,17 +3986,34 @@ local function CreateRankTab(panel, opts)
         st.browseToggle.tf:SetText("browse all items \194\187"); st.browseToggle.tf:SetTextColor(T.Unpack(C.sub))
       end
     end
-    -- the removed-items toggle ends before the browse link (cut at large text sizes)
+    -- the removed-items toggle ends before the Neutral AH box, and that before
+    -- the browse link (cut at large text sizes)
     if st.toggle and st.browseToggle then
       local tf, bf = st.toggle.tf, st.browseToggle.tf
+      local bw, nb = bf:GetStringWidth() or 0, st.neuToggle
+      if nb then
+        nb:SetChecked(neu ~= nil)
+        nb:ClearAllPoints(); nb:SetPoint("RIGHT", st.browseToggle, "RIGHT", -bw - 14, 0)
+        bw = bw + 14 + (nb:GetWidth() or 0)
+      end
+      -- a large text size takes the missing room from the search box first
       local l, r = st.toggle:GetLeft(), st.browseToggle:GetRight()
       if l and r then
-        tf:SetWidth(math.max(40, r - (bf:GetStringWidth() or 0) - 12 - l))
+        if nb then
+          l = l + 240 - (search:GetWidth() or 240)      -- where it starts beside the full box
+          local need = st.toggle:IsShown() and (tf.GetUnboundedStringWidth or tf.GetStringWidth)(tf) or 0
+          local cut = math.min(100, math.max(0, math.ceil(need - (r - bw - 12 - l))))
+          search:SetWidth(240 - cut)
+          l = l - cut
+        end
+        local w = math.max(40, r - bw - 12 - l)
+        tf:SetWidth(w)
+        st.toggle:SetWidth(math.min(160, w))   -- never under the box beside it
       end
     end
-    if updateChips then updateChips(not removedView and not browseView) end
+    if updateChips then setTop(updateChips(not removedView and not browseView)) end
     -- taller window -> more visible rows (the scroll frame already tracks the panel)
-    local vis = availRows(panel, 50 + TOP_OFF, CH_ROWH, 10)
+    local vis = availRows(panel, 50 + TOP_OFF + topExtra, CH_ROWH, topExtra > 0 and 4 or 10)
     for r = #rows + 1, vis do mkRow(r) end
     FauxScrollFrame_Update(scroll, total, vis, CH_ROWH)
     local offset = math.min(FauxScrollFrame_GetOffset(scroll), math.max(0, total - vis))
@@ -3917,6 +4052,7 @@ local function CreateRankTab(panel, opts)
         else
           btn.fs[1]:SetText(M.ItemName(e.key)); btn.fs[1]:SetTextColor(qc.r, qc.g, qc.b)
         end
+        if neu then st.FillNeutral(btn.fs, m, neu(e.key)) else
         btn.fs[2]:SetText(M.ItemCategory(e.key)); colorize(btn.fs[2], C.sub)
         local sig, srgb = todaySignal(m)
         btn.fs[3]:SetText(sig or "\226\128\147"); colorize(btn.fs[3], srgb or C.muted)
@@ -3948,6 +4084,7 @@ local function CreateRankTab(panel, opts)
         else
           for i = 4, 9 do btn.fs[i]:SetText("\226\128\147"); colorize(btn.fs[i], C.muted) end
         end
+        end
         btn:Show()
         end
       else
@@ -3955,6 +4092,7 @@ local function CreateRankTab(panel, opts)
       end
     end
     local emptyMsg = removedView and "Nothing removed recently"
+      or (browseView and neu and not q and "No neutral auction house scanned yet")
       or (browseView and "Analyzing the archive - one moment (or run a scan at the AH first)")
       or opts.emptyText
     if total == 0 and emptyMsg then
@@ -3978,6 +4116,7 @@ function M.BuildWatch(panel)
     addSearch   = true,
     recentTab   = true,
     browseTab   = true,
+    neutral     = true,
     groups      = true,
     persistKey  = "watchSort",
     emptyText   = "Watchlist is empty - type a name above to add items",
@@ -4021,13 +4160,15 @@ M.RegisterTab({ id = "Watchlist", index = TAB.Watchlist, module = "core",
 local LOG_COLS = {
   { name = "Date",   w = 92,  just = "LEFT",  sort = "ts" },
   { name = "Type",   w = 64,  just = "LEFT",  sort = "kind" },
-  { name = "Item",   w = 176, just = "LEFT",  sort = "iname" },
+  { name = "AH",     w = 56,  just = "LEFT",  sort = "house" },
+  { name = "Item",   w = 148, just = "LEFT",  sort = "iname" },
   { name = "Qty",    w = 40,  just = "RIGHT", sort = "count" },
   { name = "Unit",   w = 88,  just = "RIGHT", sort = "unit" },
   { name = "Total",  w = 92,  just = "RIGHT", sort = "total" },
+  { name = "AH Fee", w = 72,  just = "RIGHT", sort = "fee" },
   { name = "Net",    w = 92,  just = "RIGHT", sort = "net" },
-  { name = "vs Fair", w = 56,  just = "RIGHT", sort = "delta" },
-  { name = "Char",   w = 120, just = "LEFT",  sort = "char" },
+  { name = "vs Fair", w = 54,  just = "RIGHT", sort = "delta" },
+  { name = "Char",   w = 84,  just = "LEFT",  sort = "char" },
 }
 -- widths sum to 642 (+4 gap each) so ten columns fit the 686px rows
 local ITEM_COLS = {
@@ -4043,6 +4184,20 @@ local ITEM_COLS = {
   { name = "vs Fair",   w = 48,  just = "RIGHT", sort = "delta" },
 }
 local TRADE_ROWS, TRADE_ROWH = 17, 18
+local DASH = "\226\128\147"
+-- the transactions of an item in By Item: x, width, side of each cell. The rows
+-- and the pinned header above them use the same list.
+local SUB_COLS = {
+  { key = "date",  name = "Date",    x = 16,  w = 84, just = "LEFT" },
+  { key = "kind",  name = "Type",    x = 104, w = 62, just = "LEFT" },
+  { key = "house", name = "AH",      x = 170, w = 53, just = "LEFT" },
+  { key = "qty",   name = "Qty",     x = 227, w = 32, just = "RIGHT" },
+  { key = "unit",  name = "Unit",    x = 262, w = 80, just = "RIGHT" },
+  { key = "total", name = "Total",   x = 344, w = 82, just = "RIGHT" },
+  { key = "fee",   name = "AH Fee",  x = 430, w = 72, just = "RIGHT" },
+  { key = "net",   name = "Net",     x = 506, w = 88, just = "RIGHT" },
+  { key = "vsmed", name = "vs Fair", x = 598, w = 52, just = "RIGHT" },
+}
 
 local TRADE_HELP = {
   sold  = { "Sold auctions", "How many of your auctions of this item SOLD over the last " .. (M.C.SELL_WINDOW or 60) .. " days." },
@@ -4051,7 +4206,7 @@ local TRADE_HELP = {
   avgsell = { "Average sale", "Average gold per sold UNIT (total proceeds / units sold) - directly comparable to Avg Buy, Current and Fair." },
   avgbuy = { "Average buy", "Average unit price YOU paid for this item over the last " .. (M.C.SELL_WINDOW or 60) .. " days - auction wins, vendor buys and trade-window buys. Compare with Avg Sell and Fair; Margin does the maths for the units you sold." },
   margin = { "Realized margin", "What you earned on the units you actually SOLD over the last " .. (M.C.SELL_WINDOW or 60) .. " days: sale proceeds after the AH cut minus your average buy price for those units.\n\nStock you bought but still hold does not count against it. \226\128\147 = no buys on record (crafted, farmed or looted), so there is no cost to compare." },
-  net   = { "Net cash flow", "Gold in minus gold out over the last " .. (M.C.SELL_WINDOW or 60) .. " days: sale proceeds (after the AH cut) minus EVERYTHING you paid for it - including stock you still hold. A fresh restock pushes it below zero; Margin shows what the sales themselves earned. Bought units you sold to a vendor bring their gold back in here." },
+  net   = { "Net cash flow", "Gold in minus gold out over the last " .. (M.C.SELL_WINDOW or 60) .. " days: sale proceeds (after the AH cut) minus EVERYTHING you paid for it - including stock you still hold. A fresh restock pushes it below zero; Margin shows what the sales themselves earned. Bought units you sold to a vendor bring their gold back in here, a returned auction costs its lost deposit." },
   delta = { "% over / under Fair", "Current market price vs its Fair price.\n\n|cff5BD178Below (green)|r cheaper than fair = good to BUY.\n|cffF0635AAbove (red)|r pricier than fair = good to SELL." },
   iname = { "Item", "Click to sort by name (A-Z)." },
   icat  = { "Category", "Click to sort by item class." },
@@ -4063,14 +4218,38 @@ local LOG_HELP = {
   ts    = { "Date", "When the mail was collected. Click to sort (newest first by default)." },
   kind  = { "Type", "Sold (green) - Bought / Vendor buy (red) - Own use (grey) = a vendor buy of something you never sell, not a trading cost - Returned = expired unsold - Cancelled - Outbid.",
             "Trade sell / Trade buy = the trade window, items one way and gold the other (the gold is split over several items by Fair). Traded away / Received = a swap or gift without a price. Trades with your own characters are transfers and not listed." },
+  house = { "Auction house", "Faction = your faction's auction house (5% cut). Neutral = Booty Bay, Gadgetzan or Everlook (15% cut).",
+            "A sale of 1s or more shows its house by the cut. Buys and returned auctions show it when Midas noted the bid or the posting, or when the mail's sender tells; otherwise there is no entry." },
   iname = { "Item", "Click to sort by name (A-Z)." },
   count = { "Quantity", "Units in this transaction." },
-  unit  = { "Unit price", "Realized price per single unit." },
-  total = { "Total", "Gross gold of the transaction, before the AH cut." },
-  net   = { "Net", "After the AH cut: sale proceeds minus fees; buys count negative." },
+  unit  = { "Unit price", "Realized price per single unit. A returned or cancelled auction shows the price you asked, in grey." },
+  total = { "Total", "Gross gold of the transaction, before the AH cut. A returned or cancelled auction shows the price you asked, in grey." },
+  fee   = { "AH fee", "What the auction house kept: the cut of a sale, or the deposit lost when an auction came back or was cancelled. The deposit of a sale is refunded.",
+            "Lost deposits are known for auctions posted while Midas is loaded, from version 1.4.12 on." },
+  net   = { "Net", "What the trade changed in your purse: sale proceeds after the AH cut, buys as a minus, a returned or cancelled auction with its lost deposit as a minus." },
   delta = { "vs Fair", "The transaction's unit price vs the item's Fair price on that day - how good the deal was." },
   char  = { "Character", "Which of your characters traded. Click to sort." },
 }
+
+-- auction house of a trade: label, colour (nil = no auction or not known)
+local function houseLabel(e)
+  local h = M.TradeHouse and M.TradeHouse(e)
+  if h == "n" then return "Neutral", C.neutral end
+  if h == "f" then return "Faction", C.sub end
+  return nil
+end
+
+-- What the auction house kept of a trade, and the gold it moved: the cut of a
+-- sale, the deposit of an auction that came back (asked = its price, for the
+-- whole stack). fee and net are nil where nothing is known.
+local function tradeMoney(e)
+  if e.kind == "returned" or e.kind == "cancelled" then
+    local ask = e.ask or e.listPrice
+    return e.dep, e.dep and -e.dep or nil, (ask and ask > 0) and ask or nil
+  end
+  if e.kind == "given" or e.kind == "received" then return nil, nil, nil end
+  return (e.kind == "sold" and not e.src and (e.fee or 0) > 0) and e.fee or nil, e.net or 0, nil
+end
 
 local function tradeKindLabel(kind, src, id)
   if src == "trade" then
@@ -4152,7 +4331,9 @@ local function logSortVal(w, fld)
   if fld == "count" then return w.cnt or 0 end
   if fld == "unit"  then return w.unit or -1 end
   if fld == "total" then return w.gross or 0 end
-  if fld == "net"   then return e.net or 0 end
+  if fld == "house" then return houseLabel(e) or "" end
+  if fld == "fee"   then return w.fee or 0 end
+  if fld == "net"   then return w.net or 0 end
   if fld == "delta" then return w.vsmed or -math.huge end
   if fld == "char"  then return (e.char or ""):lower() end
   return e.ts or 0
@@ -4313,17 +4494,21 @@ function M.BuildTrades(panel)
   end
   local win = M.C.SELL_WINDOW or 60
   st.sNet   = stat(0,   118, "NET P/L \194\183 " .. win .. "D",
-    { "Realized trading only: sale proceeds after fees, minus what you paid, over the window. Bought units you sold to a vendor count with the gold they brought back." })
+    { "Realized trading only: sale proceeds after fees, minus what you paid, over the window. Bought units you sold to a vendor count with the gold they brought back. Deposits lost with returned or cancelled auctions count as a loss (auctions posted while Midas is loaded, from version 1.4.12 on)." })
   st.sHold  = stat(124, 118, "HOLDINGS \194\183 " .. win .. "D",
     { "Value change of everything you still HOLD (items only, gold excluded): today's holdings value minus the daily snapshot ~" .. win .. " days back.",
       "NET P/L books every buy as a cost although the items are still there. Bought for 3k and the stock is worth 9k now? That +6k shows HERE.",
       "Younger net-worth history than the window: measured from the oldest snapshot instead." })
   st.sTotal = stat(248, 122, "TOTAL \194\183 " .. win .. "D",
     { "NET P/L (realized cash from trades) + HOLDINGS (value change of what you kept): your true trading result over the window.",
-      "TOTAL can top the net-worth change: net worth = TOTAL + non-trading gold flow (repairs, flights, lost deposits, quest gold).",
+      "TOTAL can top the net-worth change: net worth = TOTAL + non-trading gold flow (repairs, flights, quest gold, deposits of running auctions).",
       "\"/midas band\" prints that bridge with your numbers." })
   st.sGross = stat(376, 108, "GROSS SELLS")
-  st.sFees  = stat(490, 84,  "AH FEES")
+  -- the second line carries the two sums, st.Refresh writes it
+  st.feeTip = { "What the auction house kept over the window: the cut of your sales (5% at your faction's auction house, 15% at a neutral one) and the deposits lost with returned or cancelled auctions.",
+    "",
+    "Lost deposits are counted for auctions posted while Midas is loaded, from version 1.4.12 on." }
+  st.sFees  = stat(490, 84,  "AH FEES", st.feeTip)
   st.sBuy   = stat(580, 104, "BOUGHT",
     { "AH and vendor buys over the window. Vendor buys of items you never sell (arrows, drinks) are own use and stay out.",
       "The consumed line under it prices the bought units that were neither resold (auction, trade or vendor) nor are still in stock - equips you put on, mats you used up. They read as losses in NET P/L and TOTAL; this line says how much of that was own consumption." })
@@ -4351,7 +4536,7 @@ function M.BuildTrades(panel)
       b.tt, b.field = tt, d.sort
       b:SetScript("OnClick", function()
         if st.logSort.field == d.sort then st.logSort.asc = not st.logSort.asc
-        else st.logSort.field = d.sort; st.logSort.asc = (d.sort == "iname" or d.sort == "kind" or d.sort == "char") end
+        else st.logSort.field = d.sort; st.logSort.asc = (d.sort == "iname" or d.sort == "kind" or d.sort == "char" or d.sort == "house") end
         st.RefreshLog()
       end)
       b:SetScript("OnEnter", function()
@@ -4375,7 +4560,7 @@ function M.BuildTrades(panel)
     end
   end
   local logScroll = CreateFrame("ScrollFrame", "MidasTradeLogScroll", logView, "FauxScrollFrameTemplate")
-  logScroll:SetPoint("TOPLEFT", 0, -22); logScroll:SetPoint("BOTTOMRIGHT", logView, "BOTTOMLEFT", 864, 0)
+  logScroll:SetPoint("TOPLEFT", 0, -22); logScroll:SetPoint("BOTTOMRIGHT", logView, "BOTTOMLEFT", 936, 0)
   local function logWheel(_, delta)
     local sb = _G["MidasTradeLogScrollScrollBar"]
     if sb then sb:SetValue(sb:GetValue() - delta * TRADE_ROWH * 2) end
@@ -4390,11 +4575,11 @@ function M.BuildTrades(panel)
   local logRows = {}
   local function mkLogRow(r)
     local btn = CreateFrame("Button", nil, logView)
-    btn:SetSize(852, TRADE_ROWH); btn:SetPoint("TOPLEFT", 0, -22 - (r - 1) * TRADE_ROWH)
+    btn:SetSize(926, TRADE_ROWH); btn:SetPoint("TOPLEFT", 0, -22 - (r - 1) * TRADE_ROWH)
     local zb = btn:CreateTexture(nil, "BACKGROUND"); zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, 0.02); zb:Hide(); btn.zb = zb
     local hl = btn:CreateTexture(nil, "HIGHLIGHT"); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.05)
     local fs, cx = {}, 0
-    for i, d in ipairs(LOG_COLS) do fs[i] = cell(btn, cx, -3, d.w, d.just, T.SIZE.body); cx = cx + d.w + 4 end
+    for _, d in ipairs(LOG_COLS) do fs[d.sort] = cell(btn, cx, -3, d.w, d.just, T.SIZE.body); cx = cx + d.w + 4 end
     btn.fs = fs
     btn:EnableMouseWheel(true); btn:SetScript("OnMouseWheel", logWheel)
     btn:SetScript("OnEnter", function() if btn.key then ShowItemTip(btn.key) end end)
@@ -4409,6 +4594,8 @@ function M.BuildTrades(panel)
     logRows[r] = btn
   end
   for r = 1, TRADE_ROWS do mkLogRow(r) end
+  local logEmpty = T.Text(logView, T.SIZE.body, "muted")
+  logEmpty:SetPoint("TOPLEFT", 0, -25); logEmpty:Hide()
 
   -- ----- By-Item view -------------------------------------------------------
   local itemView = CreateFrame("Frame", nil, panel)
@@ -4478,10 +4665,10 @@ function M.BuildTrades(panel)
   local sbg = sticky:CreateTexture(nil, "BACKGROUND"); sbg:SetAllPoints(); sbg:SetColorTexture(C.bg0[1], C.bg0[2], C.bg0[3], 1)
   local sln = sticky:CreateTexture(nil, "ARTWORK"); sln:SetColorTexture(T.Unpack(C.border)); sln:SetHeight(1)
   sln:SetPoint("BOTTOMLEFT", 0, 0); sln:SetPoint("BOTTOMRIGHT", 0, 0)
-  sticky.name = cell(sticky, 16, -1, 104, "LEFT", T.SIZE.tiny, "accent", T.FONT_MED)
-  for _, c in ipairs({ { "Type", 124, 58, "LEFT" }, { "Qty", 186, 38, "RIGHT" }, { "Unit", 228, 92, "RIGHT" },
-                       { "Total", 324, 92, "RIGHT" }, { "Net", 420, 88, "RIGHT" }, { "vs Fair", 512, 58, "RIGHT" } }) do
-    cell(sticky, c[2], -1, c[3], c[4], T.SIZE.tiny, "muted", T.FONT_MED):SetText(c[1]:upper())
+  sticky.name = cell(sticky, 16, -1, SUB_COLS[1].w, "LEFT", T.SIZE.tiny, "accent", T.FONT_MED)
+  for i = 2, #SUB_COLS do
+    local c = SUB_COLS[i]
+    cell(sticky, c.x, -1, c.w, c.just, T.SIZE.tiny, "muted", T.FONT_MED):SetText(c.name:upper())
   end
   sticky:Hide()
   st.sticky = sticky
@@ -4498,15 +4685,8 @@ function M.BuildTrades(panel)
     fs[1]:ClearAllPoints(); fs[1]:SetPoint("TOPLEFT", 14, -3); fs[1]:SetWidth(ITEM_COLS[1].w - 14)
     btn.tri = btn:CreateTexture(nil, "OVERLAY"); btn.tri:SetSize(11, 11); btn.tri:SetPoint("TOPLEFT", 0, -4)
     -- per-transaction sub-row cells (shown when an item is expanded), indented
-    btn.sub = {
-      date  = cell(btn, 16,  -3, 104, "LEFT",  T.SIZE.small),
-      kind  = cell(btn, 124, -3, 58,  "LEFT",  T.SIZE.small),
-      qty   = cell(btn, 186, -3, 38,  "RIGHT", T.SIZE.small),
-      unit  = cell(btn, 228, -3, 92,  "RIGHT", T.SIZE.small),
-      total = cell(btn, 324, -3, 92,  "RIGHT", T.SIZE.small),
-      net   = cell(btn, 420, -3, 88,  "RIGHT", T.SIZE.small),
-      vsmed = cell(btn, 512, -3, 58,  "RIGHT", T.SIZE.small),
-    }
+    btn.sub = {}
+    for _, c in ipairs(SUB_COLS) do btn.sub[c.key] = cell(btn, c.x, -3, c.w, c.just, T.SIZE.small) end
     for _, f in pairs(btn.sub) do f:Hide() end
     btn:EnableMouseWheel(true); btn:SetScript("OnMouseWheel", itemWheel)
     btn:SetScript("OnEnter", function() if btn.key then M.FillChartCard(itemCard, btn.key); ShowItemTip(btn.key) end end)
@@ -4561,7 +4741,10 @@ function M.BuildTrades(panel)
         local unit = (cnt and cnt > 0 and gross > 0) and (gross / cnt) or nil
         local med = unit and fairOnDay(id, e.day) or nil
         local vsmed = (unit and med and med > 0) and (unit / med - 1) or nil
-        rows[#rows + 1] = { e = e, nm = nm, nml = nml, id = id, cnt = cnt, gross = gross, unit = unit, vsmed = vsmed }
+        local fee, net, ask = tradeMoney(e)
+        rows[#rows + 1] = { e = e, nm = nm, nml = nml, id = id, cnt = cnt, gross = ask or gross,
+                            unit = unit or (ask and cnt and cnt > 0 and ask / cnt) or nil, vsmed = vsmed,
+                            fee = fee, net = net, ask = ask }
       end
     end
     local fld, asc = st.logSort.field, st.logSort.asc
@@ -4595,53 +4778,38 @@ function M.BuildTrades(panel)
         local e = w.e
         btn.zb:SetShown((r % 2) == 0)
         btn.key = w.id and tostring(w.id) or nil
-        btn.fs[1]:SetText(date("%b %d  %H:%M", e.ts)); colorize(btn.fs[1], C.sub)
-        local lab, lrgb = tradeKindLabel(e.kind, e.src, e.id or w.id)
-        btn.fs[2]:SetText(lab); colorize(btn.fs[2], lrgb)
-        btn.fs[3]:SetText(w.nm)
-        if w.id then local qc = M.ItemQualityColor(tostring(w.id)); btn.fs[3]:SetTextColor(qc.r, qc.g, qc.b)
-        else colorize(btn.fs[3], C.sub) end
-        btn.fs[4]:SetText((w.cnt and w.cnt > 0) and tostring(w.cnt) or "\226\128\147"); colorize(btn.fs[4], C.sub)
+        local fs = btn.fs
+        local function put(c, txt, col) c:SetText(txt or DASH); colorize(c, txt and col or C.muted) end
+        put(fs.ts, date("%b %d  %H:%M", e.ts), C.sub)
+        put(fs.kind, tradeKindLabel(e.kind, e.src, e.id or w.id))
+        put(fs.house, houseLabel(e))
+        fs.iname:SetText(w.nm)
+        if w.id then local qc = M.ItemQualityColor(tostring(w.id)); fs.iname:SetTextColor(qc.r, qc.g, qc.b)
+        else colorize(fs.iname, C.sub) end
+        put(fs.count, (w.cnt and w.cnt > 0) and tostring(w.cnt) or nil, C.sub)
         local isRet = (e.kind == "returned" or e.kind == "cancelled" or e.kind == "given" or e.kind == "received")
-        if isRet then
-          btn.fs[5]:SetText("\226\128\147"); colorize(btn.fs[5], C.muted)
-          btn.fs[6]:SetText("\226\128\147"); colorize(btn.fs[6], C.muted)
-          btn.fs[7]:SetText("\226\128\147"); colorize(btn.fs[7], C.muted)
-          btn.fs[8]:SetText("\226\128\147"); colorize(btn.fs[8], C.muted)
-        else
-          btn.fs[5]:SetText(w.unit and M.MoneyPlain(w.unit) or "\226\128\147"); colorize(btn.fs[5], w.unit and C.text or C.muted)
-          btn.fs[6]:SetText(M.MoneyPlain(w.gross)); colorize(btn.fs[6], C.sub)
-          local amt = e.net or 0
-          btn.fs[7]:SetText((amt >= 0 and "+" or "-") .. M.MoneyPlain(math.abs(amt))); colorize(btn.fs[7], amt >= 0 and C.green or C.red)
-          if w.vsmed then
-            btn.fs[8]:SetText(string.format("%+.0f%%", w.vsmed * 100))
-            local good
-            if w.vsmed >= M.C.PICK_DELTA then good = (e.kind == "sold")
-            elseif w.vsmed <= -M.C.PICK_DELTA then good = (e.kind ~= "sold") end
-            if good == true then colorize(btn.fs[8], C.green)
-            elseif good == false then colorize(btn.fs[8], C.red)
-            else colorize(btn.fs[8], C.sub) end
-          else
-            btn.fs[8]:SetText("\226\128\147"); colorize(btn.fs[8], C.muted)
-          end
+        put(fs.unit, w.unit and M.MoneyPlain(w.unit) or nil, isRet and C.muted or C.text)
+        put(fs.total, (not isRet or w.ask) and M.MoneyPlain(w.gross) or nil, isRet and C.muted or C.sub)
+        put(fs.fee, w.fee and ("-" .. M.MoneyPlain(w.fee)) or nil, isRet and C.red or C.sub)
+        put(fs.net, w.net and ((w.net >= 0 and "+" or "-") .. M.MoneyPlain(math.abs(w.net))) or nil,
+          (w.net or 0) >= 0 and C.green or C.red)
+        local vcol = C.sub
+        if w.vsmed then
+          if w.vsmed >= M.C.PICK_DELTA then vcol = (e.kind == "sold") and C.green or C.red
+          elseif w.vsmed <= -M.C.PICK_DELTA then vcol = (e.kind ~= "sold") and C.green or C.red end
         end
+        put(fs.delta, w.vsmed and string.format("%+.0f%%", w.vsmed * 100) or nil, vcol)
         local who = (e.char or ""):gsub("%-.*$", "")
         if e.partner then who = who .. " \226\134\148 " .. e.partner end
-        btn.fs[9]:SetText(who); colorize(btn.fs[9], C.muted)
+        fs.char:SetText(who); colorize(fs.char, C.muted)
         btn:Show()
       else
         btn.key = nil; btn:Hide()
       end
     end
-    if total == 0 then
-      local btn = logRows[1]
-      btn.zb:Hide(); btn.key = nil
-      for i = 1, #LOG_COLS do btn.fs[i]:SetText("") end
-      local filtered = (st.search or "") ~= "" or st.prof
-      btn.fs[3]:SetText(filtered and "No trades match the filter" or "No trades yet \226\128\147 collect AH mail")
-      colorize(btn.fs[3], C.muted)
-      btn:Show()
-    end
+    local filtered = (st.search or "") ~= "" or st.prof
+    logEmpty:SetText(filtered and "No trades match the filter" or "No trades yet \226\128\147 collect AH mail")
+    logEmpty:SetShown(total == 0)
   end
 
   function st.RefreshLog()
@@ -4780,52 +4948,43 @@ function M.BuildTrades(panel)
         btn.expandKey = nil
         if d.t == "head" then
           btn.zb:Hide(); btn.key = nil
-          btn.sub.date:SetText("Date"); colorize(btn.sub.date, C.muted)
-          btn.sub.kind:SetText("Type"); colorize(btn.sub.kind, C.muted)
-          btn.sub.qty:SetText("Qty");  colorize(btn.sub.qty, C.muted)
-          btn.sub.unit:SetText("Unit"); colorize(btn.sub.unit, C.muted)
-          btn.sub.total:SetText("Total"); colorize(btn.sub.total, C.muted)
-          btn.sub.net:SetText("Net"); colorize(btn.sub.net, C.muted)
-          btn.sub.vsmed:SetText("vs Fair"); colorize(btn.sub.vsmed, C.muted)
+          for _, c in ipairs(SUB_COLS) do btn.sub[c.key]:SetText(c.name); colorize(btn.sub[c.key], C.muted) end
         else
-          local ev = d.ev
+          local ev, sub = d.ev, btn.sub
+          local function put(c, txt, col) c:SetText(txt or DASH); colorize(c, txt and col or C.muted) end
           btn.zb:SetShown((r % 2) == 0); btn.key = d.id and tostring(d.id) or nil
-          btn.sub.date:SetText(date("%b %d  %H:%M", ev.ts)); colorize(btn.sub.date, C.muted)
-          local lab, lrgb = tradeKindLabel(ev.kind, ev.src, ev.id or d.id)
-          btn.sub.kind:SetText(lab); colorize(btn.sub.kind, lrgb)
+          put(sub.date, date("%b %d  %H:%M", ev.ts), C.muted)
+          put(sub.kind, tradeKindLabel(ev.kind, ev.src, ev.id or d.id))
+          put(sub.house, houseLabel(ev))
           local gross = ev.gross or 0
           local cnt = ev.count
           if (not cnt or cnt == 0) and ev.kind == "sold" and M.AuctionSize then cnt = M.AuctionSize(d.id, gross) end
-          btn.sub.qty:SetText((cnt and cnt > 0) and ("x" .. cnt) or "\226\128\147"); colorize(btn.sub.qty, C.sub)
+          local has = cnt and cnt > 0
+          put(sub.qty, has and ("x" .. cnt) or nil, C.sub)
           local isRet = (ev.kind == "returned" or ev.kind == "cancelled" or ev.kind == "given" or ev.kind == "received")
-          local unit = (cnt and cnt > 0 and gross > 0) and (gross / cnt) or nil
+          local fee, net, ask = tradeMoney(ev)
+          local unit = (has and gross > 0) and (gross / cnt) or nil
           if isRet then
-            btn.sub.unit:SetText("\226\128\147"); colorize(btn.sub.unit, C.muted)
-            btn.sub.total:SetText("\226\128\147"); colorize(btn.sub.total, C.muted)
-            btn.sub.net:SetText("\226\128\147"); colorize(btn.sub.net, C.muted)
-            btn.sub.vsmed:SetText("\226\128\147"); colorize(btn.sub.vsmed, C.muted)
+            put(sub.unit, (ask and has) and M.MoneyPlain(ask / cnt) or nil, C.muted)
+            put(sub.total, ask and M.MoneyPlain(ask) or nil, C.muted)
           else
-            btn.sub.unit:SetText(unit and M.MoneyPlain(unit) or "\226\128\147"); colorize(btn.sub.unit, unit and C.text or C.muted)
-            btn.sub.total:SetText(M.MoneyPlain(gross)); colorize(btn.sub.total, C.sub)
-            local net = ev.net or 0
-            btn.sub.net:SetText((net >= 0 and "+" or "-") .. M.MoneyPlain(math.abs(net))); colorize(btn.sub.net, net >= 0 and C.green or C.red)
-            -- vs median per unit, coloured by what's GOOD for that trade: a sell
-            -- above median is green (sold high) / below red; a buy is reversed
-            -- (bought below median = green). Within the threshold band = grey.
-            local fd = unit and (fairOnDay(d.id, ev.day) or d.med) or nil
-            if unit and fd and fd > 0 then
-              local dl = unit / fd - 1
-              btn.sub.vsmed:SetText(string.format("%+.0f%%", dl * 100))
-              local good
-              if dl >= M.C.PICK_DELTA then good = (ev.kind == "sold")
-              elseif dl <= -M.C.PICK_DELTA then good = (ev.kind ~= "sold") end
-              if good == true then colorize(btn.sub.vsmed, C.green)
-              elseif good == false then colorize(btn.sub.vsmed, C.red)
-              else colorize(btn.sub.vsmed, C.sub) end
-            else
-              btn.sub.vsmed:SetText("\226\128\147"); colorize(btn.sub.vsmed, C.muted)
-            end
+            put(sub.unit, unit and M.MoneyPlain(unit) or nil, C.text)
+            put(sub.total, M.MoneyPlain(gross), C.sub)
           end
+          put(sub.fee, fee and ("-" .. M.MoneyPlain(fee)) or nil, isRet and C.red or C.sub)
+          put(sub.net, net and ((net >= 0 and "+" or "-") .. M.MoneyPlain(math.abs(net))) or nil,
+            (net or 0) >= 0 and C.green or C.red)
+          -- vs median per unit, coloured by what's GOOD for that trade: a sell
+          -- above median is green (sold high) / below red; a buy is reversed
+          -- (bought below median = green). Within the threshold band = grey.
+          local fd = (unit and not isRet) and (fairOnDay(d.id, ev.day) or d.med) or nil
+          local dl = (fd and fd > 0) and (unit / fd - 1) or nil
+          local vcol = C.sub
+          if dl then
+            if dl >= M.C.PICK_DELTA then vcol = (ev.kind == "sold") and C.green or C.red
+            elseif dl <= -M.C.PICK_DELTA then vcol = (ev.kind ~= "sold") and C.green or C.red end
+          end
+          put(sub.vsmed, dl and string.format("%+.0f%%", dl * 100) or nil, vcol)
         end
         btn:Show()
       else
@@ -4955,7 +5114,8 @@ function M.BuildTrades(panel)
       st.sTotal:SetText("\226\128\147"); colorize(st.sTotal, C.muted)
     end
     st.sGross:SetText(M.MoneyPlain(sm.grossSells)); colorize(st.sGross, C.text)
-    st.sFees:SetText(M.MoneyPlain(sm.fees)); colorize(st.sFees, C.sub)
+    st.feeTip[2] = "Cut " .. M.MoneyPlain(sm.fees) .. "   \194\183   lost deposits " .. M.MoneyPlain(sm.deposits or 0)
+    st.sFees:SetText(M.MoneyPlain(sm.fees + (sm.deposits or 0))); colorize(st.sFees, C.sub)
     st.sBuy:SetText(M.MoneyPlain(sm.buyCost)); colorize(st.sBuy, C.text)
     st.sFlow:SetText(sm.sold .. " / " .. sm.ret); colorize(st.sFlow, C.text)
     st.sRate:SetText(sm.sellThrough and string.format("%.0f%%", sm.sellThrough * 100) or "\226\128\147")
@@ -6384,11 +6544,13 @@ function M.FillMovers(scrollOnly)
     M.DayLabel(at.refDay), mo.refDayOverride and "  (picked day)" or "",
     (d >= 0) and "+" or "-", M.MoneyPlain(math.abs(d))))
   local tradingTxt
-  if (at.trading.sold or 0) == 0 and (at.trading.bought or 0) == 0 then
+  if (at.trading.sold or 0) == 0 and (at.trading.bought or 0) == 0 and (at.trading.lost or 0) == 0 then
     tradingTxt = "no trades in this window"
   else
-    tradingTxt = string.format("trading:  sold %s  -  bought %s  =  %s",
-      shortGold(at.trading.sold), shortGold(at.trading.bought), fmtDelta(at.trading.net))
+    local lost = at.trading.lost or 0
+    tradingTxt = string.format("trading:  sold %s  -  bought %s%s  =  %s",
+      shortGold(at.trading.sold), shortGold(at.trading.bought),
+      lost > 0 and "  -  deposits " .. shortGold(lost) or "", fmtDelta(at.trading.net))
   end
   mo.sub:SetText(string.format(
     "market %s   \194\183   quantity %s   \194\183   gold %s   \194\183   other %s        %s",

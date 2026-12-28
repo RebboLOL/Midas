@@ -1,5 +1,22 @@
 # Midas – Changelog
 
+## 1.4.12 – 2026-12-24
+- **Neutral auction house: in every place you trade from.**
+  - **Trades: Faction or Neutral.** A new column names the auction house of each sale, return and purchase; sales show it for the past as well, purchases and returns from this version on.
+  - **Trades: what the auction house kept.** AH Fee shows the cut of a sale next to the price it sold for, and for an auction that came back the deposit you lost, which now counts in net.
+  - **Charts: trades at a neutral auction house stand out.** Their dots carry a rose ring, and hovering one names the auction house.
+  - **Watchlist: a Neutral AH checkbox.** It switches the table to the prices of your scans at a neutral auction house, next to Fair and the price at home.
+  - **Start: the neutral price in Next moves.** BUY and SELL ideas name what the item last cost at a neutral auction house, if you scanned one within two weeks.
+- **Live Snipe: two fixes.**
+  - **Min qty on every terminal.** The field no longer disappears on narrow terminals; there the three quantity fields share the line under the short names Post, Buy and Min.
+  - **Fixed: BREAK EVEN did not follow Buy to.** With units in your bags the line stood at what those had cost, whatever you typed. It is now always the lowest price without a loss for a unit bought at Buy to, after the 5 % auction house cut.
+- **Tooltips: more in the Midas window, less elsewhere if you like.**
+  - **Just the prices, the rest on Shift.** Settings > Tooltips > Without the key leaves only the auction house price and the vendor price on an item until you hold Shift, Ctrl or Alt.
+  - **The Midas lines inside the Midas window.** Hovering an item in the Watchlist, Trades, Crafting and every other tab now shows the same lines as in your bags, with the disenchant value and the AH supply.
+- **Watchlist: two fixes.**
+  - **Fixed a bug where many groups run into the preview chart.** Group chips that do not fit now wrap onto the next line, and the table moves down with them.
+  - **Fixed a bug where "price alerts" covers the preview's title and help.** The link now has a line of its own.
+
 ## 1.4.11 – 2026-12-23
 - **Live Snipe: new terminals by name, and a hotkey.**
   - **Add items by name.** Type a part of a name into the field above the terminals and pick the item; an ID, a shift-click or a dropped item works too, also with the auction house closed.

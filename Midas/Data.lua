@@ -25,7 +25,14 @@ end
 -- addons file the neutral AH under the faction's key.
 local NEUTRAL_KEEP = 60   -- days
 
+local neutralTimer
 local function noteNeutral(id, unit, qty, day, now)
+  M._neuGen = (M._neuGen or 0) + 1   -- the lists built on neutral prices are stale
+  -- the open window follows after a few seconds, once for a whole scan
+  if not neutralTimer and C_Timer then
+    neutralTimer = true
+    C_Timer.After(4, function() neutralTimer = nil; M.Fire("DATA_CHANGED", "neutral") end)
+  end
   local store = Store(M.NeutralKey())
   local key = tostring(id)
   local it = store[key]; if not it then it = {}; store[key] = it end
@@ -68,6 +75,30 @@ function M.NeutralSeries(key)
   end
   if type(it) ~= "table" or next(it) == nil then return nil end
   return it
+end
+
+-- The newest price seen at a neutral AH: cur, ts, qty (that day), day, days with
+-- a neutral scan; nil without any. For the watchlist's neutral view and the
+-- opportunity rows.
+function M.NeutralPrice(key)
+  local it = M.NeutralSeries(key)
+  if not it then return nil end
+  local best, days = nil, 0
+  for day, r in pairs(it) do
+    if type(day) == "number" and (r.cur or 0) > 0 then
+      days = days + 1
+      if not best or day > best then best = day end
+    end
+  end
+  if not best then return nil end
+  local r = it[best]
+  return r.cur, r.ts or 0, r.qty or 0, best, days
+end
+
+-- how old a neutral price is, in days: "today", "1d", "12d"
+function M.NeutralAge(ts)
+  local d = math.floor(math.max(0, time() - (ts or 0)) / 86400)
+  return d == 0 and "today" or (d .. "d"), d
 end
 
 function M.PruneNeutral()

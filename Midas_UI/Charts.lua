@@ -201,12 +201,45 @@ end
 -- Round dot: a circular alpha-mask texture tinted via vertex color (the square
 -- WHITE8X8 pixel reads as a "blip"; trade markers want a proper round dot).
 local CIRCLE = "Interface\\CHARACTERFRAME\\TempPortraitAlphaMask"
-local function RoundDot(canvas, x, y, s, r, g, b, a)
+local function RoundDot(canvas, x, y, s, r, g, b, a, sub)
   local t = GetTex(canvas, "OVERLAY")
+  if sub then t:SetDrawLayer("OVERLAY", sub) end
   t:SetTexture(CIRCLE)
   t:SetVertexColor(r, g, b, a or 1)
   t:SetSize(s, s); t:ClearAllPoints()
   t:SetPoint("CENTER", canvas, "BOTTOMLEFT", x, y)
+end
+
+-- Your trades on a chart: buys green, sells red. One made at a neutral auction
+-- house wears a rose ring and gets a read-out of its own, so its other price
+-- level does not blur the day's average.
+local TRADE_SIDES = {
+  { k = "b",  kind = "tbuy",   word = "Bought", col = "green" },
+  { k = "bn", kind = "tbuyn",  word = "Bought", col = "green", neutral = true },
+  { k = "s",  kind = "tsell",  word = "Sold",   col = "red" },
+  { k = "sn", kind = "tselln", word = "Sold",   col = "red",   neutral = true },
+}
+local function tradeSide(e)
+  return ((e.kind == "bought") and "b" or "s") .. ((M.TradeHouse(e) == "n") and "n" or "")
+end
+local function TradeDot(canvas, x, y, s, col, neutral)
+  if neutral then
+    local nr, ng, nb = TC("neutral")
+    RoundDot(canvas, x, y, s + 5, nr, ng, nb)
+  end
+  local r, g, b = TC(col)
+  RoundDot(canvas, x, y, s, r, g, b, 1, neutral and 1 or nil)
+end
+-- one day's trades { [side] = { qty, cost } } as hover read-outs
+local function addTradeReads(reads, day, yOf)
+  for _, sd in ipairs(TRADE_SIDES) do
+    local t = day[sd.k]
+    if t and t.qty > 0 then
+      local u = t.cost / t.qty
+      reads[#reads + 1] = { kind = sd.kind, y = yOf(u / 10000),
+        l1 = string.format("%s x%d  \194\183  %s", sd.word, t.qty, M.MoneyPlain(u)) .. (sd.neutral and "  \194\183  Neutral AH" or "") }
+    end
+  end
 end
 
 local function Label(canvas, x, y, text, anchor, r, g, b)
@@ -568,6 +601,8 @@ local READ_STYLE = {
   qty   = { dot = "sub",    txt = "sub",    bg = 0.50 },
   tbuy  = { dot = "green",  txt = "green",  bg = 0.58 },   -- your buys ("My trades")
   tsell = { dot = "red",    txt = "red",    bg = 0.58 },   -- your sells
+  tbuyn = { dot = "neutral", txt = "green", bg = 0.58 },   -- the same at a neutral AH
+  tselln = { dot = "neutral", txt = "red",  bg = 0.58 },
   hprice = { dot = "text",  txt = "text",   bg = 0.58 },   -- holding chart: market price
 }
 
@@ -1649,7 +1684,7 @@ function M.RenderAllTime(canvas, key)
   end
 
   -- YOUR trades as dots ("My trades" toggle): each buy (GREEN, your entry) and
-  -- sale (RED, your exit) at its day and realized UNIT price -- see at a glance
+  -- sale (RED, your exit; a rose ring = at a neutral AH) at its day and realized UNIT price -- see at a glance
   -- where in the price range you actually traded. Hovering a day adds one
   -- aggregated read-out per side (total qty + volume-weighted avg unit price; a
   -- Chronoboon session can be 19 single buys -- one line, not 19 boxes). A small
@@ -1672,11 +1707,9 @@ function M.RenderAllTime(canvas, key)
     local id = (M.BaseID and M.BaseID(key)) or tonumber(key)
     if id then
       local realm = M.RealmKey()
-      local gr, gg, gb = TC("green")
-      local rr, rg, rb = TC("red")
-      local agg = {}          -- day -> { b|s = { qty, cost } }
+      local agg = {}          -- day -> { b|s|bn|sn = { qty, cost } }
       local marks = {}        -- individual events, drawn after max qty is known
-      local drew, maxCnt = false, 0
+      local drew, maxCnt, neutral = false, 0, false
       for _, e in ipairs(M.db.trade.log or {}) do
         if e.id == id and e.realm == realm and (e.kind == "sold" or e.kind == "bought")
            and (e.gross or 0) > 0 and e.day and e.day >= dMin and e.day <= dMax and inWin(e) then
@@ -1691,14 +1724,21 @@ function M.RenderAllTime(canvas, key)
           -- to the plot edge it would read as a price it never had -- the day's
           -- hover read-out below still carries the numbers
           local g = (e.gross / cnt) / 10000
+          local k = tradeSide(e)
           if inScale(g) then
+            local atNeutral = #k == 2
             marks[#marks + 1] = { x = X(tx), y = clampY(g),
-                                  cnt = cnt, buy = (e.kind == "bought") }
+                                  cnt = cnt, buy = (e.kind == "bought"), neutral = atNeutral }
+            neutral = neutral or atNeutral
             if cnt > maxCnt then maxCnt = cnt end
+          elseif #k == 2 then
+            -- neutral prices are often far off this market's scale: a plain rose
+            -- dot at the edge says "one was here", its hover tells the price
+            marks[#marks + 1] = { x = X(tx), y = math.min(clampY(g), ceilY - 14), off = true }
+            neutral = true
           end
           drew = true
           local a = agg[e.day]; if not a then a = {}; agg[e.day] = a end
-          local k = (e.kind == "bought") and "b" or "s"
           local t = a[k]; if not t then t = { qty = 0, cost = 0 }; a[k] = t end
           t.qty = t.qty + cnt
           t.cost = t.cost + e.gross
@@ -1706,11 +1746,12 @@ function M.RenderAllTime(canvas, key)
       end
       -- dot size scales with the traded amount (6..11 px), so big lots stand out
       for _, mk in ipairs(marks) do
-        local sz = (maxCnt > 0) and (6 + 5 * math.sqrt(mk.cnt / maxCnt)) or 8
-        if mk.buy then
-          RoundDot(canvas, mk.x, mk.y, sz, gr, gg, gb)
+        local sz = (maxCnt > 0 and mk.cnt) and (6 + 5 * math.sqrt(mk.cnt / maxCnt)) or 8
+        if mk.off then
+          local nr, ng, nb = TC("neutral")
+          RoundDot(canvas, mk.x, mk.y, 7, nr, ng, nb)
         else
-          RoundDot(canvas, mk.x, mk.y, sz, rr, rg, rb)
+          TradeDot(canvas, mk.x, mk.y, sz, mk.buy and "green" or "red", mk.neutral)
         end
       end
       if drew then
@@ -1726,14 +1767,7 @@ function M.RenderAllTime(canvas, key)
             pts[#pts + 1] = p
           end
           if p.reads then
-            if a.b and a.b.qty > 0 then
-              p.reads[#p.reads + 1] = { kind = "tbuy", y = clampY((a.b.cost / a.b.qty) / 10000),
-                l1 = string.format("Bought x%d  \194\183  %s", a.b.qty, M.MoneyPlain(a.b.cost / a.b.qty)) }
-            end
-            if a.s and a.s.qty > 0 then
-              p.reads[#p.reads + 1] = { kind = "tsell", y = clampY((a.s.cost / a.s.qty) / 10000),
-                l1 = string.format("Sold x%d  \194\183  %s", a.s.qty, M.MoneyPlain(a.s.cost / a.s.qty)) }
-            end
+            addTradeReads(p.reads, a, clampY)
             if p.y == bottom and p.reads[1] then p.y = p.reads[1].y end
           end
         end
@@ -1742,11 +1776,17 @@ function M.RenderAllTime(canvas, key)
           local ly = rowCut and (ceilY - 7) or (bottom + ph + 2)
           legendY = rowCut and ly or nil
           local lx0 = left + 6
-          RoundDot(canvas, lx0, ly, 8, gr, gg, gb)
+          TradeDot(canvas, lx0, ly, 8, "green")
           local f1 = Label(canvas, lx0 + 6, ly, "Buys", "LEFT", TC("sub"))
           local lx2 = lx0 + 6 + textWidth(f1, "Buys") + 14
-          RoundDot(canvas, lx2, ly, 8, rr, rg, rb)
-          Label(canvas, lx2 + 6, ly, "Sells", "LEFT", TC("sub"))
+          TradeDot(canvas, lx2, ly, 8, "red")
+          local f2 = Label(canvas, lx2 + 6, ly, "Sells", "LEFT", TC("sub"))
+          if neutral then
+            local lx3 = lx2 + 6 + textWidth(f2, "Sells") + 14
+            local nr, ng, nb = TC("neutral")
+            RoundDot(canvas, lx3, ly, 9, nr, ng, nb)
+            Label(canvas, lx3 + 7, ly, "at a neutral AH", "LEFT", TC("sub"))
+          end
           legend = true
         end
       end
@@ -2424,7 +2464,7 @@ function M.RenderHoldingChart(canvas, key, qty)
         elseif e.kind == "sold" or e.kind == "given" then delta[e.day] = (delta[e.day] or 0) - e.count end
         if (e.kind == "bought" or e.kind == "sold") and (e.gross or 0) > 0 then
           local a = tagg[e.day]; if not a then a = {}; tagg[e.day] = a end
-          local k = (e.kind == "bought") and "b" or "s"
+          local k = tradeSide(e)
           local t = a[k]; if not t then t = { qty = 0, cost = 0 }; a[k] = t end
           t.qty = t.qty + e.count
           t.cost = t.cost + e.gross
@@ -2529,9 +2569,8 @@ function M.RenderHoldingChart(canvas, key, qty)
     end
   end
   for _, a in pairs(tagg) do     -- keep NEARBY trade prices inside the left scale
-    for _, k in ipairs({ "b", "s" }) do
-      local t = a[k]
-      if t and t.qty > 0 then widen((t.cost / t.qty) / 10000) end
+    for _, t in pairs(a) do
+      if t.qty > 0 then widen((t.cost / t.qty) / 10000) end
     end
   end
   local showFair = M.chartFair ~= false
@@ -2601,14 +2640,7 @@ function M.RenderHoldingChart(canvas, key, qty)
     }
     local a = tagg[p2.day]
     if a then
-      if a.b and a.b.qty > 0 then
-        reads[#reads + 1] = { kind = "tbuy", y = YP((a.b.cost / a.b.qty) / 10000),
-          l1 = string.format("Bought x%d  \194\183  %s", a.b.qty, M.MoneyPlain(a.b.cost / a.b.qty)) }
-      end
-      if a.s and a.s.qty > 0 then
-        reads[#reads + 1] = { kind = "tsell", y = YP((a.s.cost / a.s.qty) / 10000),
-          l1 = string.format("Sold x%d  \194\183  %s", a.s.qty, M.MoneyPlain(a.s.cost / a.s.qty)) }
-      end
+      addTradeReads(reads, a, YP)
     end
     local cq = consAt[p2.day]
     if cq and cq > 0 then
@@ -2625,14 +2657,7 @@ function M.RenderHoldingChart(canvas, key, qty)
     for d, a in pairs(tagg) do
       if not have[d] and d >= dMin and d <= dMax then
         local reads = {}
-        if a.b and a.b.qty > 0 then
-          reads[#reads + 1] = { kind = "tbuy", y = YP((a.b.cost / a.b.qty) / 10000),
-            l1 = string.format("Bought x%d  \194\183  %s", a.b.qty, M.MoneyPlain(a.b.cost / a.b.qty)) }
-        end
-        if a.s and a.s.qty > 0 then
-          reads[#reads + 1] = { kind = "tsell", y = YP((a.s.cost / a.s.qty) / 10000),
-            l1 = string.format("Sold x%d  \194\183  %s", a.s.qty, M.MoneyPlain(a.s.cost / a.s.qty)) }
-        end
+        addTradeReads(reads, a, YP)
         if #reads > 0 then
           pts[#pts + 1] = { x = X(d), y = reads[1].y, day = d, reads = reads }
         end
@@ -2685,34 +2710,26 @@ function M.RenderHoldingChart(canvas, key, qty)
   -- your trades as dots at their realized unit price (left scale), size by amount
   local maxTQ = 0
   for _, a in pairs(tagg) do
-    if a.b and a.b.qty > maxTQ then maxTQ = a.b.qty end
-    if a.s and a.s.qty > maxTQ then maxTQ = a.s.qty end
+    for _, t in pairs(a) do if t.qty > maxTQ then maxTQ = t.qty end end
   end
   local function dotSize(q2)
     if maxTQ <= 0 then return 8 end
     return 6 + 5 * math.sqrt(q2 / maxTQ)
   end
-  local drewTrades = false
+  local drewTrades, drewNeutral = false, false
   if M.chartTrades ~= false then
-    local gr, gg, gb = TC("green")
-    local rr2, rg2, rb2 = TC("red")
     for d, a in pairs(tagg) do
       if d >= dMin and d <= dMax then
-        local xx = X(d)
-        local both = a.b and a.b.qty > 0 and a.s and a.s.qty > 0
-        -- off-scale trades (left out of the scale above) draw no dot here either
-        if a.b and a.b.qty > 0 then
-          local bg = (a.b.cost / a.b.qty) / 10000
-          if bg >= pMin and bg <= pMax then
-            RoundDot(canvas, xx - (both and 4 or 0), YP(bg), dotSize(a.b.qty), gr, gg, gb)
+        local both = (a.b or a.bn) and (a.s or a.sn)
+        for _, sd in ipairs(TRADE_SIDES) do
+          local t = a[sd.k]
+          local g = t and t.qty > 0 and (t.cost / t.qty) / 10000
+          -- off-scale trades (left out of the scale above) draw no dot here either
+          if g and g >= pMin and g <= pMax then
+            local off = both and ((sd.col == "green") and -4 or 4) or 0
+            TradeDot(canvas, X(d) + off, YP(g), dotSize(t.qty), sd.col, sd.neutral)
             drewTrades = true
-          end
-        end
-        if a.s and a.s.qty > 0 then
-          local sg = (a.s.cost / a.s.qty) / 10000
-          if sg >= pMin and sg <= pMax then
-            RoundDot(canvas, xx + (both and 4 or 0), YP(sg), dotSize(a.s.qty), rr2, rg2, rb2)
-            drewTrades = true
+            if sd.neutral then drewNeutral = true end
           end
         end
       end
@@ -2756,14 +2773,18 @@ function M.RenderHoldingChart(canvas, key, qty)
   local f2 = Label(canvas, lx + 6, bottom + ph + 3, "holding x" .. qty .. " today", "LEFT", TC("sub"))
   lx = lx + 14 + (f2:GetStringWidth() or 80)
   if drewTrades then
-    local gr, gg, gb = TC("green")
-    local rr2, rg2, rb2 = TC("red")
-    RoundDot(canvas, lx + 4, bottom + ph + 3, 8, gr, gg, gb)
+    TradeDot(canvas, lx + 4, bottom + ph + 3, 8, "green")
     local f3 = Label(canvas, lx + 10, bottom + ph + 3, "Buys", "LEFT", TC("sub"))
     local lx2 = lx + 10 + (f3:GetStringWidth() or 26) + 14
-    RoundDot(canvas, lx2, bottom + ph + 3, 8, rr2, rg2, rb2)
+    TradeDot(canvas, lx2, bottom + ph + 3, 8, "red")
     local f4 = Label(canvas, lx2 + 6, bottom + ph + 3, "Sells", "LEFT", TC("sub"))
     lx = lx2 + 6 + (f4:GetStringWidth() or 28) + 8
+    if drewNeutral then
+      local nr, ng, nb = TC("neutral")
+      RoundDot(canvas, lx + 6, bottom + ph + 3, 9, nr, ng, nb)
+      local f5 = Label(canvas, lx + 13, bottom + ph + 3, "at a neutral AH", "LEFT", TC("sub"))
+      lx = lx + 13 + (f5:GetStringWidth() or 70) + 8
+    end
   end
   if drewCons then
     local cr, cg, cb = TC("muted")

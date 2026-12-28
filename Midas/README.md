@@ -167,7 +167,8 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    to **NEXT MOVES**: price alerts that fired in the last 24 hours, your listings a newer scan
    undercuts, then **SELL** ideas from your bags, bank and mail (with the price to list at) and
    **BUY** ideas from your watchlist and the market, ranked by the gold they move, then alerts close
-   to their limit. Hover a card title for how its numbers are made; items work like everywhere else –
+   to their limit. SELL and BUY lines also name the item's price at a neutral auction house, when you
+   scanned one within the last two weeks. Hover a card title for how its numbers are made; items work like everywhere else –
    hover for the tooltip, left-click for the chart, right-click for the item menu. Prefer the old
    layout? The **Dashboard | Classic** switch next to the tabs brings back the earlier start page
    (net worth, market today, buy low / sell high, movers with price alerts, your trades); Midas
@@ -179,7 +180,9 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    the Start page. **Groups:** *+ group* adds a section; drag a row onto a group chip or header to file it.
    **Drag a group chip or header onto another group** to change the order; **right-click** it to rename,
    move up/down/to top/to bottom, keep all groups **sorted A–Z** or **delete** the group (its items stay
-   on the list). The order is also in *Settings > Features > Group order*.
+   on the list). The order is also in *Settings > Features > Group order*. **Neutral AH** above the table
+   switches it to your scans at Booty Bay, Gadgetzan or Everlook: the last price there, when you saw it, and
+   how it compares with Fair and with the price at home; *browse all items* then lists everything seen there.
 3. **Net Worth** – your **account-wide** assets across all characters: **gold + item value + active auctions**,
    broken down by asset class (Money, Crafting, Consumables, Gear, Recipes, **Auctions**, Other) and per
    character. **Hover any value** (the big total, an asset-class bar or a character row) for a breakdown into
@@ -207,6 +210,9 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    **By Item** (per-item aggregate over the last 60 days: sold/returned auctions, sell-through %, a rating chip,
    avg sell/buy, the realized **margin** of the units you sold and the net cash flow, plus a price chart on
    hover; **click a row to expand** it into the individual transactions, each judged against that day's Fair).
+   Every line names the **auction house** (Faction or Neutral) and what it kept (**AH Fee**): the cut of a sale,
+   or the deposit lost with an auction that came back, next to the price you had asked. Lost deposits count in
+   net for auctions posted while Midas is loaded, from version 1.4.12 on.
    A summary strip on top shows net P/L, holdings change, gross sells, AH fees, gold spent buying,
    sold/returned counts and overall sell-through over one shared window.
 5. **Ledger (beta)** – every gold and item flow since install as one **Sankey diagram**: where your wealth came
@@ -220,7 +226,8 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
 6. **Charts** – the item's full price history on a real time axis, drawn as a smooth
    anti-aliased curve with a faint gold glow under it (missing scan days show as dashed gaps),
    with Floor MA, the Fair line and
-   your own buys/sells as dots – all toggleable from the top-right of the window. With
+   your own buys/sells as dots (with a rose ring when made at a neutral auction house) – all toggleable
+   from the top-right of the window. With
    **Neutral AH line** (Settings > Charts) your own scans at Booty Bay, Gadgetzan or Everlook
    join as a rose line with the day's lowest price there. With **Price axis labels** (Settings >
    Charts, off by default) round price values with faint guide lines run along the left edge. A **timeframe
@@ -299,8 +306,8 @@ Also: **item tooltips** show current price, the **Fair price** (with its sell od
 quick-sell price, your estimated **sell odds at the current price**, what **you paid on average** for the
 item (from your logged buys), plus current and average quantity in the AH and how much is listed within 10 % of the cheapest price – with a colored marker
 (green = below Fair, red = above, the same rule as every table). Pick the style in **Settings** (Full / a two-line Reduced /
-Custom with a switch per line / Off). Inside the Midas window the tooltip stays vanilla – the table row and detail card already
-show those numbers.
+Custom with a switch per line / Off). The lines show in every tab of the Midas window too; the docked price chart shows there on the
+Start tab only.
 
 ## Item pages and links
 Every item in Midas links to every page that has something on it:
@@ -533,6 +540,7 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   loot of the corpses you loot and your own kills that left nothing, and values it at today's prices (auction house after the cut, or the merchant where he
   pays more). *With drops* lists the three drops that bring the most; *Kills count for* keeps the count per account, per realm and faction or per character.
   *Show on key* (Always by default) shows the Midas lines and the tooltip chart only while you hold Shift, Ctrl or Alt over an item.
+  *Without the key* (Nothing by default) can leave just the auction house price and the vendor price on the tooltip until you hold it.
 - **Charts** – the market line shows **Crafted** (what it costs to make now, with its distance to Current)
   next to Current and Fair. The big chart draws it as a mint line over time: each earlier day priced with
   that day's materials (on 1D each scan with the materials' prices at that moment), so you see what got cheaper
@@ -582,13 +590,14 @@ the sell limit of Auto go one copper under.
 everything in your bags. With a number set, the next lot is offered only when your last post is sold.
 In the offer book of a running terminal the **SELL FROM** line can be dragged with the mouse: dropped
 between two offers, the sell limit goes one copper under the offer below it. The **BREAK EVEN** line is the
-lowest price that brings back what a unit cost after the 5% auction house cut: the price you paid for the units
-in your bags, or Buy to while none of your purchases are there (the deposit is not counted). While you drag, the
-marker names the profit or loss per unit, and SELL names a loss before you press. **Settings > Live Snipe >
+lowest price without a loss for a unit bought at Buy to, after the 5% auction house cut (the deposit is not
+counted). It moves with Buy to; without one it goes by what you paid for the units in your bags. While you drag, the
+marker names the profit or loss per unit bought at Buy to; SELL names a loss before you press, measured by what you
+paid for the units in your bags. **Settings > Live Snipe >
 Vendor price in the offer book** (off by default) adds what a merchant pays.
 
 **Buy qty** (Buy on the dock) is the most units a snipe buys, counted from Start; empty sets no such limit.
-**Min qty** (on terminals wide enough to show it) is the fewest units worth a press: with 3, one or two cheap
+**Min qty** (narrow terminals call the three fields Post, Buy and Min) is the fewest units worth a press: with 3, one or two cheap
 units wait on the shelf and the snipe keeps asking for more. Empty buys from one unit on.
 
 Up to twelve items run at once. The Live Snipe tab shows them as a board of **terminals**: one tile per

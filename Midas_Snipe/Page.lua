@@ -38,7 +38,8 @@ local LIMIT_ROW = { label = 54, boxes = { 58, 38, 38 } }
 local LOT_ROW = { label = 54, boxes = { 58 }, qty = true }
 local MOST_ROW = { label = 50, boxes = { 40 }, qty = true, bare = true }
 local LEAST_X = 8 + LOT_ROW.label + LOT_ROW.boxes[1] + 4 + MOST_ROW.label + MOST_ROW.boxes[1] + 6
-local LEAST_W = LEAST_X + MOST_ROW.label + MOST_ROW.boxes[1] + 8   -- a tile this wide has room for Min qty
+local LEAST_W = LEAST_X + MOST_ROW.label + MOST_ROW.boxes[1] + 8   -- from this width on the three quantity fields as drawn
+local QTY_FULL = 282                           -- from this width on they keep their full names
 local ITEM_ROWS, FIND_ROWS = 14, 10
 local ROW_H = 20
 local DOT = "  \194\183  "
@@ -252,8 +253,8 @@ local function fillBook(t)
   local sellAt = r and (r.sellMin or 0) > 0 and r.sellMin or nil
   -- Fair is Midas' value of this visit, not one worked out from the looks here
   local fairAt = r and core.fairFixed(r.id) or nil
-  -- the lowest price that brings back what a unit cost, after the cut
-  local evenAt = r and L.BreakEven(core.cost(r)) or nil
+  -- the lowest price that brings back the buy limit, after the cut
+  local evenAt = r and L.BreakEven(core.basis(r)) or nil
   local vendorAt = r and core.vendor(r.id) or nil
   -- the rows of the limits, by price; a limit at the same price as another
   -- keeps the order buy, even, fair, sell, vendor
@@ -500,7 +501,7 @@ local function dragMove(t)
   -- what a unit sold there earns or loses once the cut is taken
   local note, key = "", "muted"
   if d.at then
-    local net, cost, vendor = L.Net(d.at), S.core.cost(r), S.core.vendor(r.id)
+    local net, cost, vendor = L.Net(d.at), S.core.basis(r), S.core.vendor(r.id)
     if cost and net < cost then note, key = "loss of " .. L.Money(cost - net) .. " each", "red"
     elseif vendor and net < vendor then note, key = "a vendor pays more", "red"
     elseif cost then note, key = "profit " .. L.Money(net - cost) .. " each", "green" end
@@ -535,7 +536,7 @@ local function buildGrip(t)
   g:SetScript("OnHide", function() if t.drag then dragEnd(t, false) end end)
   if ui.HelpTip then
     ui.HelpTip(g, "Sell from", { "Drag this line up or down and drop it between two offers: the sell limit goes one copper under the offer below it.",
-      "While you drag, the marker names the profit or loss per unit after the auction house cut. BREAK EVEN is the lowest price without a loss.",
+      "While you drag, the marker names the profit or loss per unit bought at Buy to, after the auction house cut. BREAK EVEN is the lowest price without a loss.",
       "It moves the limit only - posting stays your press. An item on Auto leaves Auto." })
   end
   g:Hide()
@@ -1483,6 +1484,48 @@ local function fitLabel(row)
   fs:SetFont(file, max(9, floor(size * row.labelW / w * 2) / 2), flags or "")
 end
 
+-- The three quantity fields share one line on every tile width: a tile too
+-- narrow for the line as drawn gets smaller fields, a still narrower one short
+-- names as well. No field ever drops out.
+local function fitQty(t, tw)
+  local file, size, flags = t.bookNote:GetFont()    -- the font the names start from
+  if t.qtyW == tw and t.qtySize == size then return end
+  t.qtyW, t.qtySize = tw, size
+  local names, labels, boxes, gaps
+  if tw >= LEAST_W then
+    names = { "Post qty", "Buy qty", "Min qty" }
+    labels = { LOT_ROW.label, MOST_ROW.label, MOST_ROW.label }
+    boxes = { LOT_ROW.boxes[1], MOST_ROW.boxes[1], MOST_ROW.boxes[1] }
+    gaps = { 4, 6, 0 }
+  else
+    local full = tw >= QTY_FULL
+    names = full and { "Post qty", "Buy qty", "Min qty" } or { "Post", "Buy", "Min" }
+    labels = full and { 50, 46, 46 } or { 28, 25, 25 }
+    local w = min(MOST_ROW.boxes[1], floor((tw - 16 - 8 - labels[1] - labels[2] - labels[3]) / 3))
+    boxes = { w, w, w }
+    gaps = { 4, 4, 0 }
+  end
+  local x = 8
+  for i, row in ipairs({ t.lot, t.most, t.least }) do
+    local fs = row.label
+    if file and size then fs:SetFont(file, size, flags or "") end
+    fs:SetText(names[i])
+    fs:ClearAllPoints()
+    fs:SetPoint("TOPLEFT", x, -78)
+    fs:SetWidth(labels[i] - 2)
+    row.labelW = labels[i] - 2
+    fitLabel(row)
+    row.box:ClearAllPoints()
+    row.box:SetPoint("TOPLEFT", x + labels[i], -73)
+    row.box:SetWidth(boxes[i])
+    x = x + labels[i] + boxes[i] + gaps[i]
+  end
+  -- the unit letter of Post qty needs a wide field
+  local wide = boxes[1] >= LOT_ROW.boxes[1]
+  t.lot.unit:SetShown(wide)
+  t.lot.boxes[1]:SetPoint("RIGHT", wide and -15 or -5, 0)
+end
+
 -- The texts follow Midas' "Text size" setting, so the book's rows and its head
 -- follow the texts: at 100 % a pitch of 12 below a head of 12, as drawn above.
 local function measureBook()
@@ -1604,10 +1647,7 @@ local function layoutTiles(on, w, h)
           t.vMost = most
           t.most:Set(most)
         end
-        local roomy = tw >= LEAST_W
-        if not roomy then t.least:Unfocus() end
-        t.least.label:SetShown(roomy)
-        t.least.box:SetShown(roomy)
+        fitQty(t, tw)
         local least = core.least(id) or 0
         if t.shownId ~= id or ((t.least.focus or 0) == 0 and t.vLeast ~= least) then
           t.vLeast = least
@@ -2511,7 +2551,7 @@ end
 -- for offline tests
 function P._parts()
   return { cards = cards, gain = gain, dock = dock, items = items, finds = finds, off = off, bar = bar, tiles = tiles,
-           deck = deck, host = host, full = full, feed = feed, stock = stock, purse = purse, scout = scout }
+           deck = deck, host = host, full = full, feed = feed, stock = stock, purse = purse, scout = scout, fitQty = fitQty }
 end
 
 function P.View() return view end

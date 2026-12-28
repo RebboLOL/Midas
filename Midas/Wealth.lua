@@ -890,12 +890,17 @@ function M.WorthAttribution(nw, refDayOverride)
   -- window (bought x avg, sold net, consumed) so the Total can be re-checked.
   local tradeBy, qDelta = {}, {}
   local buyQ, buyC, sellQ, sellN = {}, {}, {}, {}
-  local soldSum, boughtSum = 0, 0
+  local soldSum, boughtSum, lostSum = 0, 0, 0
   for _, e in ipairs((M.db.trade and M.db.trade.log) or {}) do
     -- a trade-window swap or gift moves units without gold: quantity only
     if e.realm == realm and e.day and e.day > refDay and e.id
        and (e.kind == "given" or e.kind == "received") then
       qDelta[e.id] = (qDelta[e.id] or 0) + ((e.kind == "received") and 1 or -1) * (e.count or 0)
+    end
+    -- the deposit an unsold auction lost, as the Trades tab counts it
+    if e.dep and e.realm == realm and e.day and e.day > refDay then
+      lostSum = lostSum + e.dep
+      if e.id then tradeBy[e.id] = (tradeBy[e.id] or 0) - e.dep end
     end
     if e.realm == realm and e.day and e.day > refDay
        and (e.kind == "sold" or e.kind == "bought") then
@@ -1017,7 +1022,7 @@ function M.WorthAttribution(nw, refDayOverride)
     dTotal = dTotal, market = market, stock = stock, gold = gold,
     residual = dTotal - market - stock - gold,
     rest = dTotal - listed,
-    trading = { sold = soldSum, bought = boughtSum, net = soldSum - boughtSum },
+    trading = { sold = soldSum, bought = boughtSum, lost = lostSum, net = soldSum - boughtSum - lostSum },
     items = items,
   }
 end
