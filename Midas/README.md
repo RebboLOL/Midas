@@ -490,6 +490,7 @@ each from the game's own data tables, so changed Forever recipes show as they ar
 `/midas tree <item>`):
 - **Top crafts** – the start view lists the crafts with market data by profit now; **All professions** narrows
   it to one profession, **Known recipes** in the bar above to what one of your characters on this realm and faction can make.
+  Type part of a name into the search box to filter the list; matches that are not in it, materials included, follow below it.
   **Columns** under the list picks what it shows – profession, materials, AH price, profit, profit with every
   material bought or with make or buy, margin, making saves, sales per day, recipe payoff; a column that does not fit next to the
   item name says "no room" there. Click a column header to sort the list by it, highest first (Payoff: fewest crafts first).
