@@ -182,7 +182,8 @@ end
 -- offer book, Data.lua M.NoteLiveBook), ITEM_INFO (id), AH_SHOW, AH_CLOSED,
 -- SCAN_STATE (active), SCAN_PROGRESS (frac, label), SCAN_WATCH (on),
 -- SCAN_COMMITTED (kind, day, items, newDay), WEALTH_CHANGED (reset),
--- LEDGER_FLOW (kind, cat, d, id, unit), CONFIG_CHANGED (key), RECIPES_CHANGED,
+-- LEDGER_FLOW (kind, cat, d, id, unit, src), VENDOR_SALE (id, count, gold) (below 0 =
+-- bought back), CONFIG_CHANGED (key), RECIPES_CHANGED,
 -- DATALINK_CHANGED, SYNC_LOG (entry), KEYS_REMAPPED (fn),
 -- PRICE_ALERT (key, cur, limit, below, name), MODULE_REGISTERED (id) (API.lua:
 -- MidasAPI.RegisterModule queued a module, Modules.lua builds it),
@@ -1530,6 +1531,7 @@ function M.MergeRealm(old)
     if vend[new] == nil then vend[new] = vend[oldKey] else addTo(vend[new], vend[oldKey]) end
     vend[oldKey] = nil
   end
+  if M.MergeLots then M.MergeLots(oldKey, new) end   -- what the stock cost (Lots.lua)
   -- sell-odds calibration: move where the new key has none; live prices: the
   -- newer reading of an item stays
   if db.trade and type(db.trade.curve) == "table" and db.trade.curve[oldKey] then

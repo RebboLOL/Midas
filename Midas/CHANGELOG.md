@@ -1,6 +1,10 @@
 # Midas – Changelog
 
 ## 1.4.13 – 2026-12-28
+- **Trades: what your materials cost, against what the crafted item sold for.**
+  - **Margin for crafted items.** By Item now compares the sales of what you made with what exactly those materials cost you, intermediate products included; the cost of one unit stands in Avg Buy, in mint.
+  - **Hover a sale to see the purchases behind it.** The tooltip names cost, profit and the lots the sale came from, with their day and price, the oldest units first.
+  - **~ marks an estimate.** Materials you found count at their market value, and crafts sold before this version at that day's material prices. After the update, restart the game once instead of using /reload.
 
 ## 1.4.12 – 2026-12-28
 - **Crafting: craft right from the tab.** Contributed by Scubakay.

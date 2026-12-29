@@ -43,7 +43,7 @@ end
 -- the scan day rolls over, not only when the log changes.
 local function dropCaches()
   M._tradeStats, M._realizedCache, M._outcomeById, M._boughtCache = nil, nil, nil, nil
-  M._tradeIdx = nil
+  M._tradeIdx, M._tradeCosts = nil, nil
 end
 
 local function syncDay()
@@ -121,6 +121,7 @@ local function tradeKey(e)
   if nm and nm ~= "" and not nm:find("^Item #") then return cleanItemName(nm):lower() end
   return e.id and ("id:" .. e.id) or "?"
 end
+M.TradeKey = tradeKey
 
 -- ===== Locale-safe subject classification ===================================
 -- WoW ships the AH mail subjects as global format strings ("Auction successful:
@@ -1458,6 +1459,7 @@ local function bookVendorSale(id, count, gold)
   r.q, r.g = r.q + count, r.g + gold
   if r.q == 0 and r.g == 0 then items[id] = nil end
   M._tradeStats = nil
+  M.Fire("VENDOR_SALE", id, count, gold)
   -- emptying the bags books dozens of stacks: tell the windows once
   if not vendorNews then
     vendorNews = true
