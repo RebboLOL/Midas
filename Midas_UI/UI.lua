@@ -4360,20 +4360,20 @@ end
 local function lotQty(q)
   return (math.abs(q - math.floor(q + 0.5)) < 0.05) and tostring(math.floor(q + 0.5)) or string.format("%.1f", q)
 end
-local function addLotLines(parts, depth, room)
+local function addLotLines(parts, depth, room, id)
   for i, p in ipairs(parts) do
     if room.n <= 0 then
       GameTooltip:AddLine(string.rep("   ", depth) .. "\226\128\166", C.muted[1], C.muted[2], C.muted[3])
       return
     end
     room.n = room.n - 1
-    local sum = (p.c or 0) + (p.e or 0)
+    local sum, avg = (p.c or 0) + (p.e or 0), M.LotAverage(p, id)
     local left = string.rep("   ", depth) .. lotQty(p.q) .. "x " .. (p.i and (M.ItemName(tostring(p.i)) .. ", ") or "")
-      .. (LOT_VERB[p.k] or "?") .. lotDays(p)
+      .. (avg and "at your average price" or ((LOT_VERB[p.k] or "?") .. lotDays(p)))
     local col = (depth == 0) and C.text or C.sub
-    GameTooltip:AddDoubleLine(left, sum > 0 and (((p.e or 0) > 0 and "~" or "") .. M.MoneyPlain(sum)) or "\226\128\147",
+    GameTooltip:AddDoubleLine(left, sum > 0 and (((p.e or 0) > 0 and not avg and (not p.m or M.LotGuessed({}, { e = p.e, p = p.m })) and "~" or "") .. M.MoneyPlain(sum)) or "\226\128\147",
       col[1], col[2], col[3], col[1], col[2], col[3])
-    if p.m then addLotLines(p.m, depth + 1, room) end
+    if p.m then addLotLines(p.m, depth + 1, room, p.i) end
   end
 end
 local function ShowTradeTip(key, e)
@@ -4390,7 +4390,7 @@ local function ShowTradeTip(key, e)
   if lot.q > 0 then
     local n = (e.count and e.count > 0) and e.count or 1
     local part = (lot.q < n) and (" (" .. lotQty(lot.q) .. " of " .. n .. ")") or ""
-    local about = (lot.e or 0) > 0 and "~" or ""
+    local about = M.LotGuessed(e, lot) and "~" or ""
     line("Sold for, after the cut" .. part, M.MoneyPlain(net), C.text)
     line("Cost" .. part, about .. M.MoneyPlain(cost), C.text)
     local win = net - cost
@@ -4401,7 +4401,7 @@ local function ShowTradeTip(key, e)
     GameTooltip:AddLine("Estimated from that day's material prices: sold before Midas followed your purchases.",
       C.muted[1], C.muted[2], C.muted[3], true)
   elseif lot.p then
-    addLotLines(lot.p, 0, { n = 14 })
+    addLotLines(lot.p, 0, { n = 14 }, e.id)
   end
   GameTooltip:Show()
 end
@@ -4921,7 +4921,7 @@ function M.BuildTrades(panel)
         local old = cost and tc.rest > 0
         if tc.u > 0 or old then
           margin = tc.net - tc.c - tc.e + (old and (tc.restNet - cost * tc.rest) or 0)
-          about = tc.e > 0
+          about = tc.about
         end
         if not ab and tc.madeU > 0 then made = tc.madeC / tc.madeU end
       else

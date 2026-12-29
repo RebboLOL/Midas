@@ -882,6 +882,35 @@ function M.SaleCost(e)
   return { q = n, c = 0, e = round(u * n), guess = true }
 end
 
+-- Units owned before Midas watched stand at the average of what you paid for the
+-- item: real purchases, no guess.
+function M.LotAverage(p, id)
+  id = p.i or id
+  if p.k ~= "u" or not id or (p.e or 0) <= 0 then return false end
+  local b = M.RealizedBuy and M.RealizedBuy(tostring(id))
+  return b ~= nil and b > 0
+end
+
+-- is a part of this cost a guess ("~")? market value of what you found, or what
+-- making it would have cost
+local function guessed(parts, id)
+  for _, p in ipairs(parts) do
+    if (p.e or 0) > 0 then
+      if p.m then
+        if guessed(p.m, p.i or id) then return true end
+      elseif not M.LotAverage(p, id) then
+        return true
+      end
+    end
+  end
+  return false
+end
+function M.LotGuessed(e, lot)
+  if (lot.e or 0) <= 0 then return false end
+  if lot.guess or not lot.p then return true end
+  return guessed(lot.p, tradeID(e))
+end
+
 -- gold after the cut for the units whose cost is known
 function M.SaleNet(e, lot)
   local n = (e.count and e.count > 0) and e.count or 1
@@ -891,7 +920,7 @@ end
 -- per By-Item key (M.TradeStats) over the same window:
 -- { u = units with a cost, net = their gold, c, e, madeU, madeC = units you made
 -- and what they cost, rest = units of sales without lots, restNet = their gold,
--- free = units you found }
+-- free = units you found, about = a part of the cost is a guess }
 function M.TradeCosts(realm)
   realm = realm or M.RealmKey()
   local day = M.GetScanDay()
@@ -915,6 +944,7 @@ function M.TradeCosts(realm)
         r.u, r.free = r.u + lot.q, r.free + max(0, n - lot.q)
         r.c, r.e = r.c + (lot.c or 0), r.e + (lot.e or 0)
         r.net = r.net + M.SaleNet(e, lot)
+        r.about = r.about or M.LotGuessed(e, lot)
         if lot.guess then
           r.madeU, r.madeC = r.madeU + n, r.madeC + lot.e
         else
