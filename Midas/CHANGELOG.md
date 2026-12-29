@@ -1,6 +1,10 @@
 # Midas – Changelog
 
 ## 1.4.13 – 2026-12-29
+- **Trades: what your materials cost, against what the crafted item sold for.**
+  - **Margin for crafted items.** By Item now compares the sales of what you made with what exactly those materials cost you, intermediate products included; the cost of one unit stands in Avg Buy, in mint.
+  - **Hover a sale to see the purchases behind it.** The tooltip names cost, profit and the lots the sale came from, with their day and price, the oldest units first.
+  - **~ marks an estimate.** Materials you found count at their market value, and crafts sold before this version at that day's material prices. After the update, restart the game once instead of using /reload.
 - **Gear with a random suffix: a price for every variant.**
   - **Tooltips: fixed a bug where every variant shows the price of the cheapest one.** An item "of the Eagle" now shows what that variant costs, and "(any suffix)" marks the item's cheapest price where the variant has not been seen yet.
   - **Scan: prices per suffix without Auctionator.** The full scan now stores the last price of every variant, so you find it in Charts and can put it on the watchlist or set a price alert; keep the auction house open until the chat says the suffix prices are stored.

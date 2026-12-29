@@ -4218,8 +4218,8 @@ local TRADE_HELP = {
   ret   = { "Returned auctions", "How many EXPIRED and came back unsold over the last " .. (M.C.SELL_WINDOW or 60) .. " days." },
   rate  = { "Sell-through & rating", "sold / (sold + returned) over the last " .. (M.C.SELL_WINDOW or 60) .. " days.\n\n|cffE8B44AUnderpriced|r ~all sold -> you could ask more.\n|cff5BD178Well priced|r some sold, some returned.\n|cffF0635AOverpriced|r ~all returned -> lower the price." },
   avgsell = { "Average sale", "Average gold per sold UNIT (total proceeds / units sold) - directly comparable to Avg Buy, Current and Fair." },
-  avgbuy = { "Average buy", "Average unit price YOU paid for this item over the last " .. (M.C.SELL_WINDOW or 60) .. " days - auction wins, vendor buys and trade-window buys. Compare with Avg Sell and Fair; Margin does the maths for the units you sold." },
-  margin = { "Realized margin", "What you earned on the units you actually SOLD over the last " .. (M.C.SELL_WINDOW or 60) .. " days: sale proceeds after the AH cut minus your average buy price for those units.\n\nStock you bought but still hold does not count against it. \226\128\147 = no buys on record (crafted, farmed or looted), so there is no cost to compare." },
+  avgbuy = { "Average buy", "Average unit price YOU paid for this item over the last " .. (M.C.SELL_WINDOW or 60) .. " days - auction wins, vendor buys and trade-window buys. Compare with Avg Sell and Fair; Margin does the maths for the units you sold.\n\nIn mint: you never bought it but made it - what the materials of one sold unit cost." },
+  margin = { "Realized margin", "What you earned on the units you actually SOLD over the last " .. (M.C.SELL_WINDOW or 60) .. " days: sale proceeds after the AH cut minus what exactly those units cost you. Midas follows every purchase through your crafts into the sale, the oldest units first; click the row and hover a sale to see its purchases.\n\n~ = partly estimated: materials you found count at their market value, crafts from before version 1.4.13 at that day's material prices.\n\n\226\128\147 = nothing to compare (farmed or looted)." },
   net   = { "Net cash flow", "Gold in minus gold out over the last " .. (M.C.SELL_WINDOW or 60) .. " days: sale proceeds (after the AH cut) minus EVERYTHING you paid for it - including stock you still hold. A fresh restock pushes it below zero; Margin shows what the sales themselves earned. Bought units you sold to a vendor bring their gold back in here, a returned auction costs its lost deposit." },
   delta = { "% over / under Fair", "Current market price vs its Fair price.\n\n|cff5BD178Below (green)|r cheaper than fair = good to BUY.\n|cffF0635AAbove (red)|r pricier than fair = good to SELL." },
   iname = { "Item", "Click to sort by name (A-Z)." },
@@ -4332,7 +4332,7 @@ local function tradeSortVal(e, fld)
     local u = ((e.s.soldUnits or 0) > 0 and e.s.soldUnits) or e.s.soldStacks
     return (u > 0 and (e.s.gross or 0) > 0) and (e.s.gross / u) or -1
   end
-  if fld == "avgbuy" then return e.ab or -1 end
+  if fld == "avgbuy" then return e.ab or e.made or -1 end
   if fld == "margin" then return e.margin or -math.huge end
   if fld == "delta" then return (e.m and e.m.delta) or -math.huge end
   return e.s.net or 0
@@ -4351,6 +4351,63 @@ local function logSortVal(w, fld)
   if fld == "delta" then return w.vsmed or -math.huge end
   if fld == "char"  then return (e.char or ""):lower() end
   return e.ts or 0
+end
+
+-- the item tooltip of a sale, with what it cost and the purchases behind it
+-- (Lots.lua M.SaleCost)
+local LOT_VERB = { b = "bought", v = "bought at a vendor", t = "bought in a trade", c = "bought by mail", a = "from several sources", m = "made", x = "disenchanted",
+                   f = "found", u = "owned before" }
+local function lotDays(p)
+  if not p.d then return "" end
+  return " " .. M.DayLabel(p.d) .. (p.d2 and (" \226\128\147 " .. M.DayLabel(p.d2)) or "")
+end
+local function lotQty(q)
+  return (math.abs(q - math.floor(q + 0.5)) < 0.05) and tostring(math.floor(q + 0.5)) or string.format("%.1f", q)
+end
+local function addLotLines(parts, depth, room, id)
+  for i, p in ipairs(parts) do
+    if room.n <= 0 then
+      GameTooltip:AddLine(string.rep("   ", depth) .. "\226\128\166", C.muted[1], C.muted[2], C.muted[3])
+      return
+    end
+    room.n = room.n - 1
+    local sum, avg = (p.c or 0) + (p.e or 0), M.LotAverage(p, id)
+    local left = string.rep("   ", depth) .. lotQty(p.q) .. "x " .. (p.i and (M.ItemName(tostring(p.i)) .. ", ") or "")
+      .. (avg and "at your average price" or ((LOT_VERB[p.k] or "?") .. lotDays(p)))
+    local col = (depth == 0) and C.text or C.sub
+    GameTooltip:AddDoubleLine(left, sum > 0 and (((p.e or 0) > 0 and not avg and (not p.m or M.LotGuessed({}, { e = p.e, p = p.m })) and "~" or "") .. M.MoneyPlain(sum)) or "\226\128\147",
+      col[1], col[2], col[3], col[1], col[2], col[3])
+    if p.m then addLotLines(p.m, depth + 1, room, p.i) end
+  end
+end
+local function ShowTradeTip(key, e)
+  ShowItemTip(key)
+  local lot = e and M.SaleCost and M.SaleCost(e)
+  if not lot or not GameTooltip:IsShown() then return end
+  local cost, net = (lot.c or 0) + (lot.e or 0), M.SaleNet(e, lot)
+  local a = C.accent
+  GameTooltip:AddLine(" ")
+  GameTooltip:AddLine("This sale", a[1], a[2], a[3])
+  local function line(l, r, c)
+    GameTooltip:AddDoubleLine(l, r, C.sub[1], C.sub[2], C.sub[3], c[1], c[2], c[3])
+  end
+  if lot.q > 0 then
+    local n = (e.count and e.count > 0) and e.count or 1
+    local part = (lot.q < n) and (" (" .. lotQty(lot.q) .. " of " .. n .. ")") or ""
+    local about = M.LotGuessed(e, lot) and "~" or ""
+    line("Sold for, after the cut" .. part, M.MoneyPlain(net), C.text)
+    line("Cost" .. part, about .. M.MoneyPlain(cost), C.text)
+    local win = net - cost
+    line("Profit", about .. (win >= 0 and "+" or "-") .. M.MoneyPlain(math.abs(win))
+      .. (cost > 0 and string.format("  (%+.0f%%)", win / cost * 100) or ""), win >= 0 and C.green or C.red)
+  end
+  if lot.guess then
+    GameTooltip:AddLine("Estimated from that day's material prices: sold before Midas followed your purchases.",
+      C.muted[1], C.muted[2], C.muted[3], true)
+  elseif lot.p then
+    addLotLines(lot.p, 0, { n = 14 }, e.id)
+  end
+  GameTooltip:Show()
 end
 
 function M.BuildTrades(panel)
@@ -4596,7 +4653,7 @@ function M.BuildTrades(panel)
     for _, d in ipairs(LOG_COLS) do fs[d.sort] = cell(btn, cx, -3, d.w, d.just, T.SIZE.body); cx = cx + d.w + 4 end
     btn.fs = fs
     btn:EnableMouseWheel(true); btn:SetScript("OnMouseWheel", logWheel)
-    btn:SetScript("OnEnter", function() if btn.key then ShowItemTip(btn.key) end end)
+    btn:SetScript("OnEnter", function() if btn.key then ShowTradeTip(btn.key, btn.ev) end end)
     btn:SetScript("OnLeave", HideTip)
     btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     btn:SetScript("OnClick", function(_, mouse)
@@ -4703,7 +4760,7 @@ function M.BuildTrades(panel)
     for _, c in ipairs(SUB_COLS) do btn.sub[c.key] = cell(btn, c.x, -3, c.w, c.just, T.SIZE.small) end
     for _, f in pairs(btn.sub) do f:Hide() end
     btn:EnableMouseWheel(true); btn:SetScript("OnMouseWheel", itemWheel)
-    btn:SetScript("OnEnter", function() if btn.key then M.FillChartCard(itemCard, btn.key); ShowItemTip(btn.key) end end)
+    btn:SetScript("OnEnter", function() if btn.key then M.FillChartCard(itemCard, btn.key); ShowTradeTip(btn.key, btn.ev) end end)
     btn:SetScript("OnLeave", HideTip)
     btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
     btn:SetScript("OnClick", function(_, mouse)
@@ -4792,6 +4849,7 @@ function M.BuildTrades(panel)
         local e = w.e
         btn.zb:SetShown((r % 2) == 0)
         btn.key = w.id and tostring(w.id) or nil
+        btn.ev = e
         local fs = btn.fs
         local function put(c, txt, col) c:SetText(txt or DASH); colorize(c, txt and col or C.muted) end
         put(fs.ts, date(M.Clock24() and "%b %d  " or "%b %d ", e.ts) .. M.Clock(e.ts, nil, true), C.sub)
@@ -4846,6 +4904,7 @@ function M.BuildTrades(panel)
         pb.units = pb.units + ((ev.count and ev.count > 0) and ev.count or 1)
       end
     end
+    local costs = M.TradeCosts and M.TradeCosts(realm) or {}
     local list = {}
     for key, s in pairs(stats) do
       -- keyed -> per-item odds refinement + the metrics memo (this loop covers every
@@ -4854,13 +4913,26 @@ function M.BuildTrades(panel)
       local m = sid and M.Metrics(M.GetSeries(sid) or {}, sid) or nil
       local pb = s.id and paidBy[tonumber(s.id) or s.id]
       local ab = (pb and pb.units > 0) and (pb.paid / pb.units) or nil
-      -- realized margin on the SOLD units only: proceeds after the cut minus their
-      -- buy cost. Units bought before the window fall back to the retained log's
-      -- average; no buys at all (crafted / farmed) = no margin to show.
+      -- realized margin on the SOLD units only: proceeds after the cut minus what
+      -- those very units cost (Lots.lua). Sales from before the lots count at the
+      -- average buy price, units bought before the window at the retained log's
+      -- average; no cost at all (farmed) = no margin to show.
       local cost = ab or (sid and M.RealizedBuy and (M.RealizedBuy(sid))) or nil
       local su = ((s.soldUnits or 0) > 0 and s.soldUnits) or s.soldStacks or 0
-      local margin = (cost and su > 0) and ((s.gross or 0) - (s.fees or 0) - cost * su) or nil
-      list[#list + 1] = { key = key, s = s, m = m, ab = ab, margin = margin, sell = M.Sellability(key) }
+      local margin, about, made
+      local tc = costs[key]
+      if tc and (tc.u > 0 or tc.free > 0) then
+        local old = cost and tc.rest > 0
+        if tc.u > 0 or old then
+          margin = tc.net - tc.c - tc.e + (old and (tc.restNet - cost * tc.rest) or 0)
+          about = tc.about
+        end
+        if not ab and tc.madeU > 0 then made = tc.madeC / tc.madeU end
+      else
+        margin = (cost and su > 0) and ((s.gross or 0) - (s.fees or 0) - cost * su) or nil
+      end
+      list[#list + 1] = { key = key, s = s, m = m, ab = ab, made = made, margin = margin, about = about,
+                          sell = M.Sellability(key) }
     end
     local q = st.search
     if q and q ~= "" then
@@ -4926,6 +4998,7 @@ function M.BuildTrades(panel)
         for _, f in pairs(btn.sub) do f:Hide() end
         btn.zb:SetShown((r % 2) == 0)
         btn.key = s.id and tostring(s.id) or nil
+        btn.ev = nil
         btn.expandKey = e.key
         btn.tri:SetTexture(st.expanded[e.key] and "Interface\\Buttons\\UI-MinusButton-Up" or "Interface\\Buttons\\UI-PlusButton-Up")
         btn.tri:Show()
@@ -4940,9 +5013,11 @@ function M.BuildTrades(panel)
         local avgUnits = ((s.soldUnits or 0) > 0 and s.soldUnits) or s.soldStacks
         local avg = (avgUnits > 0 and (s.gross or 0) > 0) and (s.gross / avgUnits) or nil
         btn.fs[6]:SetText(avg and M.MoneyPlain(avg) or "\226\128\147"); colorize(btn.fs[6], avg and C.sub or C.muted)
-        btn.fs[7]:SetText(e.ab and M.MoneyPlain(e.ab) or "\226\128\147"); colorize(btn.fs[7], e.ab and C.sub or C.muted)
+        local paid = e.ab or e.made
+        btn.fs[7]:SetText(paid and M.MoneyPlain(paid) or "\226\128\147"); colorize(btn.fs[7], e.ab and C.sub or e.made and C.mint or C.muted)
         if e.margin then
-          btn.fs[8]:SetText((e.margin >= 0 and "+" or "-") .. M.MoneyPlain(math.abs(e.margin)))
+          btn.fs[8]:SetText((e.about and "~" or "") .. (e.margin >= 0 and "+" or "-") .. M.MoneyPlain(math.abs(e.margin)))
+          T.FitLabel(btn.fs[8], ITEM_COLS[8].w)
           colorize(btn.fs[8], e.margin >= 0 and C.green or C.red)
         else
           btn.fs[8]:SetText("\226\128\147"); colorize(btn.fs[8], C.muted)
@@ -4962,12 +5037,13 @@ function M.BuildTrades(panel)
         btn.tri:Hide()
         btn.expandKey = nil
         if d.t == "head" then
-          btn.zb:Hide(); btn.key = nil
+          btn.zb:Hide(); btn.key, btn.ev = nil, nil
           for _, c in ipairs(SUB_COLS) do btn.sub[c.key]:SetText(c.name); colorize(btn.sub[c.key], C.muted) end
         else
           local ev, sub = d.ev, btn.sub
           local function put(c, txt, col) c:SetText(txt or DASH); colorize(c, txt and col or C.muted) end
           btn.zb:SetShown((r % 2) == 0); btn.key = d.id and tostring(d.id) or nil
+          btn.ev = ev
           put(sub.date, date(M.Clock24() and "%b %d  " or "%b %d ", ev.ts) .. M.Clock(ev.ts, nil, true), C.muted)
           T.FitLabel(sub.date, 84)
           put(sub.kind, tradeKindLabel(ev.kind, ev.src, ev.id or d.id))
