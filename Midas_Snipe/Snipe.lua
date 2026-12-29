@@ -2753,8 +2753,9 @@ end
 
 -- ===== the way back to the auction house =====================================
 -- A play button at the edge of the minimap (Settings, off until switched on)
--- while the auction house is closed, on the maps
--- where the player has opened one before. The game lets no addon speak to an
+-- as long as no snipe runs. With the auction house open it is a plain button:
+-- a click starts the snipes and turns to the tab. While the auction house is
+-- closed it stands on the maps where the player has opened one before. The game lets no addon speak to an
 -- NPC, but outside of combat an addon may lay the game's own command for it
 -- ("Interact With Target") on a key or a mouse button. So the left mouse button
 -- carries that command as long as the mouse rests on this button, and the
@@ -2838,15 +2839,17 @@ function A.buildWay()
     if not (GameTooltip and btn:IsMouseOver()) then return end
     GameTooltip:SetOwner(btn, "ANCHOR_LEFT")
     GameTooltip:SetText("Live Snipe", 1, 1, 1)
-    GameTooltip:AddLine(W.line or "", rgb(W.miss and now() < W.miss and "red" or W.ready and "green" or "sub"))
-    GameTooltip:AddLine("One click next to an auctioneer opens the auction house and starts your snipes.", 0.82, 0.85, 0.92, true)
+    GameTooltip:AddLine(W.line or "", rgb(not ahOpen and W.miss and now() < W.miss and "red" or W.ready and "green" or "sub"))
+    GameTooltip:AddLine(ahOpen and "One click starts your snipes and shows their tab."
+      or "One click next to an auctioneer opens the auction house and starts your snipes.", 0.82, 0.85, 0.92, true)
     GameTooltip:AddLine("Shift-drag moves the button around the minimap.", 0.52, 0.48, 0.39, true)
     GameTooltip:Show()
   end
 
   local function paint(ready, name)
     local line
-    if W.miss and now() < W.miss then line = "Nothing opened - go closer to the auctioneer"
+    if ahOpen then ready, line = true, "Click to start"
+    elseif W.miss and now() < W.miss then line = "Nothing opened - go closer to the auctioneer"
     elseif ready then line = name and ("Click: " .. name) or "Click to open"
     elseif picksAlone() then line = "Go to the auctioneer"
     else line = "Target the auctioneer" end
@@ -2939,8 +2942,8 @@ function A.buildWay()
       put()
       paint(reach())
     end
-    -- not ready, or Shift held to drag it: the button keeps the click
-    local through = W.up == true and W.ready == true and not dragging and not IsShiftKeyDown()
+    -- auction house open, not ready, or Shift held to drag it: the button keeps the click
+    local through = not ahOpen and W.up == true and W.ready == true and not dragging and not IsShiftKeyDown()
     if through ~= W.through then
       W.through = through
       btn:SetMouseClickEnabled(not through)
@@ -2961,6 +2964,8 @@ function A.buildWay()
     t:AddMaskTexture(m)
     return t
   end
+
+  local launch
 
   local function build()
     look()
@@ -3001,9 +3006,22 @@ function A.buildWay()
       if GameTooltip and GameTooltip:IsOwned(self) then GameTooltip:Hide() end
     end)
     btn:SetScript("OnUpdate", W.look)
-    btn:SetScript("OnDragStart", function() dragging = true end)
+    -- with the auction house open a click that slips a little is still a click
+    btn:SetScript("OnDragStart", function()
+      if ahOpen and not IsShiftKeyDown() then return end
+      dragging, W.down = true, nil
+    end)
     btn:SetScript("OnDragStop", function() dragging = nil end)
-    btn:SetScript("OnHide", function() dragging = nil; bind(false) end)
+    btn:SetScript("OnMouseDown", function(_, mouse)
+      W.down = mouse == "LeftButton" and ahOpen and W.up == true and not IsShiftKeyDown() or nil
+    end)
+    btn:SetScript("OnMouseUp", function(self, mouse)
+      if mouse ~= "LeftButton" then return end
+      local down = W.down
+      W.down = nil
+      if down and self:IsMouseOver() then launch() end
+    end)
+    btn:SetScript("OnHide", function() dragging, W.down = nil, nil; bind(false) end)
     put()
   end
 
@@ -3022,9 +3040,17 @@ function A.buildWay()
         pcall(on and owner.RegisterEvent or owner.UnregisterEvent, owner, name)
       end
     end
-    local maps, at = db().ahMaps, on and here()
-    local want = on and Minimap and not ahOpen and not W.fight and #db().watch > 0
-      and type(maps) == "table" and at ~= nil and maps[at] == true
+    -- the auction house opened or closed: the click has another job from now on
+    if W.inside ~= ahOpen then
+      W.inside, W.next, W.down = ahOpen, nil, nil
+      bind(false)
+    end
+    local want = on and Minimap and #runs == 0 and #db().watch > 0 and not W.starting
+    if want and not ahOpen then
+      local maps, at = db().ahMaps, here()
+      want = not W.fight and type(maps) == "table" and at ~= nil and maps[at] == true
+    end
+    want = want
       and not (S.Page and S.Page.Full and S.Page.Full())
     if want then
       if not btn then build() end
@@ -3049,16 +3075,19 @@ function A.buildWay()
   end
 
   -- one time per click, and only as its answer: the snipes first, then the tab
-  local function launch()
-    if not (active and ahOpen) then return end
+  function launch()
+    W.starting = nil
+    if not (active and ahOpen) then W.sync(); return end
     local n = 0
     for _, id in ipairs(W.ran or {}) do
       if slotOf(id) and not runOf(id) then start(id, true); n = n + 1 end
     end
+    W.ran = nil   -- a later click of this visit starts every terminal
     if n > 0 then tick() else startAll() end
     local cmd = SlashCmdList and SlashCmdList.MIDAS
     if cmd then cmd("snipe board") end
     if db().full == true and S.Page and S.Page.SetFull then S.Page.SetFull(true) end
+    W.sync()
   end
 
   -- the auction house opened
@@ -3068,6 +3097,7 @@ function A.buildWay()
     if at then d.ahMaps[at] = true end
     local mine = W.at and now() - W.at <= W.WAIT
     W.at = nil
+    W.starting = mine or nil   -- the click has the snipes started: no button in between
     W.sync()
     if mine then C_Timer.After(0, launch) end
   end
@@ -3380,7 +3410,7 @@ local ok, err, field = MidasAPI.RegisterModule({
         get = function() return db().auto ~= false end,
         set = function(v) db().auto = v and true or false end },
       { id = "way", kind = "switch", title = "Play button at the minimap", def = false,
-        desc = "One click back to sniping after a walk to the mailbox. While the auction house is closed, a play arrow stands at the minimap in cities where you have opened it before. It turns green next to an auctioneer: one click opens the auction house and the Live Snipe tab and starts the snipes that ran when you left - in full screen if you used the Full screen button last. It needs at least one terminal and hides in combat. Shift-drag moves it around the map.",
+        desc = "One click to start sniping. As long as no snipe runs, a play arrow stands at the minimap. With the auction house open, a click starts your snipes and shows the Live Snipe tab. While it is closed, the arrow stands in cities where you have opened it before and turns green next to an auctioneer: one click opens the auction house and the tab and starts the snipes that ran when you left - in full screen if you used the Full screen button last. It needs at least one terminal and hides in combat while the auction house is closed. Shift-drag moves it around the map.",
         tags = { "shortcut", "button", "minimap", "play", "arrow", "open auction house", "auctioneer", "mailbox", "full screen", "one click" },
         get = function() return db().way == true end,
         set = function(v) db().way = v and true or false; A.way.sync() end },
@@ -3525,8 +3555,9 @@ local ok, err, field = MidasAPI.RegisterModule({
       tags = { "terminal", "tiles", "order", "sort", "arrange", "move", "drag", "add item", "new terminal", "several items", "multi", "watch list", "break even", "loss", "profit", "cut", "vendor", "next in line", "queue", "focus", "glow", "missed", "stuck on one item" },
       go = { { "Vendor price", { setting = "vendor" } } } },
     { id = "way", title = "Live Snipe: back from the mailbox",
-      body = "Settings > Live Snipe > Play button at the minimap switches it on. While the auction house is closed, a play arrow stands at the edge of the minimap, in cities where you have opened the auction house before. "
-        .. "Next to an auctioneer it turns green, and its tooltip names who the click speaks to. One click opens the auction house and the Live Snipe tab "
+      body = "Settings > Live Snipe > Play button at the minimap switches it on. As long as no snipe runs, a play arrow stands at the edge of the minimap. "
+        .. "With the auction house open, a click starts your snipes and turns to the Live Snipe tab, whatever tab of Midas you are on. "
+        .. "While it is closed, the arrow stands in cities where you have opened the auction house before. Next to an auctioneer it turns green, and its tooltip names who the click speaks to. One click opens the auction house and the Live Snipe tab "
         .. "and starts the snipes that ran when you left; if none ran, every terminal with limits. "
         .. "Midas remembers whether you use the full screen: the Full screen button of the tab is the choice, Esc leaves it only for the moment. "
         .. "The game finds the auctioneer next to you by itself when its Interact Key option is on (Options > Gameplay > Controls); without it, target the auctioneer first. "

@@ -1087,7 +1087,7 @@ local function fillSide(id)
     head("FROM DISENCHANTING  \194\183  ARMOR ODDS")
     for _, s in ipairs(src) do
       local qty = (s.min == s.max) and tostring(s.min) or (s.min .. "-" .. s.max)
-      if not row(nil, string.format("%s  ilvl %d-%d", QUAL[s.quality] or "?", s.lo, s.hi),
+      if not row(nil, string.format("%s  ilvl %d-%d", s.weapon and "Weapon" or QUAL[s.quality] or "?", s.lo, s.hi),
         string.format("%.0f%%  %sx", s.chance * 100, qty)) then break end
     end
   end

@@ -673,8 +673,10 @@ local function marketSize()
   local ok, day = pcall(M.LastScanDay)
   if not ok or type(day) ~= "number" then return 0 end
   local n = 0
-  for _, it in pairs(M.Store()) do
-    if type(it) == "table" and it[day] then n = n + 1 end
+  -- item ids only: a price scan knows no suffixes, their rows (Variants.lua) are
+  -- no part of what it has to reach
+  for key, it in pairs(M.Store()) do
+    if type(it) == "table" and it[day] and tostring(key):match("^%d+$") then n = n + 1 end
   end
   return n
 end
@@ -992,6 +994,22 @@ function M.ScanCooldown()
   return left > 0 and left or 0
 end
 
+-- 40 item ids of the snapshot the client holds: the same = still the same one
+-- (Variants.lua reads rows again after the scan was stored)
+local function rowIds()
+  local num = AH.GetNumReplicateItems() or 0
+  local h = num
+  for k = 0, num > 0 and 39 or -1 do
+    h = (h * 31 + (tonumber((select(17, AH.GetReplicateItemInfo(math.floor(k * (num - 1) / 39))))) or 0)) % 2147483647
+  end
+  return h
+end
+
+local function replicateLink(i)
+  local link = AH.GetReplicateItemLink and AH.GetReplicateItemLink(i)
+  return type(link) == "string" and link ~= "" and link or nil
+end
+
 -- foreign: a snapshot another addon asked for - an empty or unreadable one is
 -- that addon's matter, Midas stays quiet about it
 local function processSnapshot(foreign)
@@ -1001,6 +1019,15 @@ local function processSnapshot(foreign)
     return
   end
   local acc, i = {}, 0
+  -- weapons and armor also by random suffix (Variants.lua)
+  local ids = M.VariantPass and rowIds()
+  local pass = ids and M.VariantPass({
+    read = function(row)
+      local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = AH.GetReplicateItemInfo(row)
+      return itemID, count, buyout, replicateLink(row)
+    end,
+    valid = function() return rowIds() == ids end,
+  })
   driver = driver or CreateFrame("Frame")
   driver:SetScript("OnUpdate", function(self)
     if not M.AHOpen then abort("Scan aborted (auction house closed)."); return end
@@ -1023,6 +1050,7 @@ local function processSnapshot(foreign)
           local st = lv[unit]; if not st then st = { 0, 0 }; lv[unit] = st end
           st[1] = st[1] + count; st[2] = st[2] + 1
         end
+        if pass and pass.isGear(itemID) then pass.add(i - 1, itemID, count, buyout, replicateLink(i - 1)) end
       end
     end
     M.Fire("SCAN_PROGRESS", i / num, string.format("Scanning %d%%", math.floor(i / num * 100)))
@@ -1037,7 +1065,7 @@ local function processSnapshot(foreign)
         if not foreign then M.Print(string.format("Scan: %d rows received but none were readable - please try again later. The archive keeps your last good scan.", num)) end
         return
       end
-      M.CommitScan(acc)
+      if M.CommitScan(acc, pass and pass.open > 0 and { note = " " .. M.VARIANT_NOTE } or nil) and pass then pass.start() end
       -- an own full scan: let the other addons have its prices too
       if not foreign then echoScan()
       elseif M.ImportAfterScan then M.ImportAfterScan() end

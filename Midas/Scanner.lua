@@ -29,6 +29,16 @@ local function processList()
   local num = GetNumAuctionItems("list") or 0
   if num == 0 then abort("Scan: no auctions received - please try again."); return end
   local acc, i = {}, 0
+  -- weapons and armor also by random suffix (Variants.lua)
+  local pass = M.VariantPass and M.VariantPass({
+    read = function(row)
+      local _, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = GetAuctionItemInfo("list", row)
+      local link = GetAuctionItemLink("list", row)
+      return itemID or (link and tonumber(link:match("item:(%d+)"))), count, buyout, link
+    end,
+    -- a search of your own replaces the list
+    valid = function() return (GetNumAuctionItems("list")) == num end,
+  })
   driver = driver or CreateFrame("Frame")
   driver:SetScript("OnUpdate", function(self)
     if not M.AHOpen then abort("Scan aborted (auction house closed)."); return end
@@ -54,6 +64,7 @@ local function processList()
           local st = lv[unit]; if not st then st = { 0, 0 }; lv[unit] = st end
           st[1] = st[1] + count; st[2] = st[2] + 1
         end
+        if pass and pass.isGear(itemID) then pass.add(i, itemID, count, buyout, GetAuctionItemLink("list", i)) end
       end
     end
     M.Fire("SCAN_PROGRESS", i / num, string.format("Scanning %d%%", math.floor(i / num * 100)))
@@ -62,7 +73,7 @@ local function processList()
       M.scanning = false
       M.scanKind = nil
       M.Fire("SCAN_STATE", false)
-      M.CommitScan(acc)
+      if M.CommitScan(acc, pass and pass.open > 0 and { note = " " .. M.VARIANT_NOTE } or nil) and pass then pass.start() end
     end
   end)
 end
