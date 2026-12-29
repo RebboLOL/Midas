@@ -1031,7 +1031,7 @@ end
 -- ===== Realized sale price per item (the Fair-price anchor) ==================
 -- Median of your realized sale UNIT prices (gross/count) within SELL_WINDOW for an
 -- item id, plus sale count, your sales (auctions) per day over the part of the
--- window the log actually covers, and the median RATIO of each sale vs the 7-day
+-- window the log actually covers (MidasAPI soldPerDay), and the median RATIO of each sale vs the 7-day
 -- floor on its sale day (what this item really clears at, price-level-free -- the
 -- reality brake for the Fair lift). Cached per realm; invalidated with
 -- _tradeStats whenever the log changes.
@@ -1042,6 +1042,14 @@ local function medianOf(arr)
   return (arr[n / 2] + arr[n / 2 + 1]) / 2
 end
 
+-- "~3.2/day" for every place that shows the units sold per day
+function M.PerDay(v)
+  if v <= 0 then return "0/day" end
+  return string.format((v < 10) and "~%.1f/day" or "~%.0f/day", v)
+end
+
+-- fifth value: the UNITS sold per day over the last SPEED_DAYS (or the part of them
+-- the log covers; 0 = none lately) -- what the windows show as "~N/day"
 function M.RealizedSell(key, realm)
   realm = realm or M.RealmKey()
   local id = (M.BaseID and M.BaseID(key)) or tonumber(key)
@@ -1055,6 +1063,7 @@ function M.RealizedSell(key, realm)
     if t then
       local today = M.GetScanDay()
       local cutoff = today - (M.C.SELL_WINDOW or 60)
+      local recent = today - (M.C.SPEED_DAYS or 14) + 1
       local tmp, oldest = {}, nil
       for _, e in ipairs(t.log) do
         if e.realm == realm and e.day and (not oldest or e.day < oldest) then oldest = e.day end
@@ -1064,7 +1073,8 @@ function M.RealizedSell(key, realm)
           local unit = (e.gross or 0) / cnt
           if unit > 0 then
             local r = tmp[e.id]
-            if not r then r = { units = {}, ratios = {} }; tmp[e.id] = r end
+            if not r then r = { units = {}, ratios = {}, lately = 0 }; tmp[e.id] = r end
+            if e.day >= recent then r.lately = r.lately + cnt end
             r.units[#r.units + 1] = unit
             local s = M.GetSeries and M.GetSeries(tostring(e.id), realm)
             local f7 = s and M.Floor7 and M.Floor7(s, e.day)
@@ -1073,8 +1083,9 @@ function M.RealizedSell(key, realm)
         end
       end
       local observed = math.max(1, today - math.max(cutoff, oldest or cutoff) + 1)
+      local seen = math.max(1, today - math.max(recent, oldest or recent) + 1)
       for iid, r in pairs(tmp) do
-        cache[iid] = { med = medianOf(r.units), n = #r.units, perDay = #r.units / observed,
+        cache[iid] = { med = medianOf(r.units), n = #r.units, perDay = #r.units / observed, speed = r.lately / seen,
                        rmed = medianOf(r.ratios) }
       end
     end
@@ -1082,7 +1093,7 @@ function M.RealizedSell(key, realm)
   end
   local c = cache[id]
   if not c then return nil, 0, 0 end
-  return c.med, c.n, c.perDay, c.rmed
+  return c.med, c.n, c.perDay, c.rmed, c.speed
 end
 
 -- One-shot cleanup of entries logged by older builds: drop phantom money-mails

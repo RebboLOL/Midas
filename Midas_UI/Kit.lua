@@ -245,7 +245,7 @@ function M.FillChartCard(obj, key)
   local delta = m.delta
   obj.cat:SetText(M.ItemCategory(key) .. "   \194\183   " .. m.days .. " days"); colorize(obj.cat, C.sub)
   local sells = m.liqLabel or "?"
-  if m.speed then sells = string.format("~%.1f/day \194\183 %s", m.speed, m.liqLabel or "?") end
+  if m.speed then sells = M.PerDay(m.speed) .. " \194\183 " .. (m.liqLabel or "?") end
   local gone = M.NotListed and M.NotListed(m)
   if gone then
     setStat(obj, 1, "Last seen", M.MoneyPlain(cur) .. "  \194\183  " .. M.DayLabel(M.SeenDay(m)), C.muted)

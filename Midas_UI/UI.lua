@@ -7290,7 +7290,7 @@ function M.BuildCharts(panel)
     "Fair = B \194\183 clamp(floor7\194\183r*/B, 1, 1.10) - at most +10% over the base, and never past the prices your sales really cleared at.",
     "Crafted - what it costs to make from its materials at the newest prices (each material bought or made, whichever is cheaper); the % is the distance to Current. Hover it for a peek at the tree, click to open the Crafting tab. The mint line in the chart shows the same cost for each earlier day, from that day's material prices; a day on which a material had no price yet stays empty.",
     "Quick-sell - at/just under the current floor: sells near-certainly, with less margin.",
-    "Sells - how fast it moves: your realized sales per day and the market's liquidity class.",
+    "Sells - how fast it moves: the units you sold per day over the last 14 days and the market's liquidity class.",
     "How these are computed, with examples: Help tab." })
   -- the record line opens this item's trades (By Item, unfolded); it stops
   -- short of the category/qty/days read-out on the right
@@ -8386,7 +8386,7 @@ function M.RefreshCharts()
       local fairTxt = M.MoneyPlain(m.fair)
       if m.oddsAtFair then fairTxt = fairTxt .. MUT .. string.format(" ~%.0f%%|r", m.oddsAtFair * 100) end
       if m.fairCapped then fairTxt = fairTxt .. MUT .. " oversupplied|r" end
-      local sellsTxt = m.speed and string.format("~%.1f/day \194\183 %s", m.speed, m.liqLabel or "?") or (m.liqLabel or "?")
+      local sellsTxt = m.speed and (M.PerDay(m.speed) .. " \194\183 " .. (m.liqLabel or "?")) or (m.liqLabel or "?")
       local pre = MUT .. (gone and "Last seen|r  " or "Current|r  ") .. M.MoneyPlain(m.cur) ..
         MUT .. "      Fair|r  " .. fairTxt .. "      "
       -- what it costs to make, next to what it costs to buy (Crafting tab)

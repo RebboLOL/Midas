@@ -3286,7 +3286,7 @@ do
     if told == name and toldBy ~= event and GetTime() - toldAt < 2 then told, toldBy = nil, event; return end
     told, toldBy, toldAt = name, event, GetTime()
     local key, ask = ownByName(name)
-    show("sold", key, name, ask and ("You asked " .. M.MoneyPlain(ask) .. " each. The gold comes by mail.") or "The gold comes by mail.")
+    show("sold", key, name, ask and ("You asked " .. M.MoneyPlain(ask) .. " each.") or nil)
   end)
 
   -- cfg.popSeen: what has been shown already, { [itemKey] = your price }. It

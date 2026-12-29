@@ -111,6 +111,7 @@ M.C = {
   PRUNE_CHUNK    = 20000, -- daily values the archive clean-up looks at per frame (Data.lua M.Prune)
   -- Trades / sellability (mail-based)
   SELL_WINDOW    = 60,    -- rolling days used for the sellability rating
+  SPEED_DAYS     = 14,    -- rolling days behind "~N/day", the units you sell per day
   SELL_MIN_N     = 3,     -- min sold+returned auctions before we rate an item
   SELL_HOT       = 0.85,  -- >= this sell-through -> "Underpriced" (probably too cheap)
   SELL_COLD      = 0.34,  -- <  this sell-through -> "Overpriced" (too expensive)
@@ -571,7 +572,7 @@ end
 --   its live price .......... M.FreshLive (MidasDB.live, when newer than its rows)
 --   its trade outcomes ...... M.OutcomeCounts / M.RealizedSell by item id; the
 --                             realized ratio also reads Floor7 of the plain id's
---                             rows, sales per day the oldest day of the log
+--                             rows, units per day the oldest day of the log
 --   the class anchor ........ sell-odds counters of its liquidity class
 --                             (M.CurveNote) -> M.DirtyClasses
 --   Top Picks only .......... M.IsTradeable: item info and M.VendorPins (vendor

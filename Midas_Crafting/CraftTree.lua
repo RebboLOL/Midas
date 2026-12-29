@@ -1592,8 +1592,8 @@ local TOP_COLS = {
     tip = { "Margin", "The profit as a share of the material cost, with your Make or buy setting: materials for 1g that bring 2g after the cut make +100%." } },
   { key = "saves", head = "MAKING SAVES", w = 120, sort = true, by = "making saves",
     tip = { "Making saves", "Buying one minus making one: what crafting it yourself saves over buying the item. Red = buying is the cheaper way." } },
-  { key = "sells", head = "SELLS", w = 80, on = true, sort = true, by = "sales per day",
-    tip = { "Sells", "Your own sales of the item per day, once you have sold it a few times." } },
+  { key = "sells", head = "SELLS", w = 80, on = true, sort = true, by = "units sold per day",
+    tip = { "Sells", "How many of the item you sold per day over the last 14 days, once you have sold it a few times. 0/day = none in that time." } },
   { key = "payoff", head = "PAYOFF", w = 110, sort = true, by = "recipe payoff",
     tip = { "Recipe payoff", "How many crafts it takes until their profit after the 5% AH cut pays for the recipe item (Recipe, Pattern, Plans ...), with your Make or buy setting. Below: what the recipe costs, or \"known\" when one of your characters knows it. Grey = some material has no price. - = no recipe item with a price (trainer recipes, not scanned yet)." } },
   { key = "craft", head = "CRAFT", w = TBL_CRAFT_W + 8, align = "CENTER",
@@ -1821,7 +1821,7 @@ local function fillTopCell(cell, key, e)
     a:SetTextColor(T.Unpack(s[1] and ((s[1] >= 0) and C.green or C.red) or C.muted))
     b:SetText(s[2] and signed(s[2]) or "")
   elseif key == "sells" then
-    a:SetText(e.speed and string.format("~%.1f/day", e.speed) or "-"); a:SetTextColor(T.Unpack(C.sub))
+    a:SetText(e.speed and M.PerDay(e.speed) or "-"); a:SetTextColor(T.Unpack(C.sub))
     b:SetText("")
   elseif key == "payoff" then
     local q = rowPayoff(e)

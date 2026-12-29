@@ -518,9 +518,9 @@ function M.Metrics(series, key)
       end
     end
     if M.RealizedSell then
-      local _, rn, rperday, rmed = M.RealizedSell(key)
+      local _, rn, rperday, rmed, rspeed = M.RealizedSell(key)
       if rn and rn >= (C.SELL_MIN_N or 3) then
-        speed, maxPerDay = rperday, rperday
+        speed, maxPerDay = rspeed, rperday   -- units lately for the windows, auctions over 60 days for MidasAPI
         realizedR = rmed                  -- where THIS item's sales really cleared
       end
     end

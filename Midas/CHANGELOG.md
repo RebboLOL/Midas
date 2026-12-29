@@ -7,6 +7,9 @@
   - **History for the variants you follow.** A variant on the watchlist or with a price alert collects a price for every day you scan.
 - **Live Snipe: the play button stays until a snipe runs.** With the auction house open, one click on the arrow at the minimap starts your snipes and turns to the Live Snipe tab, whatever tab of Midas you are on.
 - **Fixed: disenchant values of low-level weapons.** Uncommon weapons of item level 21-30 counted Astral Essence, but outside TBC they give Greater Magic Essence, so their value was far too high in the tooltip, in Crafting and in Disenchant deals. On Classic Era and WoW Forever, gear above item level 65 no longer lists materials from Outland.
+- **Fixed: Ledger lists every item of a flow.** Clicking a flow showed only its eight most valuable items, so the list came to less than the band; now all of them stand there, and what was not recorded per item has a line of its own. Up to 40 items per flow and day are kept from now on, up from 12.
+- **Fixed: Sells counts what you sold lately.** ~N/day in Top crafts, tooltips and Charts averaged your auctions over up to 60 days, so items that had not sold for weeks still looked busy; it now shows the units you sold per day over the last 14 days.
+- **Pop-ups: a shorter sold message.** It names the item and your price, without the note about the mail.
 
 ## 1.4.12 – 2026-12-28
 - **Crafting: craft right from the tab.** Contributed by Scubakay.

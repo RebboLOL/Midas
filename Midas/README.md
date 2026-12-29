@@ -491,7 +491,7 @@ each from the game's own data tables, so changed Forever recipes show as they ar
 - **Top crafts** – the start view lists the crafts with market data by profit now; **All professions** narrows
   it to one profession, **Known recipes** in the bar above to what one of your characters on this realm and faction can make.
   **Columns** under the list picks what it shows – profession, materials, AH price, profit, profit with every
-  material bought or with make or buy, margin, making saves, sales per day, recipe payoff; a column that does not fit next to the
+  material bought or with make or buy, margin, making saves, units you sold per day (last 14 days), recipe payoff; a column that does not fit next to the
   item name says "no room" there. Click a column header to sort the list by it, highest first (Payoff: fewest crafts first).
 - **Recipe payoff** – for a recipe you learn from an item (Recipe, Pattern, Plans, Formula, Schematic ...): how many
   crafts it takes until their profit after the 5% AH cut has paid for the recipe item, at its cheapest listing
@@ -780,7 +780,7 @@ a full **item link**, or a raw archive key (`gr:...` for suffixed gear).
 - `MidasAPI.GetLastScanRows()` – the rows of the newest price scan `{ts, depth = false, market, items = {[itemID] = {low, qty}}}`;
   nil once a full scan followed (use `GetDepthSnapshot()` then).
 - `MidasAPI.GetTradeStats(item)` – your own record: sold/expired, sell-through, avg buy,
-  median sell, sales per day, sellability rating.
+  median sell, units sold per day over the last 14 days, sellability rating.
 - `MidasAPI.GetNetWorth()` – account totals (money/items/auctions, graveyard, per character).
 - `MidasAPI.GetItemKeys()`, `GetLastScanDay()`, `GetLastScanTime()`, `GetVersion()`, `IsReady()`.
 - `MidasAPI.Has(feature)` – check for a feature instead of a version number: `prices`, `history`,
