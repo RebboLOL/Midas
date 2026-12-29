@@ -1,5 +1,7 @@
 # Midas – Changelog
 
+## 1.4.14 – 2026-12-29
+
 ## 1.4.13 – 2026-12-29
 - **Trades: what your materials cost, against what the crafted item sold for.**
   - **Margin for crafted items.** By Item now compares the sales of what you made with what exactly those materials cost you, intermediate products included; the cost of one unit stands in Avg Buy, in mint.
