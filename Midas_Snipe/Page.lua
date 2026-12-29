@@ -1869,9 +1869,227 @@ local function layoutPurse(fw)
   return PURSE_H
 end
 
+-- ===== the finder's filter ====================================================
+-- A small window under the Filter button that was pressed - on the Results
+-- view, on the board or on the dock's list. Every field counts with Enter or
+-- when it is left, like the money fields of the terminals; empty = no condition.
+local scout                   -- the finder's tile on the board
+local pop
+local POP_STEP, POP_LABEL = 27, 106
+local POP_COIN = { 58, 42, 42 }          -- gold, silver, copper
+local POP_MONEY = 58 + 42 + 42 + 2 * 3   -- a money field in all, 3 apart
+local QUALITY = { { key = 0, label = "Any" }, { key = 1, label = "Common" }, { key = 2, label = "Uncommon" },
+                  { key = 3, label = "Rare" }, { key = 4, label = "Epic" } }
+local KIND_NAME = { trade = "Materials", use = "Consumables", other = "Other" }
+
+-- the button names the conditions set and turns gold with them
+function P.FilterFace(b)
+  local n = S.core.filterOn()
+  b.text:SetText(n > 0 and ("Filter: " .. n) or "Filter")
+  b.text:SetTextColor(S.core.color(n > 0 and "accent" or "text"))
+end
+
+local function countFilter()
+  if not (pop and pop:IsShown()) then return end
+  local n, why, missing = S.core.filterCount()
+  if not n then
+    pop.note:SetText(why or "")
+  else
+    pop.note:SetText(n .. (n == 1 and " item" or " items") .. " of your newest scan to look at"
+      .. ((missing or 0) > 0 and (DOT .. missing .. " still loading") or "."))
+    -- the client loads what it did not know: counted again in a moment
+    if (missing or 0) > 0 and pop.tries < 6 and C_Timer then
+      pop.tries = pop.tries + 1
+      local turn = pop.turn
+      C_Timer.After(2, function() if pop.turn == turn then countFilter() end end)
+    end
+  end
+end
+
+local function fillFilter()
+  local f = S.core.filter()
+  for key, row in pairs(pop.fields) do
+    if (row.focus or 0) == 0 then row:Set(tonumber(f[key]) or 0) end
+  end
+  if not pop.name.edit:HasFocus() then pop.name.edit:SetText(type(f.text) == "string" and f.text or "") end
+  pop.quality:Select(tonumber(f.quality) or 0)
+  for key, cb in pairs(pop.kinds) do
+    cb:SetChecked(not (type(f.hide) == "table" and f.hide[key] == true))
+  end
+  pop.reset:SetShown(S.core.filterOn() > 0)
+end
+
+local function setFilter(key, value)
+  S.core.setFilter(key, value)
+  pop.turn, pop.tries = pop.turn + 1, 0
+  if pop.owner then P.FilterFace(pop.owner) end
+  fillFilter()
+  countFilter()
+end
+
+local function buildFilter()
+  local core = S.core
+  pop = ui.Surface(UIParent, "bg0", "borderlt")
+  pop.turn, pop.tries, pop.fields, pop.kinds = 0, 0, {}, {}
+  pop:SetClampedToScreen(true)
+  pop:EnableMouse(true)
+  pop:Hide()
+  pop.title = label(pop, "small", "accent", "semi", 12, -9, "FINDER FILTER")
+  local close = CreateFrame("Button", nil, pop)
+  close:SetSize(20, 20)
+  close:SetPoint("TOPRIGHT", -4, -4)
+  close.text = ui.Text(close, 17, "sub", "medium")
+  close.text:SetPoint("CENTER", 0, 0)
+  close.text:SetText("\195\151")
+  close:SetScript("OnEnter", function(self) self.text:SetTextColor(core.color("red")) end)
+  close:SetScript("OnLeave", function(self) self.text:SetTextColor(core.color("sub")) end)
+  close:SetScript("OnClick", function() pop:Hide() end)
+  pop.close = close
+  pop.reset = ui.Button(pop, "Clear all", 74, 18)
+  pop.reset:SetPoint("TOPRIGHT", -30, -5)
+  pop.reset:SetScript("OnClick", function()
+    for _, row in pairs(pop.fields) do row:Unfocus() end
+    pop.name.edit:ClearFocus()
+    setFilter()
+  end)
+
+  -- the names set the first column: a larger text size makes it wider
+  local lw = POP_LABEL
+  local probe = ui.Text(pop, "small", "sub")
+  probe:Hide()
+  for _, str in ipairs({ "A find costs up to", "and earns at least", "Units listed from", "Required level" }) do
+    probe:SetText(str)
+    local w = (probe.GetUnboundedStringWidth or probe.GetStringWidth)(probe)
+    if type(w) == "number" then lw = max(lw, math.ceil(w) + 10) end
+  end
+  local width = 12 + lw + POP_MONEY + 10 + 28 + POP_MONEY + 12
+
+  local y = -34
+  local function line(str)
+    local fs = label(pop, "small", "sub", nil, 12, y - 5, str)
+    y = y - POP_STEP
+    return fs
+  end
+  -- from ... to, or a single number; units = a plain number, else gold, silver, copper
+  local function fields(str, lo, hi, units)
+    local function spec(w)
+      return { label = w, boxes = units and { 58 } or POP_COIN, qty = units, bare = units }
+    end
+    local function set(key) return function(v) setFilter(key, (v or 0) > 0 and v or nil) end end
+    pop.fields[lo or hi] = core.moneyRow(pop, 12, y, str, set(lo or hi), spec(lw))
+    if lo and hi then
+      pop.fields[hi] = core.moneyRow(pop, 12 + lw + (units and 58 or POP_MONEY) + 10, y, "to", set(hi), spec(28))
+    end
+    y = y - POP_STEP
+  end
+
+  local at = y
+  line("Name")
+  pop.name = ui.Input(pop, width - 24 - lw, 22, "cloth -silk", function() end)
+  pop.name:SetPoint("TOPLEFT", 12 + lw, at)
+  local eb = pop.name.edit
+  local function named()
+    local v = (eb:GetText() or ""):match("^%s*(.-)%s*$")
+    if v ~= (core.filter().text or "") then setFilter("text", v ~= "" and v or nil) end
+  end
+  local row = { boxes = { eb } }
+  function row:Unfocus() eb:ClearFocus() end
+  eb:HookScript("OnEditFocusGained", function() core.watchField(row, true) end)
+  eb:HookScript("OnEditFocusLost", function() core.watchField(row, false); named() end)
+  eb:HookScript("OnEnterPressed", function(self) self:ClearFocus(); named() end)
+  -- the x in the field empties it without the cursor ever being there
+  if pop.name.clear then pop.name.clear:HookScript("OnClick", named) end
+
+  fields("Item level", "ilvlMin", "ilvlMax", true)
+  fields("Required level", "reqMin", "reqMax", true)
+  fields("Market price", "priceMin", "priceMax")
+  fields("Units listed from", "listedMin", nil, true)
+
+  at = y
+  line("Quality from")
+  pop.quality = ui.Segment(pop, QUALITY, function(v) setFilter("quality", v > 0 and v or nil) end)
+  pop.quality.frame:SetPoint("TOPLEFT", 12 + lw, at)
+
+  at = y
+  line("Kind")
+  local before
+  local kw = 0
+  for _, key in ipairs(L.KINDS) do
+    local cb = ui.Checkbox(pop, KIND_NAME[key], function(on)
+      local hide = {}
+      for k, v in pairs(core.filter().hide or {}) do hide[k] = v end
+      hide[key] = not on and true or nil
+      -- the last one stays: without any kind there is nothing to look for
+      if hide.trade and hide.use and hide.other then hide[key] = nil end
+      setFilter("hide", next(hide) ~= nil and hide or nil)
+    end)
+    if before then cb:SetPoint("LEFT", before, "RIGHT", 12, 0) else cb:SetPoint("TOPLEFT", 12 + lw, at - 2) end
+    before = cb
+    kw = kw + (tonumber(cb:GetWidth()) or 90) + 12
+    pop.kinds[key] = cb
+  end
+
+  y = y - 6
+  local rule = pop:CreateTexture(nil, "ARTWORK")
+  rule:SetPoint("TOPLEFT", 12, y + 3)
+  rule:SetPoint("TOPRIGHT", -12, y + 3)
+  rule:SetHeight(1)
+  rule:SetColorTexture(core.color("border", 1))
+  y = y - 6
+  fields("A find costs up to", nil, "spendMax")
+  fields("and earns at least", "profitMin")
+  pop.hint = label(pop, "tiny", "muted", nil, 12, y - 2,
+    "Earns: its cheap units sold at the next regular price, after the 5% cut.")
+  width = max(width, 12 + lw + kw, 12 + lw + (tonumber(pop.quality.frame:GetWidth()) or 0) + 12)
+  pop:SetWidth(width)
+  pop.hint:SetWidth(width - 24)
+  fitLabel({ label = pop.hint, labelW = width - 24 })
+  y = y - 18
+  pop.note = label(pop, "small", "text", nil, 12, y - 2)
+  pop.note:SetWidth(width - 24)
+  pop:SetHeight(-y + 24)
+  -- it goes with the view it was opened from
+  pop:SetScript("OnHide", function(self) self.turn = self.turn + 1; self:Hide() end)
+end
+
+-- opens beside the button, a second press closes it
+function P.Filter(owner)
+  ui = ui or (type(MidasAPI.UI) == "table" and MidasAPI.UI) or nil
+  if not (ui and ui.Input and ui.Segment and ui.Checkbox and S.core) then return end
+  if pop and pop:IsShown() and pop.owner == owner then pop:Hide(); return end
+  if pop then pop:Hide() end
+  -- another text size since it was built: drawn anew
+  local _, size = owner.text:GetFont()
+  if not pop or pop.size ~= size then buildFilter(); pop.size = size end
+  pop.owner = owner
+  pop:SetParent(owner)
+  pop:SetFrameStrata("FULLSCREEN_DIALOG")
+  pop:ClearAllPoints()
+  if owner == (scout and scout.filter) or owner == (finds and finds.filter) then
+    -- left of the button; it moves up as far as it needs to stay inside the
+    -- Midas window (or the full screen)
+    local up, inside = 0, isFull and full or root
+    local top, low = owner:GetTop(), inside and inside:GetBottom()
+    if type(top) == "number" and type(low) == "number" then up = max(0, low + 2 - (top - pop:GetHeight())) end
+    pop:SetPoint("TOPRIGHT", owner, "TOPLEFT", -6, up)
+  else
+    -- the dock's list: to the right of it, so that the dock stays free
+    pop:SetPoint("TOPLEFT", owner:GetParent(), "TOPRIGHT", 4, 0)
+  end
+  pop.turn, pop.tries = pop.turn + 1, 0
+  pop:Show()
+  fillFilter()
+  countFilter()
+end
+
+-- for offline tests
+function P._filter() return pop end
+
+local FILTER_TIP = { "Narrows what the finder looks at: name, level, market price, quality and kind, and what a find costs and earns.",
+  "A number on the button counts the conditions that are set." }
+
 -- The opportunity finder on the full screen: its switch, what it is doing and
 -- its best finds. A click on a find puts the item on a terminal - it buys nothing.
-local scout
 local SCOUT_ROWS, SCOUT_H = 5, 146
 local SCOUT_HEAD = SCOUT_H - SCOUT_ROWS * 14   -- the tile without a find
 
@@ -1881,8 +2099,9 @@ local function paintScout()
   local f = core.finder()
   local on = f.phase == "verify"
   scout.btn.text:SetText(on and "Stop finder" or "Start finder")
+  P.FilterFace(scout.filter)
   scout.dot:SetColorTexture(core.color(on and "green" or "muted", 1))
-  local line = core.finderLine()
+  local line = core.finderLine(true)
   if line == "" then line = "Off. Start it and it watches the market for bait, round after round." end
   scout.status:SetText(line)
   for i, b in ipairs(scout.rows) do
@@ -1918,10 +2137,14 @@ local function layoutScout(fw, top, n)
       if core.finder().phase == "verify" then core.findStop() else core.findStart() end
       paintScout()
     end)
+    scout.filter = ui.Button(scout, "Filter", 60, 18)
+    scout.filter:SetPoint("TOPRIGHT", -5, -27)
+    scout.filter:SetScript("OnClick", function(self) P.Filter(self) end)
+    ui.HelpTip(scout.filter, "Finder filter", FILTER_TIP)
     scout.status = label(scout, "tiny", "sub", nil, 10, -30)
     scout.status:SetWordWrap(true)
     scout.status:SetJustifyH("LEFT")
-    scout.status:SetHeight(34)
+    scout.status:SetHeight(39)
     scout.status:SetJustifyV("TOP")
     scout.rows = {}
     for i = 1, SCOUT_ROWS do
@@ -1956,7 +2179,7 @@ local function layoutScout(fw, top, n)
   scout.n = n or SCOUT_ROWS
   local sh = SCOUT_HEAD + scout.n * FEED_STEP
   scout:SetSize(fw, sh)
-  scout.status:SetWidth(fw - 20)
+  scout.status:SetWidth(fw - 20 - 66)
   fitLabel({ label = scout.title, labelW = fw - 23 - 84 - 11 })
   for _, b in ipairs(scout.rows) do b.name:SetWidth(max(40, fw - 21 - 130)) end
   scout:Show()
@@ -2358,10 +2581,14 @@ function P.Build(panel, kit)
   finds = ui.Surface(panel, "bg1", "border")
   finds.title = label(finds, "tiny", "muted", "medium", 12, -10, "SNIPE OPPORTUNITIES")
   finds.btn = ui.Button(finds, "Start finder", 92, 20)
-  finds.btn:SetPoint("TOPRIGHT", -10, -6)
+  finds.btn:SetPoint("TOPRIGHT", -90, -6)
   finds.btn:SetScript("OnClick", function()
     if core.finder().phase == "verify" then core.findStop() else core.findStart() end
   end)
+  finds.filter = ui.Button(finds, "Filter", 74, 20)
+  finds.filter:SetPoint("TOPRIGHT", -10, -6)
+  finds.filter:SetScript("OnClick", function(self) P.Filter(self) end)
+  ui.HelpTip(finds.filter, "Finder filter", FILTER_TIP)
   finds.status = label(finds, "small", "sub", nil, 12, -32)
   finds.status:SetWordWrap(true)
   finds.status:SetMaxLines(2)
@@ -2657,6 +2884,7 @@ function P.Refresh()
   end
   finds.status:SetText(line)
   finds.btn:SetShown(open)
+  P.FilterFace(finds.filter)
   finds.btn.text:SetText(f.phase == "verify" and "Stop finder" or "Start finder")
   local fitF = min(FIND_ROWS, max(0, floor((bh - 64 - 6) / ROW_H)))
   for i, b in ipairs(finds.rows) do

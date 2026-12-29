@@ -649,7 +649,10 @@ Shift-drag moves it around the map.
 The **Opportunity Finder** on the dock looks through your newest scan for bait – a few units of a
 common item offered far below its market level – checks the best candidates at the auction house and
 lists what is still there. It runs until you stop it and looks at more items with every round, and
-snipes go first; a click puts the item on the dock and opens it in the auction house window (as does a click on the dock's item), it never buys. The Live Snipe tab adds up
+snipes go first; a click puts the item on the dock and opens it in the auction house window (as does a click on the dock's item), it never buys. Its **Filter** button (on the dock, the terminals and the
+Results view) narrows what it looks at: words of the name (`-word` keeps items out), item level, required level, market
+price, units listed, quality and kind, and of a find what it costs and what it earns at the next regular price after the
+5% cut. The finder works on stacking goods, so weapons and armor are not part of it. The Live Snipe tab adds up
 what your presses bought and posted, per realm and faction. Its **Results** view names the profit on the units you
 bought in the last day, week, month, three months or ever: what they sold for after the auction house cut plus what
 you still hold at Fair (less the 5% cut), minus what they cost. Sales come from your mailbox; units you used up or

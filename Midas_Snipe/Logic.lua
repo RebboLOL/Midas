@@ -352,6 +352,112 @@ function L.BaitFromLow(low, listed, base, ratio, minListed, minRef)
            score = baitScore(base, low, listed) }
 end
 
+-- ===== the finder's filter ====================================================
+-- What the player wants the finder to look at. Every condition left empty lets
+-- everything through; the ones that are set must all hold.
+--   text                 words of the name, all of them; -word keeps items with it out
+--   ilvlMin, ilvlMax     item level
+--   reqMin, reqMax       required level
+--   priceMin, priceMax   the market level of one unit, in copper
+--   listedMin            units of other sellers on the market
+--   quality              the lowest quality (0 poor ... 4 epic)
+--   hide                 { trade, use, other = true }: the kinds that stay out
+--   spendMax, profitMin  of a find: what its cheap units cost, what they earn
+L.FILTER_NUM = { "ilvlMin", "ilvlMax", "reqMin", "reqMax", "priceMin", "priceMax", "listedMin", "quality",
+                 "spendMax", "profitMin" }
+L.FILTER_PAIR = { { "ilvlMin", "ilvlMax" }, { "reqMin", "reqMax" }, { "priceMin", "priceMax" } }
+L.KINDS = { "trade", "use", "other" }
+
+-- the kind of an item by the game's item class: materials (trade goods, gems,
+-- reagents), what is used up (consumables, item enhancements), the rest
+function L.Kind(class)
+  if type(class) ~= "number" then return nil end
+  if class == 7 or class == 3 or class == 5 then return "trade" end
+  if class == 0 or class == 8 then return "use" end
+  return "other"
+end
+
+-- The saved filter, checked and ready to use: nil when no condition is set.
+-- n = the conditions set, deep = it needs data the client loads on demand.
+function L.FindFilter(raw)
+  if type(raw) ~= "table" then return nil end
+  local f = { n = 0, want = {}, avoid = {} }
+  for _, k in ipairs(L.FILTER_NUM) do
+    local v = tonumber(raw[k])
+    if v and v == v and v > 0 and v < 1e12 then f[k] = floor(v) end
+  end
+  -- a range typed the wrong way round is meant the right way round
+  for _, p in ipairs(L.FILTER_PAIR) do
+    local a, b = f[p[1]], f[p[2]]
+    if a and b and a > b then f[p[1]], f[p[2]] = b, a end
+    if a or b then f.n = f.n + 1 end
+  end
+  for _, k in ipairs({ "listedMin", "quality", "spendMax", "profitMin" }) do
+    if f[k] then f.n = f.n + 1 end
+  end
+  if type(raw.text) == "string" then
+    for w in raw.text:lower():gmatch("%S+") do
+      local no = w:match("^%-(.+)$")
+      if no then f.avoid[#f.avoid + 1] = no
+      elseif w ~= "-" then f.want[#f.want + 1] = w end
+    end
+    if #f.want + #f.avoid > 0 then f.n = f.n + 1 end
+  end
+  if type(raw.hide) == "table" then
+    local hide, k = {}, 0
+    for _, key in ipairs(L.KINDS) do
+      if raw.hide[key] == true then hide[key] = true; k = k + 1 end
+    end
+    -- all three out would leave nothing to look for: that is no condition
+    if k > 0 and k < #L.KINDS then f.hide = hide; f.n = f.n + 1 end
+  end
+  if f.n == 0 then return nil end
+  f.deep = (f.ilvlMin or f.ilvlMax or f.reqMin or f.reqMax or f.quality or #f.want + #f.avoid > 0) and true or false
+  return f
+end
+
+local function within(v, lo, hi)
+  return not ((lo and v < lo) or (hi and v > hi))
+end
+
+-- Does the finder look at this item? it = { class, listed, ref }: known at
+-- once; more() -> { name, ilvl, req, quality }, or nil while the client has not
+-- loaded the item. -> true, false, or nil (not known yet)
+function L.FilterItem(f, it, more)
+  if not f then return true end
+  if f.hide then
+    local kind = L.Kind(it.class)
+    if kind and f.hide[kind] then return false end
+  end
+  if f.listedMin and (it.listed or 0) < f.listedMin then return false end
+  if (f.priceMin or f.priceMax) and not (type(it.ref) == "number" and within(it.ref, f.priceMin, f.priceMax)) then return false end
+  if not f.deep then return true end
+  local d = more and more()
+  if type(d) ~= "table" then return nil end
+  if not within(tonumber(d.ilvl) or 0, f.ilvlMin, f.ilvlMax) then return false end
+  if not within(tonumber(d.req) or 0, f.reqMin, f.reqMax) then return false end
+  if f.quality and (tonumber(d.quality) or 0) < f.quality then return false end
+  local low = tostring(d.name or ""):lower()
+  for _, w in ipairs(f.want) do if not low:find(w, 1, true) then return false end end
+  for _, w in ipairs(f.avoid) do if low:find(w, 1, true) then return false end end
+  return true
+end
+
+-- What the cheap units of a find earn when they sell at the next regular
+-- price, after the auction house cut.
+function L.FindProfit(b)
+  if type(b) ~= "table" or not (b.qty and b.cost and b.wall) then return nil end
+  return b.qty * L.Net(b.wall) - b.cost
+end
+
+-- the conditions on the find itself
+function L.FilterFind(f, b)
+  if not f then return true end
+  if f.spendMax and (b.cost or 0) > f.spendMax then return false end
+  if f.profitMin and (L.FindProfit(b) or 0) < f.profitMin then return false end
+  return true
+end
+
 -- ===== automatic limits ======================================================
 -- The limits of an item on Auto come from its market instead of from typing:
 -- the buy limit lies a share below the normal price - or below the sell wall,

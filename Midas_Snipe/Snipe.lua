@@ -1348,6 +1348,33 @@ end
 -- on more items with every round. The snipes go first: the finder asks only
 -- when none of them is waiting for its turn. It only searches: a row of the
 -- list puts the item on a terminal, nothing more.
+--
+-- The filter (MidasSnipeDB.find, Logic.lua L.FindFilter) decides which items get
+-- into the net, and which finds are worth the list.
+A.PEND = 6                    -- times the finder looks again for items the client had not loaded
+function A.filter() return L.FindFilter(db().find) end
+
+-- does the item pass? listed, ref = its market; nil = the client loads it first
+function A.passes(flt, id, listed, ref)
+  if not flt then return true end
+  local class
+  if flt.hide then
+    local instant = (C_Item and C_Item.GetItemInfoInstant) or GetItemInfoInstant
+    if instant then
+      local ok, _, _, _, _, _, c = pcall(instant, id)
+      if ok then class = c end
+    end
+  end
+  return L.FilterItem(flt, { class = class, listed = listed, ref = ref }, function()
+    local info = (C_Item and C_Item.GetItemInfo) or GetItemInfo
+    if not info then return nil end
+    -- asking for an item the client does not hold makes it load it
+    local ok, name, _, quality, ilvl, req = pcall(info, id)
+    if not ok or type(name) ~= "string" then return nil end
+    return { name = name, quality = quality, ilvl = ilvl, req = req }
+  end)
+end
+
 local function collect()
   local okS, snap = pcall(MidasAPI.GetDepthSnapshot)
   if not okS or type(snap) ~= "table" or type(snap.items) ~= "table" then
@@ -1360,6 +1387,7 @@ local function collect()
     if okR and type(r) == "table" and type(r.items) == "table" and (r.ts or 0) > (snap.ts or 0) then rows = r end
   end
   local ratio = (tonumber(db().baitPct) or DEF.baitPct) / 100
+  local flt, missing = A.filter(), 0
   local list, rest, seen = {}, {}, 0
   for id, it in pairs(snap.items) do
     if type(id) == "number" and type(it) == "table" and type(it.levels) == "table"
@@ -1374,12 +1402,16 @@ local function collect()
         b = L.Bait(it.levels, ratio, FIND_MIN_LISTED, FIND_MIN_REF)
       end
       if (maxStack(id) or 0) > 1 then
-        if b then
+        local ref = L.LadderRef(it.levels)
+        local pass = A.passes(flt, id, it.listed, ref or (b and b.ref))
+        if pass == nil then missing = missing + 1 end
+        if not pass then
+          -- the filter keeps it out, or its data is still on the way
+        elseif b then
           b.id = id
           list[#list + 1] = b
         else
           -- no bait in the scan: worth a look all the same, the bigger its market the sooner
-          local ref = L.LadderRef(it.levels)
           if type(ref) == "number" and ref >= FIND_MIN_REF then
             rest[#rest + 1] = { id = id, weight = ref * min(it.listed or 0, 5000) }
           end
@@ -1397,7 +1429,19 @@ local function collect()
   end)
   local hints = #list
   for _, c in ipairs(rest) do list[#list + 1] = c end
-  return list, nil, (rows and rows.ts) or snap.ts, seen, hints
+  return list, nil, (rows and rows.ts) or snap.ts, seen, hints, missing
+end
+
+-- items the client had not loaded: the net is put together again in a moment
+function A.pending(missing)
+  local f = finder
+  f.cut = A.filter() ~= nil
+  if missing and missing > 0 and (f.tries or 0) < A.PEND then
+    f.tries = (f.tries or 0) + 1
+    f.again = now() + 2
+  else
+    f.again = nil
+  end
 end
 
 findStop = function(note)
@@ -1422,8 +1466,13 @@ local function findLap()
   local f = finder
   if f.fresh then            -- Midas scanned meanwhile: its prices order the net anew
     f.fresh = nil
-    local list, _, ts, seen = collect()
-    if list and #list > 0 then f.order, f.ts, f.seen = list, ts, seen or 0 end
+    local list, _, ts, seen, _, missing = collect()
+    -- a filter may leave nothing; a scan without items is no reason to stop
+    if list and (#list > 0 or A.filter()) then
+      f.order, f.ts, f.seen = list, ts, seen or 0
+      f.net = max(min(#list, FIND_CHECK), min(#list, f.net or 0))
+    end
+    A.pending(missing)
   end
   f.lap = (f.lap or 0) + 1
   if f.lap > 1 then f.net = min(#f.order, FIND_NET, f.net + FIND_GROW) end
@@ -1448,7 +1497,11 @@ local function findTick()
     f.cur = nil               -- no answer: on to the next
   end
   if f.idx >= #f.queue then
-    if #f.order == 0 then findDone(); return end
+    if f.again and t >= f.again then f.fresh = true end
+    if #f.order == 0 and not f.fresh then
+      if not f.again then findDone() end
+      return
+    end
     findLap()
     redrawFinder()
   end
@@ -1479,6 +1532,8 @@ local function findAnswer(id, rows)
   if rows then
     local ratio = (tonumber(db().baitPct) or DEF.baitPct) / 100
     b = L.Bait(rows, ratio, FIND_MIN_LISTED, FIND_MIN_REF)
+    local flt = b and A.filter()
+    if flt and not (L.FilterFind(flt, b) and A.passes(flt, id, b.listed, b.ref)) then b = nil end
   end
   local at
   for i, x in ipairs(f.found) do
@@ -1510,14 +1565,16 @@ local function findStart()
   if f.ticker then f.ticker:Cancel(); f.ticker = nil end
   f.phase, f.cur, f.note, f.found, f.queue, f.idx = "done", nil, nil, {}, {}, 0
   f.order, f.net, f.lap, f.asked, f.sentAt, f.fresh = {}, 0, 0, 0, 0, nil
+  f.tries, f.again = 0, nil
   if not ahOpen then
     f.note = "Open the auction house first."
   else
-    local list, why, ts, seen = collect()
+    local list, why, ts, seen, _, missing = collect()
     f.ts, f.seen = ts, seen or 0
+    A.pending(missing)
     if not list then
       f.note = why
-    elseif #list > 0 then
+    elseif #list > 0 or f.again then
       f.order, f.net = list, min(#list, FIND_CHECK)
       f.phase = "verify"
       f.ticker = C_Timer.NewTicker(TICK, findTick)
@@ -1525,6 +1582,37 @@ local function findStart()
     end
   end
   redrawFinder()
+end
+
+-- The filter from the tab: key and value (nil = no condition). It counts at
+-- once: finds that no longer pass go, and a running finder casts its net anew.
+function A.setFilter(key, value)
+  local d = db()
+  if key == nil then
+    d.find = nil
+  else
+    if type(d.find) ~= "table" then d.find = {} end
+    d.find[key] = value
+    if next(d.find) == nil then d.find = nil end
+  end
+  local f, flt = finder, A.filter()
+  if flt then
+    for i = #f.found, 1, -1 do
+      local b = f.found[i]
+      if not (L.FilterFind(flt, b) and A.passes(flt, b.id, b.listed, b.ref)) then table.remove(f.found, i) end
+    end
+  end
+  if f.phase == "verify" then
+    f.queue, f.idx, f.cur, f.fresh, f.tries, f.again = {}, 0, nil, true, 0, nil
+  end
+  redrawFinder()
+end
+
+-- how many of the scan's items the net would hold now: passing, all, still loading
+function A.filterCount()
+  local list, why, _, _, _, missing = collect()
+  if not list then return nil, why end
+  return #list, nil, missing or 0
 end
 
 -- ===== the item in the auction house window ==================================
@@ -2388,6 +2476,11 @@ local function buildPanel(host)
   fclose:SetPoint("TOPRIGHT", -3, -1)
   fl.close = fclose
   fclose:SetFrameLevel((fl:GetFrameLevel() or 0) + 5)
+  if kit then
+    fl.filter = mkButton(fl, "Filter", 74, 18)
+    fl.filter:SetPoint("TOPRIGHT", -26, -3)
+    fl.filter:SetScript("OnClick", function(self) if S.Page and S.Page.Filter then S.Page.Filter(self) end end)
+  end
   fl.status = mkText(fl, "small", "sub")
   fl.status:SetPoint("TOPLEFT", 10, -23)
   fl.status:SetWidth(DOCK_W - 20)
@@ -2424,6 +2517,8 @@ local function buildPanel(host)
         GameTooltip:AddLine(string.format("%d unit(s) at up to %s, %s in all", d.qty, L.Money(d.top), L.Money(d.cost)), 1, 1, 1)
         GameTooltip:AddLine("Next regular offer " .. L.Money(d.wall) .. ", market level " .. L.Money(d.ref), 1, 1, 1)
         GameTooltip:AddLine(d.listed .. " units of other sellers listed", 1, 1, 1)
+        local gain = L.FindProfit(d)
+        if gain then GameTooltip:AddLine("Sold at the next regular price: " .. (gain < 0 and "-" or "+") .. L.Money(math.abs(gain)) .. " after the 5% cut", 1, 1, 1) end
         GameTooltip:AddLine("Click: into the dock and the search  \194\183  right-click: Midas menu", 0.6, 0.6, 0.6)
         GameTooltip:Show()
       end
@@ -2451,20 +2546,29 @@ local function ageText(ts)
 end
 
 -- what the finder has to say, for the list at the dock and for the tab
-local function finderLine()
+-- (brief: for the narrow tile on the board)
+local function finderLine(brief)
   local f = finder
   local line
-  if f.phase == "verify" then
-    line = string.format("Watching %d of %d common items, round %d - %d found. The net grows with every round.",
-      f.net or 0, #(f.order or {}), max(1, f.lap or 0), #f.found)
+  local flt = A.filter()
+  local cut = f.cut or false        -- the net was put together with a filter
+  local what = cut and "filtered" or "common"
+  if f.phase == "verify" and #(f.order or {}) == 0 then
+    line = "Loading the items for the filter ..."
+  elseif f.phase == "verify" then
+    line = string.format("Watching %d of %d %s items, round %d - %d found.",
+      min(f.net or 0, #(f.order or {})), #(f.order or {}), what, max(1, f.lap or 0), #f.found)
+    if not brief then line = line .. " The net grows with every round." end
   elseif f.note then
     line = f.note
   elseif f.phase == "idle" then
     line = ""
   elseif #f.found > 0 then
-    line = string.format("%d found among %d common items, %s.", #f.found, f.seen or 0, ageText(f.ts))
+    line = string.format("%d found among %d %s items, %s.", #f.found, cut and #(f.order or {}) or f.seen or 0, what, ageText(f.ts))
+  elseif flt and cut and #(f.order or {}) == 0 then
+    line = string.format("None of the %d common items passes your filter, %s.", f.seen or 0, ageText(f.ts))
   else
-    line = string.format("No bait among %d common items, %s.", f.seen or 0, ageText(f.ts))
+    line = string.format("No bait among %d %s items, %s.", cut and #(f.order or {}) or f.seen or 0, what, ageText(f.ts))
   end
   if f.phase == "done" and not f.note and f.ts and time and time() - f.ts > 1200 then
     line = line .. " Press Midas Scan for fresh prices - the list follows."
@@ -2476,6 +2580,7 @@ redrawFinder = function()
   local fl, f = flyout, finder
   if fl then
     fl.status:SetText(finderLine())
+    if fl.filter and S.Page and S.Page.FilterFace then S.Page.FilterFace(fl.filter) end
     for i, b in ipairs(fl.rows) do
       local d = f.found[i]
       b.data = d
@@ -3491,6 +3596,10 @@ local ok, err, field = MidasAPI.RegisterModule({
         fmt = function(v) return floor(v) .. " %" end,
         get = function() return db().baitPct end,
         set = function(v) db().baitPct = max(10, min(70, floor(tonumber(v) or 40))) end },
+      { id = "findfilter", kind = "button", title = "Finder: filter", btn = "Clear",
+        desc = "The Filter button beside Start finder narrows what the finder looks at: name, item level, required level, market price, quality, kind, and what a find costs and earns. This button clears it.",
+        tags = { "filter", "level", "item level", "quality", "profit", "price", "finder", "opportunity", "search" },
+        run = function() A.setFilter() end },
       { id = "resetpos", kind = "button", title = "Dock position", btn = "Reset",
         desc = "The dock looks for a free place below the auction house window by itself. Drag it to give it a place of your own; this button gives the choice back to the dock. The play button at the minimap goes back to its first place too.",
         run = function()
@@ -3593,8 +3702,11 @@ local ok, err, field = MidasAPI.RegisterModule({
         .. "A click on a find puts the item on the dock and fills in the buy limit if the item has none yet; "
         .. "the sell limit and Start stay yours. The finder only searches - it never buys. "
         .. "After a Midas scan the net is ordered anew. "
+        .. "Filter narrows what it looks at: words of the name (-word keeps items out), item level, required level, market price, "
+        .. "units listed, quality and kind; of a find what it costs and what it earns at the next regular price after the 5% cut. "
+        .. "It works on stacking goods, as the finder does; weapons and armor are not part of it. "
         .. "The Live Snipe tab shows the same finds.",
-      tags = { "finder", "bait", "opportunity", "scammer" },
+      tags = { "finder", "bait", "opportunity", "scammer", "filter", "level", "quality", "profit" },
       go = { { "How far below the market", { setting = "baitpct" } } } },
     { id = "cmd", title = "/midas snipe", kind = "cmd", cmd = "/midas snipe",
       body = "Shows or hides the Live Snipe dock at the auction house. "
@@ -3699,6 +3811,10 @@ S.core = {
   cand = function() return cand end,
   finder = function() return finder end,
   finderLine = finderLine,
+  -- the finder's filter: as saved, how many conditions, one of them set, what passes
+  filter = function() return type(db().find) == "table" and db().find or {} end,
+  filterOn = function() local f = A.filter(); return f and f.n or 0 end,
+  setFilter = A.setFilter, filterCount = A.filterCount,
   dockShown = function() return panel ~= nil and panel:IsShown() end,
   show = function() if not (panel and panel:IsShown()) then showPanel() end end,
   stop = function(note) stop(note) end,
