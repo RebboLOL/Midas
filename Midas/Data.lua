@@ -1559,14 +1559,109 @@ end
 -- sold-out items drop out (and an old MidasDB.depth entry of the realm with it).
 local DEPTH_LEVELS = 20
 
+-- ===== Price spread by quantity (Charts > Spread) ============================
+-- How the units on offer spread over the prices, one entry per item and day:
+-- the prices up to which 25, 50, 75 and 95 % of the units with a buyout are
+-- listed. The dearest 5 % stay out: one mistyped auction is no spread.
+--   MidasDB.spread[realmKey][day] = ";<id>:<p25>,<p50 - p25>,<p75 - p50>,<p95 - p75>;..."
+-- (base 36). One string per day and market on purpose: a table entry per item
+-- and day would cost several times the memory. The last full scan of a day
+-- counts; price scans, quick scans and the neutral auction house write none.
+-- The daily rows (and the sync built on them) stay as they are.
+local SPREAD_KEEP = 90                 -- days; less when Keep history is shorter
+local SPREAD_AT = { 0.25, 0.50, 0.75, 0.95 }
+
+-- the four prices of a ladder: at(i) = price and units of level i (ascending)
+local function spreadOf(n, units, at)
+  if n < 1 or units <= 0 then return nil end
+  local out, k, cum = {}, 1, 0
+  for i = 1, n do
+    local p, q = at(i)
+    cum = cum + q
+    while SPREAD_AT[k] and cum >= SPREAD_AT[k] * units - 1e-6 do out[k] = p; k = k + 1 end
+  end
+  return out[4] and out or nil           -- a cut ladder may not reach 95 %
+end
+
+local function spreadSeg(itemID, prices, lv, units)
+  local s = spreadOf(#prices, units, function(i) return unitPrice(prices[i]), lv[prices[i]][1] end)
+  if not s then return nil end
+  return ";" .. enc36(itemID) .. ":" .. enc36(s[1]) .. "," .. enc36(s[2] - s[1]) .. ","
+    .. enc36(s[3] - s[2]) .. "," .. enc36(s[4] - s[3])
+end
+
+local spreadCache, spreadCacheN = {}, 0
+function M.SpreadDrop() spreadCache, spreadCacheN = {}, 0 end
+
+function M.StoreSpread(rk, now, segs)
+  local db = M.db
+  if type(db.spread) ~= "table" then db.spread = {} end
+  local day = M.DayOf(now)
+  if segs[1] then
+    if type(db.spread[rk]) ~= "table" then db.spread[rk] = {} end
+    db.spread[rk][day] = table.concat(segs)
+  end
+  -- every market of this file: days past the horizon go
+  local cut = day - math.min(SPREAD_KEEP, M.KeepDays())
+  for r, days in pairs(db.spread) do
+    for d in pairs(days) do
+      if type(d) ~= "number" or d <= cut then days[d] = nil end
+    end
+    if next(days) == nil then db.spread[r] = nil end
+  end
+  M.SpreadDrop()
+end
+
+-- { [day] = { p25, p50, p75, p95 } } of one item on this realm (copper), nil
+-- without any. A day whose scan came before this store existed reads the offer
+-- book, as long as that is still the newest scan. Read only, kept per item.
+function M.SpreadDays(itemID)
+  local id = tonumber(itemID)
+  if not id or not M.db then return nil end
+  local rk = M.RealmKey()
+  local ck = rk .. "\1" .. id
+  local book = bookOf(rk)
+  local bts = book and tonumber(book.ts)
+  local c = spreadCache[ck]
+  if c and c.bts == bts then return c.days end
+  local days = {}
+  local store = type(M.db.spread) == "table" and M.db.spread[rk]
+  local key = ";" .. enc36(id) .. ":"
+  for day, s in pairs(type(store) == "table" and store or {}) do
+    local _, e = s:find(key, 1, true)
+    if e then
+      local a, b, d, f = s:match("^(%w+),(%w+),(%w+),(%w+)", e + 1)
+      a, b, d, f = a and dec36(a), b and dec36(b), d and dec36(d), f and dec36(f)
+      if a and b and d and f then days[day] = { a, a + b, a + b + d, a + b + d + f } end
+    end
+  end
+  local bday = bts and M.DayOf(bts)
+  if bday and not days[bday] and not (type(store) == "table" and store[bday]) then
+    local flat, listed = M.BookFlat(id, rk)
+    local n = flat and math.floor((#flat - 1) / 3) or 0
+    if n > 0 then
+      local units = 0
+      for i = 1, n do units = units + flat[i * 3] end
+      -- a ladder of all DEPTH_LEVELS prices may be cut: measured on all units then
+      if n >= DEPTH_LEVELS then units = math.max(units, listed or 0) end
+      days[bday] = spreadOf(n, units, function(i) return flat[i * 3 - 1], flat[i * 3] end)
+    end
+  end
+  if next(days) == nil then days = nil end
+  if spreadCacheN >= 200 then spreadCache, spreadCacheN = {}, 0 end
+  spreadCache[ck] = { bts = bts, days = days }; spreadCacheN = spreadCacheN + 1
+  return days
+end
+
 function M.CommitDepth(acc, now)
   M.db.book = M.db.book or {}
-  local items, qty = {}, {}
+  local items, qty, spread = {}, {}, {}
   for itemID, a in pairs(acc) do
     if a.lv then
-      local prices, total = {}, 0
-      for p, st in pairs(a.lv) do prices[#prices + 1] = p; total = total + st[2] end
+      local prices, total, units = {}, 0, 0
+      for p, st in pairs(a.lv) do prices[#prices + 1] = p; total = total + st[2]; units = units + st[1] end
       table.sort(prices)
+      spread[#spread + 1] = spreadSeg(itemID, prices, a.lv, units)   -- over ALL prices
       local flat = { total }
       for i = 1, math.min(#prices, DEPTH_LEVELS) do
         local st = a.lv[prices[i]]
@@ -1585,6 +1680,7 @@ function M.CommitDepth(acc, now)
   local rk = M.RealmKey()
   M.db.book[rk] = { ts = now, market = M.MarketInfo(), items = items, qty = qty }
   if M.db.depth then M.db.depth[rk] = nil end
+  M.StoreSpread(rk, now, spread)
 end
 
 -- Depth of one item on the current realm: levels = { {price, qty, auctions, cum}, ... },
@@ -2024,7 +2120,8 @@ end
 -- tell them apart and both are observed prices. A synced row without a ts is the
 -- other player's import and goes like yours.
 -- Side stores keyed by item stay as they are: intraday tails (MidasDB.intra2,
--- 8 days, trimmed on the next scan), spike repairs (M.PruneCuts), live prices
+-- 8 days, trimmed on the next scan), the price spread (MidasDB.spread, 90 days,
+-- the same), spike repairs (M.PruneCuts), live prices
 -- (M.PruneLive), names, watchlist and alerts are the user's or keep their own time.
 
 -- "1,018,000"

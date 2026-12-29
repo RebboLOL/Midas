@@ -565,9 +565,11 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   window header, left of *Fair*, hides the line. The preview charts of the Watchlist and Trades tabs draw the
   same line by day; there the same tick box hides it, and Midas remembers both choices apart. Hover the underlined value
   or the *Craft tree* chip next to the name for a small preview of the tree, click to open it.
-- **Spread** – the tick box above the big chart (off by default) puts box plots behind the price line: one per day
-  on 1W, per week on 1M and longer, per month when weeks get too narrow. Stem = lowest to highest price, box = the
-  middle half, line in it = the median; hover for the numbers. With fewer than five prices only the stem shows.
+- **Spread** – the tick box above the big chart (off by default) puts one bar per day behind the price line: how
+  the units on offer spread over the prices. Thin stem = the cheapest 25% of the units, thick bar = the middle half
+  with a notch at 50%, dimmer stem = up to 95%, fading out where it leaves the chart (the dearest 5% are left out);
+  gold below Fair, violet above. Hover a day for the numbers. Midas records it with each of your full scans and
+  keeps 90 days, so it starts with the first full scan on 1.4.13.
 - **Beta switch** – crafting is in beta. **Enable crafting** next to the BETA plaque in the tab (or Settings >
   *Crafting (beta)*) turns all of it off: the tree, the Crafted price and line in Charts, the tooltip craft
   lines and the *Craft tree* links. The recipes your characters know keep being recorded meanwhile.
