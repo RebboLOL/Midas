@@ -634,11 +634,13 @@ reason. An item whose offers went to others three times in a row
 lets the rest go first for a round. While the button has nothing to buy or post, a press on it asks
 the auction house right away.
 
-For the way to the mailbox and back there is a **play button at the minimap** (Settings > Live Snipe, off by default).
-It stands there while the auction house is closed, in cities where you have opened the auction house before, and turns
-green next to an auctioneer. One click then opens the auction house and the Live Snipe tab and starts the snipes that
-ran when you left (or every terminal), in full screen if you used the Full screen button last. It hides in combat. With
-the game's Interact Key option off, target the auctioneer first. Shift-drag moves it around the map.
+To start with one click there is a **play button at the minimap** (Settings > Live Snipe, off by default). It stands
+there as long as no snipe runs. With the auction house open, a click starts your snipes and turns to the Live Snipe
+tab. While it is closed, for the way to the mailbox and back, the button stands in cities where you have opened the
+auction house before and turns green next to an auctioneer. One click then opens the auction house and the Live
+Snipe tab and starts the snipes that ran when you left (or every terminal), in full screen if you used the Full
+screen button last. It hides in combat then. With the game's Interact Key option off, target the auctioneer first.
+Shift-drag moves it around the map.
 
 The **Opportunity Finder** on the dock looks through your newest scan for bait – a few units of a
 common item offered far below its market level – checks the best candidates at the auction house and
