@@ -2,6 +2,7 @@
 
 ## 1.4.13 – 2026-12-29
 - **Live Snipe: the play button stays until a snipe runs.** With the auction house open, one click on the arrow at the minimap starts your snipes and turns to the Live Snipe tab, whatever tab of Midas you are on.
+- **Fixed: disenchant values of low-level weapons.** Uncommon weapons of item level 21-30 counted Astral Essence, but outside TBC they give Greater Magic Essence, so their value was far too high in the tooltip, in Crafting and in Disenchant deals. On Classic Era and WoW Forever, gear above item level 65 no longer lists materials from Outland.
 
 ## 1.4.12 – 2026-12-28
 - **Crafting: craft right from the tab.** Contributed by Scubakay.
