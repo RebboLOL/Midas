@@ -701,13 +701,17 @@ end
 -- Results are server loot and not in the client tables: this is the known
 -- table of the game mechanic, odds approximate (community-measured).
 -- quality -> { minIlvl, maxIlvl, { { itemID, chance, min, max }, ... } }
--- Uncommon weapons swap the dust and essence odds.
+-- Uncommon weapons swap the dust and essence odds. `weapon` = the essence they
+-- give instead of the armor's: on Classic Era and WoW Forever weapons of item
+-- level 21-30 still yield Greater Magic, Astral is theirs only from TBC on.
+local TBC = (M.CLIENT_FLAVOR == "tbc")
+local LOW_ESS = (not TBC) and 10939 or nil
 local DE = {
   [2] = {
     { 5, 15,   { { 10940, .80, 1, 2 }, { 10938, .20, 1, 2 } } },
     { 16, 20,  { { 10940, .75, 2, 3 }, { 10939, .20, 1, 2 }, { 10978, .05, 1, 1 } } },
-    { 21, 25,  { { 10940, .75, 4, 6 }, { 10998, .15, 1, 2 }, { 10978, .10, 1, 1 } } },
-    { 26, 30,  { { 11083, .75, 1, 2 }, { 11082, .20, 1, 2 }, { 11084, .05, 1, 1 } } },
+    { 21, 25,  { { 10940, .75, 4, 6 }, { 10998, .15, 1, 2 }, { 10978, .10, 1, 1 } }, weapon = LOW_ESS },
+    { 26, 30,  { { 11083, .75, 1, 2 }, { 11082, .20, 1, 2 }, { 11084, .05, 1, 1 } }, weapon = LOW_ESS },
     { 31, 35,  { { 11083, .75, 2, 5 }, { 11134, .20, 1, 2 }, { 11138, .05, 1, 1 } } },
     { 36, 40,  { { 11137, .75, 1, 2 }, { 11135, .20, 1, 2 }, { 11139, .05, 1, 1 } } },
     { 41, 45,  { { 11137, .75, 2, 5 }, { 11174, .20, 1, 2 }, { 11177, .05, 1, 1 } } },
@@ -740,6 +744,15 @@ local DE = {
     { 95, 164, { { 22450, 1, 1, 2 } } },
   },
 }
+-- Outland materials exist on TBC only: elsewhere the last classic band goes on
+if not TBC then
+  for q, last in pairs({ [2] = 61, [3] = 56 }) do
+    for i = #DE[q], 1, -1 do
+      if DE[q][i][1] > last then table.remove(DE[q], i) end
+    end
+    DE[q][#DE[q]][2] = 99
+  end
+end
 M.DE_TABLE = DE
 
 local function deBand(quality, ilvl)
@@ -779,9 +792,10 @@ function M.DisenchantValue(id)
   for i, r in ipairs(band[3]) do
     local chance = r[2]
     if swap and i <= 2 then chance = band[3][3 - i][2] end
+    local mat = (swap and i == 2 and band.weapon) or r[1]
     local avg = (r[3] + r[4]) / 2
-    local now, fair = M.UnitPrice(r[1])
-    res.results[#res.results + 1] = { id = r[1], chance = chance, lo = r[3], hi = r[4], now = now, fair = fair }
+    local now, fair = M.UnitPrice(mat)
+    res.results[#res.results + 1] = { id = mat, chance = chance, lo = r[3], hi = r[4], now = now, fair = fair }
     if now and fair then
       res.now = res.now + chance * avg * now
       res.fair = res.fair + chance * avg * fair
@@ -816,6 +830,11 @@ function M.DisenchantSources(id)
       for i, r in ipairs(b[3]) do
         if r[1] == id then
           out[#out + 1] = { quality = q, lo = b[1], hi = b[2], chance = r[2], min = r[3], max = r[4], slot = i }
+        end
+        -- an essence only the weapons of this band give, at their odds
+        if i == 2 and b.weapon == id then
+          out[#out + 1] = { quality = q, lo = b[1], hi = b[2], chance = b[3][1][2], min = r[3], max = r[4], slot = i,
+            weapon = true }
         end
       end
     end

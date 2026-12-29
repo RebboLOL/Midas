@@ -6,6 +6,7 @@
   - **Scan: prices per suffix without Auctionator.** The full scan now stores the last price of every variant, so you find it in Charts and can put it on the watchlist or set a price alert; keep the auction house open until the chat says the suffix prices are stored.
   - **History for the variants you follow.** A variant on the watchlist or with a price alert collects a price for every day you scan.
 - **Live Snipe: the play button stays until a snipe runs.** With the auction house open, one click on the arrow at the minimap starts your snipes and turns to the Live Snipe tab, whatever tab of Midas you are on.
+- **Fixed: disenchant values of low-level weapons.** Uncommon weapons of item level 21-30 counted Astral Essence, but outside TBC they give Greater Magic Essence, so their value was far too high in the tooltip, in Crafting and in Disenchant deals. On Classic Era and WoW Forever, gear above item level 65 no longer lists materials from Outland.
 
 ## 1.4.12 – 2026-12-28
 - **Crafting: craft right from the tab.** Contributed by Scubakay.
