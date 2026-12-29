@@ -1,6 +1,7 @@
 # Midas – Changelog
 
-## 1.4.13 – 2026-12-28
+## 1.4.13 – 2026-12-29
+- **Live Snipe: the play button stays until a snipe runs.** With the auction house open, one click on the arrow at the minimap starts your snipes and turns to the Live Snipe tab, whatever tab of Midas you are on.
 
 ## 1.4.12 – 2026-12-28
 - **Crafting: craft right from the tab.** Contributed by Scubakay.
