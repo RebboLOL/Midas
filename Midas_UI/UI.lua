@@ -2973,9 +2973,13 @@ local NEU_COLS = {
 }
 
 -- Today's recommendation from the latest price vs Fair (Top-Picks logic).
-local function todaySignal(m)
+local function todaySignal(m, key)
   if not m or not m.delta then return nil end
-  if M.NotListed and M.NotListed(m) then return "NOT LISTED", C.muted end
+  if M.NotListed and M.NotListed(m) then
+    -- the newest scan did not read this item's suffixes (Variants.lua)
+    if M.VariantUnread and M.VariantUnread(key) then return "LAST PRICE", C.muted end
+    return "NOT LISTED", C.muted
+  end
   if m.delta <= -M.C.PICK_DELTA then return "BUY", C.green
   elseif m.delta >= M.C.PICK_DELTA then return "SELL", C.red end
   return "NEUTRAL", C.sub
@@ -4064,7 +4068,7 @@ local function CreateRankTab(panel, opts)
         end
         if neu then st.FillNeutral(btn.fs, m, neu(e.key)) else
         btn.fs[2]:SetText(M.ItemCategory(e.key)); colorize(btn.fs[2], C.sub)
-        local sig, srgb = todaySignal(m)
+        local sig, srgb = todaySignal(m, e.key)
         btn.fs[3]:SetText(sig or "\226\128\147"); colorize(btn.fs[3], srgb or C.muted)
         if m and m.fair then
           btn.fs[4]:SetText(M.MoneyPlain(m.cur))
@@ -8445,7 +8449,11 @@ function M.RefreshCharts()
       else word, col = "NEUTRAL", SUBC end
       local sig = col .. word .. string.format("  %+.0f%%|r " .. MUT .. "vs Fair|r", m.delta * 100)
       if gone then
-        sig = col .. word .. "|r" .. MUT .. "   in the newest scan  \194\183  last seen " .. M.DayLabel(M.SeenDay(m)) .. "|r"
+        if M.VariantUnread and M.VariantUnread(key) then
+          sig = MUT .. "LAST PRICE  \194\183  last seen " .. M.DayLabel(M.SeenDay(m)) .. "|r"
+        else
+          sig = col .. word .. "|r" .. MUT .. "   in the newest scan  \194\183  last seen " .. M.DayLabel(M.SeenDay(m)) .. "|r"
+        end
       elseif m.odds then
         sig = sig .. MUT .. string.format("    \194\183    ~%.0f%% odds at this price", m.odds * 100) .. "|r"
       end

@@ -59,6 +59,12 @@ snapshot scan, commodities included):
   the AH window (and every price Auctionator records, if installed) updates the item's current price,
   tooltip and alerts right away. The history and the community sync stay scan-based, and the next full
   scan replaces these prices. Weapons and armor wait for the next scan (random suffixes).
+- **Weapons and armor with a random suffix** ("of the Eagle") get a price per variant from every full
+  scan. The game loads these items after the scan, so keep the auction house open until the chat says
+  *Suffix prices stored*. Midas keeps the last price of each variant, and a daily history for those on
+  your watchlist or with a price alert (history imported from Auctionator stays). The price of the item
+  without a suffix is the cheapest auction of any variant and reads *(any suffix)*. A price scan has no
+  suffixes: the variants keep their last price until the next full scan.
 - **Already scanning with Auctionator or aux?** Midas imports their price history
   automatically at login (up to 21 days from Auctionator) – a fresh install starts with
   populated tabs, and their scans keep flowing in. Your own scans always stay authoritative;

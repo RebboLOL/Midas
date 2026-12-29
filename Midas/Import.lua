@@ -17,6 +17,8 @@ local ADDON, M = ...
 -- Adding a future source (e.g. TSM once it has local data again) means
 -- implementing exactly these five members -- driver, merge, fingerprint store,
 -- chat line and Sync-tab status are shared.
+-- Optional: Seen(handle) -> { [itemKey] = price seen last } of gear with a suffix,
+-- the prices Rows hands over as the third value (M.ImportMarkSeen).
 local sources = {}
 function M.RegisterImportSource(def) sources[#sources + 1] = def end
 
@@ -28,6 +30,17 @@ function M.RegisterImportSource(def) sources[#sources + 1] = def end
 -- epoch, same "<Realm> <Faction>" key). Daily minimum = l[day] or h[day].
 -- m has no timestamp: it becomes the cur of the newest day for gear with a
 -- random suffix only (see Rows), in rows without a ts, which never enter the sync.
+local function lastAuctionatorScan()
+  local sv, t = AUCTIONATOR_SAVEDVARS, 0
+  if type(sv) == "table" then
+    for _, k in ipairs({ "TimeOfLastGetAllScan", "TimeOfLastReplicateScan", "TimeOfLastBrowseScan" }) do
+      local v = tonumber(sv[k])
+      if v and v > t then t = v end
+    end
+  end
+  return t
+end
+
 M.RegisterImportSource({
   name = "Auctionator",
   Available = function()
@@ -39,6 +52,16 @@ M.RegisterImportSource({
     local rt = AUCTIONATOR_PRICE_DATABASE[st.CurrentRealm]
     if type(rt) ~= "table" then return nil end   -- still a CBOR string -> retry
     return rt
+  end,
+  Seen = function(rt)
+    local out = {}
+    for k, v in pairs(rt) do
+      if type(k) == "string" and k:byte(1) == 103 and k:byte(2) == 114 and type(v) == "table" and type(v.m) == "number" then
+        local key = M.GearKey(k)
+        if not out[key] or v.m < out[key] then out[key] = v.m end
+      end
+    end
+    return out
   end,
   Fingerprint = function(rt)
     -- catches: any Auctionator scan (timestamp: GetAll on the classic AH,
@@ -54,14 +77,7 @@ M.RegisterImportSource({
         seen = seen + v.m
       end
     end
-    local sv = AUCTIONATOR_SAVEDVARS
-    local t = 0
-    if type(sv) == "table" then
-      for _, k in ipairs({ "TimeOfLastGetAllScan", "TimeOfLastReplicateScan", "TimeOfLastBrowseScan" }) do
-        local v = tonumber(sv[k])
-        if v and v > t then t = v end
-      end
-    end
+    local t = lastAuctionatorScan()
     return n .. ":" .. t .. ":" .. M.GetScanDay() .. (seen > 0 and (":" .. seen) or "")
   end,
   Keys = function(rt)
@@ -185,6 +201,25 @@ M.RegisterImportSource({
   end,
 })
 
+-- Auctionator keeps no time with the price it saw last. Its scan clock is no
+-- proof either: it runs for every realm, and a scan that no longer finds the
+-- variant leaves the old price. So when Midas stores variants of its own
+-- (Variants.lua) it notes what the source held at that moment; a price that
+-- differs from the note later on was seen after the own scan, and only such a
+-- one replaces the own price. After a /reload the note is gone and the own
+-- price stays.
+local seenAt = {}      -- source name -> { rk, map }
+function M.ImportMarkSeen()
+  seenAt = {}
+  for _, src in ipairs(sources) do
+    local ok, map = pcall(function()
+      local h = src.Seen and src.Available() and src.Ready()
+      return h and src.Seen(h)
+    end)
+    if ok and type(map) == "table" then seenAt[src.name] = { rk = M.RealmKey(), map = map } end
+  end
+end
+
 -- ===== merge + coroutine driver =============================================
 -- Mirrors the analysis pipeline's frame pump (Logic.lua EnsureAnalysis): one
 -- resume per frame, IMPORT_CHUNK items per resume. 8.8k items x <=22 day-rows
@@ -246,7 +281,13 @@ local function runImport(src, handle, fp, force)
             if type(day) == "number" and day > newest then newest = day end
           else
             local ch = false
-            if lq[1] < rec.low then rec.low = lq[1]; ch = true end
+            -- a day the source knows as well is history to keep (Variants.lua)
+            rec.v = nil
+            if lq[1] < rec.low then
+              -- Midas' own price of a variant without cur: the newest one stays
+              if rec.ts and not rec.cur then rec.cur = rec.low end
+              rec.low = lq[1]; ch = true
+            end
             if lq[2] > (rec.qty or 0) then rec.qty = lq[2]; ch = true end
             if ch then rows = rows + 1; touched = true end
           end
@@ -257,16 +298,20 @@ local function runImport(src, handle, fp, force)
     end
     if i % CHUNK == 0 then coroutine.yield() end
   end
-  -- a scanned row keeps its own price
+  -- a scanned row keeps its own price, unless the source saw another one since
   local walked = 0
+  local note = seenAt[src.name]
+  if note and note.rk ~= M.RealmKey() then note = nil end
   for itemKey, l in pairs(last) do
     local ch = false
     walked = walked + 1
     if walked % CHUNK == 0 then coroutine.yield() end
     for day, cur in pairs(l) do
       local rec = store[itemKey] and store[itemKey][day]
-      if rec and not rec.ts and rec.cur ~= cur then
+      local newer = note and rec and rec.ts and note.map[itemKey] ~= cur and day == M.GetScanDay()
+      if rec and (newer or not rec.ts) and (rec.cur or (rec.ts and rec.low)) ~= cur then
         rec.cur = cur; ch = true
+        if newer then rec.ts = time(); note.map[itemKey] = cur end
         if not (counted[itemKey] and counted[itemKey][day]) then rows = rows + 1 end
       end
     end

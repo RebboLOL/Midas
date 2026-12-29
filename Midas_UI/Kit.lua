@@ -56,6 +56,7 @@ local function ShowItemTip(key, full)
   if not id or not M.frame then GameTooltip:Hide(); return end
   GameTooltip:SetOwner(M.frame, "ANCHOR_NONE")
   M.tipFull = full and true or nil
+  M.tipItemKey = key      -- a gear row knows its variant (Tooltip.lua)
   GameTooltip:ClearAllPoints()
   if (M.frame:GetRight() or 0) + 300 > GetScreenWidth() then
     GameTooltip:SetPoint("TOPRIGHT", M.frame, "TOPLEFT", -6, -2)
@@ -75,7 +76,7 @@ local function ShowItemTip(key, full)
   GameTooltip:Show()
 end
 M.ShowItemTip = ShowItemTip
-local function HideTip() M.tipFull = nil; GameTooltip:Hide() end
+local function HideTip() M.tipFull, M.tipItemKey = nil, nil; GameTooltip:Hide() end
 M.HideTip = HideTip
 
 -- Right-click on an item row: the item menu with every page Midas has for it
@@ -260,7 +261,10 @@ function M.FillChartCard(obj, key)
   local drgb = C[M.DeltaColor and M.DeltaColor(delta) or "sub"] or C.sub
   local vsTxt = string.format("%+.0f%%", delta * 100)
   if m.odds then vsTxt = string.format("%+.0f%%  \194\183  ~%.0f%% odds", delta * 100, m.odds * 100) end
-  if gone then vsTxt, drgb = "not listed in the newest scan", C.muted end
+  if gone then
+    vsTxt, drgb = "not listed in the newest scan", C.muted
+    if M.VariantUnread and M.VariantUnread(key) then vsTxt = "suffixes not in the newest scan" end
+  end
   setStat(obj, 3, "vs fair", vsTxt, drgb)
   setStat(obj, 4, "Sells", sells)
   setStat(obj, 5, "Quick-sell", M.MoneyPlain(m.quick))
