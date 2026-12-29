@@ -1876,16 +1876,18 @@ local function fillColPop()
   pop:SetHeight(22 + #TOP_COLS * 20 + 6 + max(28, ceil(hh)) + 8)
 end
 
--- the list in the chosen order; "Known recipes" filters the sorted list (the
--- full list keeps its order cached, the filter is a quick pass)
+-- Filter after sorting so the cached ranking stays intact.
 local function topList(known, sk)
   local list = sortedTop(M.TopCrafts(ct.prof, nil, false), sk)
-  if not known then return list end
-  local set, f = M.CraftKnownItems() or {}, {}
+  if not known and not ct.query then return list end
+  local set = known and (M.CraftKnownItems() or {})
+  local filtered = {}
   for _, e in ipairs(list) do
-    if set[e.id] then f[#f + 1] = e end
+    if (not known or set[e.id]) and (not ct.query or M.TextMatch(nameOf(e.id):lower(), ct.query)) then
+      filtered[#filtered + 1] = e
+    end
   end
-  return f
+  return filtered
 end
 
 local function collectRows(node, rows, enabled)
@@ -1930,7 +1932,9 @@ local function drawTop()
     end
   end
   if #list == 0 then
-    if not known then
+    if ct.query then
+      ct.topEmpty:SetText("No crafts match your filters.")
+    elseif not known then
       ct.topEmpty:SetText("No craft with market data yet - scan the AH to price materials and products.")
     elseif M.CraftKnownHere and M.CraftKnownHere() then   -- a profession window here was read (enchants count too)
       ct.topEmpty:SetText("None of the recipes your characters here know has market data yet.")
@@ -1960,72 +1964,6 @@ local function candidates()
   end
   ct.cand = out
   return out
-end
-
--- warm the client item cache in small chunks, so names are searchable
-local function warm()
-  if ct.warmed then return end
-  ct.warmed = true
-  local list, i = candidates(), 1
-  local function step()
-    local stop = min(#list, i + 59)
-    for k = i, stop do
-      if not M.GetItemInfo(list[k]) and C_Item and C_Item.RequestLoadItemDataByID then
-        C_Item.RequestLoadItemDataByID(list[k])
-      end
-    end
-    i = stop + 1
-    if i <= #list then C_Timer.After(0.2, step) end
-  end
-  step()
-end
-
-local function fillResults()
-  local q = (ct.query or ""):lower()
-  for _, r in ipairs(ct.resRows) do r:Hide() end
-  if #q < 2 or not M.CraftingOn() then ct.results:Hide(); return end
-  local Rx, hits = M.Recipes(), {}
-  for _, id in ipairs(candidates()) do
-    local nm = nameOf(id)
-    if M.TextMatch(nm:lower(), q) then hits[#hits + 1] = { id = id, nm = nm, craft = Rx.byItem[id] ~= nil } end
-  end
-  table.sort(hits, function(a, b)
-    if a.craft ~= b.craft then return a.craft end
-    return a.nm < b.nm
-  end)
-  ct.firstHit = hits[1] and hits[1].id
-  local n = min(#hits, 12)
-  for i = 1, n do
-    local r = ct.resRows[i]
-    if not r then
-      r = CreateFrame("Button", nil, ct.results)
-      r:SetHeight(20)
-      r.ic = r:CreateTexture(nil, "ARTWORK"); r.ic:SetSize(16, 16); r.ic:SetPoint("LEFT", 4, 0)
-      r.l = T.Text(r, T.SIZE.small, "text", T.FONT_MED); r.l:SetPoint("LEFT", r.ic, "RIGHT", 6, 0)
-      r.l:SetWidth(190); r.l:SetJustifyH("LEFT")
-      r.t = T.Text(r, T.SIZE.tiny, "muted", T.FONT_SEMI); r.t:SetPoint("RIGHT", -6, 0)
-      local hl = r:CreateTexture(nil, "BACKGROUND"); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.06); hl:Hide()
-      r:SetScript("OnEnter", function() hl:Show() end)
-      r:SetScript("OnLeave", function() hl:Hide() end)
-      r:SetScript("OnClick", function(self)
-        ct.results:Hide()
-        ct.search.edit:ClearFocus()
-        setItem(self.id)
-      end)
-      ct.resRows[i] = r
-    end
-    r:ClearAllPoints()
-    r:SetPoint("TOPLEFT", ct.results, "TOPLEFT", 2, -2 - (i - 1) * 20)
-    r:SetPoint("RIGHT", ct.results, "RIGHT", -2, 0)
-    r.id = hits[i].id
-    r.ic:SetTexture(iconOf(r.id))
-    r.l:SetText(hits[i].nm); r.l:SetTextColor(qcolor(r.id))
-    r.t:SetText(hits[i].craft and "CRAFT" or "MAT")
-    r:Show()
-  end
-  ct.results:SetHeight(4 + max(1, n) * 20)
-  ct.noHit:SetShown(n == 0)
-  ct.results:Show()
 end
 
 -- ===== Profession filter popup ==============================================
@@ -3174,20 +3112,20 @@ end
 -- ===== Build / refresh ======================================================
 function M.BuildCrafting(panel)
   ct.panel = panel
-  ct.cards, ct.lines, ct.sideRows, ct.sideHeads, ct.topRows, ct.resRows, ct.popRows = {}, {}, {}, {}, {}, {}, {}
+  ct.cards, ct.lines, ct.sideRows, ct.sideHeads, ct.topRows, ct.popRows = {}, {}, {}, {}, {}, {}
 
-  ct.search = T.Input(panel, 240, 22, "Search item or material...", function(txt)
-    ct.query = txt
-    fillResults()
+  local function showTop()
+    if ct.id then ct.hist[#ct.hist + 1] = ct.id end
+    ct.id = nil
+    M.RefreshCrafting()
+  end
+
+  ct.search = T.Input(panel, 240, 22, "Filter top crafts...", function(txt)
+    ct.query = txt:find("%S") and txt:lower() or nil
+    ct.topOff = 0
+    showTop()
   end)
   ct.search:SetPoint("TOPLEFT", 0, -2)
-  ct.search.edit:HookScript("OnEnterPressed", function(self)
-    if ct.firstHit then ct.results:Hide(); self:ClearFocus(); setItem(ct.firstHit) end
-  end)
-  ct.search.edit:HookScript("OnEditFocusGained", function() warm(); fillResults() end)
-  ct.search.edit:HookScript("OnEditFocusLost", function()
-    C_Timer.After(0.2, function() if ct.results then ct.results:Hide() end end)
-  end)
 
   local back = T.Button(panel, "\226\128\185", 26, 22)
   back:SetPoint("LEFT", ct.search, "RIGHT", 8, 0)
@@ -3215,11 +3153,7 @@ function M.BuildCrafting(panel)
 
   local top = T.Button(panel, "Top crafts", 96, 22)
   top:SetPoint("LEFT", fwd, "RIGHT", 10, 0)
-  top:SetScript("OnClick", function()
-    if ct.id then ct.hist[#ct.hist + 1] = ct.id end
-    ct.id = nil
-    M.RefreshCrafting()
-  end)
+  top:SetScript("OnClick", showTop)
   local prof = T.Button(panel, "All professions", 130, 22)
   prof:SetPoint("LEFT", top, "RIGHT", 6, 0)
   prof:SetScript("OnClick", profPop)
@@ -3313,12 +3247,6 @@ function M.BuildCrafting(panel)
       "Off: materials are always bought, so the cost is what the direct ingredients cost on the AH or at a vendor." })
   end
 
-  -- search results + profession list float above the views
-  ct.results = T.Surface(panel, "bg1", "borderlt")
-  ct.results:SetPoint("TOPLEFT", ct.search, "BOTTOMLEFT", 0, -2)
-  ct.results:SetWidth(300); ct.results:SetFrameStrata("DIALOG"); ct.results:Hide()
-  ct.noHit = T.Text(ct.results, T.SIZE.small, "muted"); ct.noHit:SetPoint("LEFT", 8, 0)
-  ct.noHit:SetText("no recipe item or material matches")
   ct.pop = T.Surface(panel, "bg1", "borderlt")
   ct.pop:SetPoint("TOPLEFT", prof, "BOTTOMLEFT", 0, -2)
   ct.pop:SetWidth(200); ct.pop:SetFrameStrata("DIALOG"); ct.pop:Hide()
@@ -3594,14 +3522,12 @@ function M.BuildCrafting(panel)
     pending = true
     C_Timer.After(0.4, function()
       pending = nil
-      if ct.results and ct.results:IsShown() then fillResults() end
       M.RefreshCrafting()
     end)
   end)
 end
 
 function M.HideCraftPopups()
-  if ct.results then ct.results:Hide() end
   if ct.pop then ct.pop:Hide() end
   if ct.colPop then ct.colPop:Hide() end
   if ct.peek then ct.peek:Hide() end
