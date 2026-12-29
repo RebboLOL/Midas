@@ -2965,12 +2965,26 @@ local COL_HELP = {
 -- neutral auction house, next to what the item costs at yours.
 local NEU_COLS = {
   category = { "Your AH", "Your auction house", "The last price seen at your faction's auction house, to compare with the neutral one." },
-  today    = { "Seen", "Last seen", "When you last saw the item at a neutral auction house." },
+  today    = { "vs yours", "Neutral price vs your auction house", "How far the neutral price is from the price at your own auction house. Click to sort: where the neutral one is priciest first, click again for where it is cheapest.\n\n|cff5BD178Green|r = cheaper there, and selling it at home still pays after the 5% cut.\n|cffF0635ARed|r = pricier there, and selling it there still pays after the 15% cut.\nGrey = the cut eats the gap, or your newest scan at home did not find the item." },
   cur      = { "Neutral", "Neutral price", "The cheapest price of your newest scan at a neutral auction house (Booty Bay, Gadgetzan, Everlook)." },
   delta    = { "vs Fair", "Neutral price vs Fair", "The neutral price against the item's Fair price at your auction house.\n\n|cff5BD178Below (green)|r = cheaper there than it is worth at home, a buy.\n|cffF0635AAbove (red)|r = pricier there, a place to sell (the neutral cut is 15%, not 5%)." },
-  avgQty   = { "Qty", "Quantity", "Units listed at the neutral auction house on the day you last saw it." },
-  days     = { "Days", "Days of data", "On how many of the last 60 days you scanned the item at a neutral auction house." },
+  avgQty   = { "Seen", "Last seen", "When you last saw the item at a neutral auction house." },
+  days     = { "Qty", "Quantity", "Units listed at the neutral auction house on the day you last saw it." },
 }
+
+-- The gap between the two auction houses: neutral price / price at home - 1
+-- (nil without both), and the color of the side it pays on after the cut there
+-- (5% at home, 15% at a neutral one); "sub" = it pays on neither, "muted" = the
+-- newest scan at home did not find the item, its price there is an old one.
+local function neutralGap(m, n)
+  local home = m and m.cur
+  if not n or not home or home <= 0 then return nil end
+  local col = "sub"
+  if M.NotListed and M.NotListed(m) then col = "muted"
+  elseif n.cur < home * 0.95 then col = "green"
+  elseif n.cur * 0.85 > home then col = "red" end
+  return n.cur / home - 1, col
+end
 
 -- Today's recommendation from the latest price vs Fair (Top-Picks logic).
 local function todaySignal(m, key)
@@ -3000,10 +3014,10 @@ local function rankSortVal(e, fld, neu)
     if fld == "category" then return e.m and e.m.cur end
     local n = neu(e.key)
     if not n then return nil end
-    if fld == "today" then return n.ts
+    if fld == "today" then return (neutralGap(e.m, n))
     elseif fld == "cur" then return n.cur
-    elseif fld == "avgQty" then return n.qty
-    elseif fld == "days" then return n.days end
+    elseif fld == "avgQty" then return n.ts
+    elseif fld == "days" then return n.qty end
     local fair = e.m and e.m.fair
     return (fair and fair > 0) and (n.cur / fair - 1) or nil
   end
@@ -3099,8 +3113,8 @@ local function CreateRankTab(panel, opts)
     if neuGen ~= gen then neuGen, neuBy = gen, {} end
     local n = neuBy[key]
     if n == nil then
-      local cur, ts, qty, _, days = M.NeutralPrice(key)
-      n = cur and { cur = cur, ts = ts, qty = qty, days = days } or false
+      local cur, ts, qty = M.NeutralPrice(key)
+      n = cur and { cur = cur, ts = ts, qty = qty } or false
       neuBy[key] = n
     end
     return n
@@ -3209,7 +3223,8 @@ local function CreateRankTab(panel, opts)
       st.neuToggle = nb
       if T.HelpTip then
         T.HelpTip(nb, "Neutral AH", {
-          "Shows the prices of the neutral auction houses (Booty Bay, Gadgetzan, Everlook) instead of your own: last neutral price, when you saw it, and how it compares with Fair and with the price at home.",
+          "Shows the prices of the neutral auction houses (Booty Bay, Gadgetzan, Everlook) instead of your own: last neutral price, when you saw it, and how it compares with the price at home and with Fair.",
+          "Click the \"vs yours\" header to put the largest gaps between the two auction houses on top.",
           "They come from your own scans there: open a neutral auction house and scan. \"Browse all items\" then lists everything you saw." })
       end
     end
@@ -3789,13 +3804,14 @@ local function CreateRankTab(panel, opts)
     local fair = m and m.fair
     local function put(i, txt, col) fs[i]:SetText(txt or "\226\128\147"); colorize(fs[i], txt and col or C.muted) end
     put(2, m and m.cur and M.MoneyPlain(m.cur) or nil, C.sub)
-    put(3, n and M.NeutralAge(n.ts) or nil, C.sub)
+    local gap, gcol = neutralGap(m, n)
+    put(3, gap and string.format("%+.0f%%", gap * 100) or nil, C[gcol or "sub"] or C.sub)
     put(4, n and M.MoneyPlain(n.cur) or nil, C.neutral)
     put(5, fair and M.MoneyPlain(fair) or nil, C.sub)
     local d = (n and fair and fair > 0) and (n.cur / fair - 1) or nil
     put(6, d and string.format("%+.0f%%", d * 100) or nil, d and C[M.DeltaColor and M.DeltaColor(d) or "sub"] or C.sub)
-    put(7, n and tostring(math.floor((n.qty or 0) + 0.5)) or nil, C.sub)
-    put(8, n and tostring(n.days) or nil, C.sub)
+    put(7, n and M.NeutralAge(n.ts) or nil, C.sub)
+    put(8, n and tostring(math.floor((n.qty or 0) + 0.5)) or nil, C.sub)
     put(9, fair and m.score and string.format("%.2f", m.score) or nil, C.accent)
   end
 
