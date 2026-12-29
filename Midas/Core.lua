@@ -1475,6 +1475,13 @@ function M.MergeRealm(old)
     end
     db.realms[oldKey] = nil
   end
+  -- price spread per day (Data.lua M.StoreSpread): fill missing days
+  if type(db.spread) == "table" and type(db.spread[oldKey]) == "table" then
+    local dst = db.spread[new]; if type(dst) ~= "table" then dst = {}; db.spread[new] = dst end
+    for day, s in pairs(db.spread[oldKey]) do if dst[day] == nil then dst[day] = s end end
+    db.spread[oldKey] = nil
+    if M.SpreadDrop then M.SpreadDrop() end
+  end
   -- trade log: retag (the Trades UI filters on e.realm)
   if db.trade and db.trade.log then
     for _, e in ipairs(db.trade.log) do

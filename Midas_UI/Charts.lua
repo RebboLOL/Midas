@@ -604,7 +604,7 @@ local READ_STYLE = {
   tbuyn = { dot = "neutral", txt = "green", bg = 0.58 },   -- the same at a neutral AH
   tselln = { dot = "neutral", txt = "red",  bg = 0.58 },
   hprice = { dot = "text",  txt = "text",   bg = 0.58 },   -- holding chart: market price
-  spread = { dot = "sub",   txt = "text",   bg = 0.58 },   -- the box of that day / week / month
+  spread = { dot = "sub",   txt = "text",   bg = 0.58 },   -- the spread bar of that day
 }
 
 local function getReadout(canvas, i)
@@ -628,7 +628,96 @@ local function getReadout(canvas, i)
   return m
 end
 
+-- The hover of a day with a spread bar: one table in the order of the chart -
+-- dearest price on top, the lowest at the bottom, then Fair, Crafted, Qty and
+-- the rest. false when the chart is too low for it (the single boxes then).
+local TAB_ROW = 13
+local function SpreadTable(canvas, best, hi, lo)
+  local sp, price
+  for _, r in ipairs(best.reads or {}) do
+    if r.kind == "spread" and r.q then sp = r elseif r.kind == "price" then price = r end
+  end
+  if not (sp and price and price.val) then return false end
+  local rows = {}
+  local function add(k, v, col) rows[#rows + 1] = { k = k, v = v, col = col } end
+  local function upTo(name, p) add(name, M.MoneyPlain(p) .. ((sp.top and p > sp.top) and "  \194\183  off scale" or ""), "text") end
+  upTo("95% of units up to", sp.q[4]); upTo("75%", sp.q[3]); upTo("50%", sp.q[2]); upTo("25%", sp.q[1])
+  add(price.plain and "Price" or "Lowest", price.val, "teal")
+  local lines = #rows
+  for _, r in ipairs(best.reads) do
+    if r ~= sp and r ~= price then
+      -- "Fair  1g 20s", "Bought x5  \194\183  1g": name, two spaces, value
+      local k, v = (r.l1 or ""):match("^(.-)  (.+)$")
+      if v then v = v:gsub("^\194\183  ", "") end
+      add(k or r.l1 or "", v or "", (READ_STYLE[r.kind] or READ_STYLE.qty).txt)
+      if r.l2 and r.l2 ~= "" then add(r.l2, "", "sub") end
+    end
+  end
+  if price.l2 and price.l2 ~= "" then add(price.l2, "", "sub") end
+  local h = 24 + #rows * TAB_ROW + 5 + 5
+  if h > hi - lo then return false end
+
+  local b = canvas._stab
+  if not b then
+    b = CreateFrame("Frame", nil, canvas, "BackdropTemplate")
+    b:SetFrameLevel(canvas:GetFrameLevel() + 20)
+    b:SetBackdrop({ bgFile = WHITE, edgeFile = WHITE, tile = false, edgeSize = 1,
+      insets = { left = 1, right = 1, top = 1, bottom = 1 } })
+    b.rule = b:CreateTexture(nil, "ARTWORK"); b.rule:SetTexture(WHITE); b.rule:SetHeight(1)
+    b.rows = {}
+    canvas._stab = b
+  end
+  local function fs(size)
+    local t = b:CreateFontString(nil, "OVERLAY")
+    if M.Theme and M.Theme.RegFont then M.Theme.RegFont(t, M.Theme.FONT, size) else t:SetFont("Fonts\\ARIALN.TTF", size, "") end
+    return t
+  end
+  if not b.head then b.head = fs(11); b.head:SetPoint("TOPLEFT", 8, -6) end
+  b.head:SetText(price.head or ""); b.head:SetTextColor(TC("text"))
+  local wk, wv, wl = 0, 0, b.head:GetStringWidth() or 0
+  for i, r in ipairs(rows) do
+    local c = b.rows[i]
+    if not c then c = { k = fs(10), v = fs(10) }; b.rows[i] = c end
+    local y = -(24 + (i - 1) * TAB_ROW + ((i > lines) and 5 or 0))
+    c.k:ClearAllPoints(); c.k:SetPoint("TOPLEFT", 8, y)
+    c.v:ClearAllPoints(); c.v:SetPoint("TOPRIGHT", -8, y)
+    c.k:SetText(r.k); c.v:SetText(r.v)
+    c.k:SetTextColor(TC((r.col == "text") and "sub" or r.col)); c.v:SetTextColor(TC(r.col))
+    c.k:Show(); c.v:Show()
+    if r.v == "" then wl = math.max(wl, c.k:GetStringWidth() or 0)
+    else wk, wv = math.max(wk, c.k:GetStringWidth() or 0), math.max(wv, c.v:GetStringWidth() or 0) end
+  end
+  for i = #rows + 1, #b.rows do b.rows[i].k:Hide(); b.rows[i].v:Hide() end
+  local w = math.max(wl, wk + 14 + wv) + 16
+  b:SetSize(w, h)
+  local yr = -(24 + lines * TAB_ROW + 1)
+  b.rule:ClearAllPoints(); b.rule:SetPoint("TOPLEFT", 8, yr); b.rule:SetPoint("TOPRIGHT", -8, yr)
+  local sr, sg, sb = TC("sub")
+  b.rule:SetVertexColor(sr, sg, sb, 0.35)
+  local CC = M.Theme and M.Theme.C
+  if CC then b:SetBackdropColor(CC.bg2[1], CC.bg2[2], CC.bg2[3], 0.95); b:SetBackdropBorderColor(0, 0, 0, 0) end
+  -- beside the bar, on the right while it fits
+  local off, W = 14, canvas:GetWidth()
+  local x = best.x + off
+  if x + w > (canvas._plotRight or W) and best.x - off - w >= 2 then x = best.x - off - w end
+  x = math.max(2, math.min(x, W - w - 2))
+  b:ClearAllPoints(); b:SetPoint("TOPLEFT", canvas, "BOTTOMLEFT", x, hi)
+  b:Show()
+  -- the dots stay on their lines; a bar needs none
+  for i, r in ipairs(best.reads) do
+    local m, st = getReadout(canvas, i), READ_STYLE[r.kind] or READ_STYLE.qty
+    m.box:Hide()
+    m.dot:SetShown(r ~= sp)
+    local dr, dg, db = TC(st.dot)
+    m.dot:SetVertexColor(dr, dg, db, st.big and 1 or 0.9); m.dot:SetSize(st.big and 7 or 6, st.big and 7 or 6)
+    m.dot:ClearAllPoints(); m.dot:SetPoint("CENTER", canvas, "BOTTOMLEFT", best.x, r.y)
+  end
+  for i = #best.reads + 1, #canvas._ro do canvas._ro[i].dot:Hide(); canvas._ro[i].box:Hide() end
+  return true
+end
+
 local function hideHover(canvas)
+  if canvas._stab then canvas._stab:Hide() end
   if canvas._hvline then canvas._hvline:Hide() end
   if canvas._ro then for _, m in ipairs(canvas._ro) do m.dot:Hide(); m.box:Hide() end end
 end
@@ -728,6 +817,9 @@ function M.SetupHover(canvas)
     --      curve occupies the stack's vertical span the LEAST (graph rising to
     --      the right -> boxes go left, and vice versa), with a hard flip at the
     --      plot edges so boxes never leave the canvas.
+    -- A day with a spread bar shows one table instead (SpreadTable).
+    if SpreadTable(self, best, self._readTop or (H - 2), 16) then return end
+    if self._stab then self._stab:Hide() end
     local items = {}
     local maxW = 0
     for idx, r in ipairs(reads) do
@@ -1110,120 +1202,31 @@ end
 -- Single outliers of an intraday point list go by M.IntraTrim (Data.lua).
 
 -- ===== Price spread ("Spread" toggle) =========================================
--- Box plots of the cheapest price behind the price line, one box per day (1W,
--- 1D: one over the 24 h), per week or, where a week gets too narrow, per
--- calendar month. What the archive knows sets what a box may say:
---   * a day row holds the day's lowest cheapest price (low) and its last scan
---     (cur) - no high, no number of scans; rows of imports and of the server
---     hold the low only. The single scans exist for the last days only
---     (MidasDB.intra2: 16 per item, 8 days), with the server's buckets.
---   * a day box therefore spans every price known of that day: the scans the
---     line draws, the low and the last scan. One price alone = no box.
---   * a week or month box spans the DAILY prices the line draws, one per day.
---     A day whose bait low was left out and bridged has no price of its own
---     and does not count.
---   * SPREAD_BOX prices or more: lowest, 25th percentile, median, 75th,
---     highest. Fewer: lowest to highest only - quartiles of three prices would
---     be made up.
-local SPREAD_BOX = 5
-local SPREAD_WEEK_PX = 18          -- a week narrower than this: months instead
+-- One bar per day behind the price line: how the units on offer spread over the
+-- prices (Data.lua M.SpreadDays, the last full scan of that day). Thin stem =
+-- the cheapest quarter of the units, from the price line up to p25; thick bar =
+-- the middle half, p25 to p75, with a notch at p50; dimmer stem = p75 to p95.
+-- The dearest 5 % are left out; a stem beyond the scale fades out over the bar.
+-- Gold below that day's Fair, violet above.
+-- The history starts with the first full scan that stored it; days without
+-- one show the price line alone.
+-- How far thick bars may raise the scale above everything else in the chart:
+-- this share of the height the rest takes, at least this share of its top price
+-- (a flat line). The stems never raise it: they show the dear end of the book,
+-- where a few absurd auctions would push the price line to the bottom.
+local SPREAD_ROOM, SPREAD_ROOM_FLAT = 0.35, 0.15
 
--- the percentile of an ascending list (linear between two values, like the
--- Score's margin in Logic.lua)
-local function quantile(t, q)
-  local pos = q * (#t - 1)
-  local i = math.floor(pos)
-  local a, b = t[i + 1], t[i + 2]
-  return b and (a + (b - a) * (pos - i)) or a
-end
-
--- list of prices (copper) -> { n, lo, hi, q1?, med?, q3? }, nil under two
-function M.SpreadOf(list)
-  local t = {}
-  for i = 1, #list do t[i] = list[i] end
-  if #t < 2 then return nil end
-  table.sort(t)
-  local r = { n = #t, lo = t[1], hi = t[#t] }
-  if #t >= SPREAD_BOX then r.q1, r.med, r.q3 = quantile(t, 0.25), quantile(t, 0.5), quantile(t, 0.75) end
-  return r
-end
-
--- The boxes of a chart, ascending: M.SpreadOf + d0 / d1 = first and last day
--- with a price, t0 / t1 = the same as chart time (float days), by = "day" /
--- "week" / "month" / "24h". arr = the chart's day rows (px = the price the
--- line draws), ipts = its intraday points, lastOf[day] = a covered day's
--- newest one, weekPx = the width of a week on the axis.
--- A low or last scan the line does not draw joins its day only within
--- FAIR_TRIM of the prices drawn there: a bait offer or one dear ask is no
--- spread and must not stretch the scale.
-function M.ChartSpread(arr, ipts, lastOf, mode, weekPx)
-  local n, out = #arr, {}
-  if n == 0 then return out end
-  local function close(vals, d0, d1, t0, t1, by)
-    local r = M.SpreadOf(vals)
-    if r then
-      r.d0, r.d1, r.t0, r.t1, r.by = d0, d1, t0, t1, by
-      out[#out + 1] = r
-    end
+-- the bars of a chart, by the index of the day in arr: { [i] = { p25, p50, p75,
+-- p95 } }, second value: how many. Items by id only - a suffix series (its own
+-- key) shares the id with its siblings, whose offers are not its own.
+function M.ChartSpread(arr, key)
+  local out, n = {}, 0
+  local days = M.SpreadDays and tonumber(key) and M.SpreadDays(key)
+  for i = 1, days and #arr or 0 do
+    local q = days[arr[i].day]
+    if q then out[i] = q; n = n + 1 end
   end
-  if mode == "24h" and ipts then
-    -- every point the line has in the window: the scans, and a day row without
-    -- scans of its own (a synced price of the newest day)
-    local vals, t0, t1 = {}, ipts[1].t, ipts[#ipts].t
-    for i, e in ipairs(ipts) do vals[i] = e.low end
-    for i = 1, n do
-      local a = arr[i]
-      if not (lastOf and lastOf[a.day]) and not a.bridged then
-        vals[#vals + 1] = a.px
-        if a.day < t0 then t0 = a.day end
-        if a.day > t1 then t1 = a.day end
-      end
-    end
-    close(vals, math.floor(t0), math.floor(t1), t0, t1, "24h")
-    return out
-  end
-  if mode ~= "range" then
-    local f, of = M.C.FAIR_TRIM or 1.5, {}
-    for _, e in ipairs(ipts or {}) do
-      local l = of[e.day]; if not l then l = {}; of[e.day] = l end
-      l[#l + 1] = e
-    end
-    for i = 1, n do
-      local a = arr[i]
-      local vals, l = {}, lastOf and lastOf[a.day] and of[a.day]
-      if l then for k, e in ipairs(l) do vals[k] = e.low end
-      elseif not a.bridged then vals[1] = a.px end
-      local lo, hi = math.huge, 0
-      for _, v in ipairs(vals) do if v < lo then lo = v end; if v > hi then hi = v end end
-      local function join(v)
-        if not v or not vals[1] or v * f < lo or v > hi * f then return end
-        for _, w in ipairs(vals) do if w == v then return end end
-        vals[#vals + 1] = v
-      end
-      if not a.dip then join(a.dayLow) end
-      join(a.cur)
-      close(vals, a.day, a.day, l and l[1].t or a.day, l and l[#l].t or a.day, "day")
-    end
-    return out
-  end
-  local by = (weekPx or 0) >= SPREAD_WEEK_PX and "week" or "month"
-  local newest = arr[n].day
-  local vals, d0, d1, cur = {}, nil, nil, nil
-  for i = 1, n do
-    local a = arr[i]
-    if not a.bridged then
-      -- weeks count back from the newest day, so the newest one is whole
-      local k = (by == "week") and math.floor((newest - a.day) / 7)
-        or date("%Y-%m", a.day * 86400 + M.C.SCAN_DAY_0)
-      if k ~= cur then
-        if d0 then close(vals, d0, d1, d0, d1, by) end
-        vals, d0, cur = {}, a.day, k
-      end
-      vals[#vals + 1] = a.px; d1 = a.day
-    end
-  end
-  if d0 then close(vals, d0, d1, d0, d1, by) end
-  return out
+  return out, n
 end
 
 -- The switch: off unless chosen (config.chartSpread, additive). It sits in the
@@ -1244,62 +1247,62 @@ local function PlaceSpreadToggle(canvas)
     spreadToggle:SetPoint("LEFT", canvas, "TOPLEFT", 10, -13)
     if T.HelpTip then
       T.HelpTip(spreadToggle, "Price spread", {
-        "Draws box plots behind the price line: one per day on 1W, one per week on longer timeframes, one per month where weeks get too narrow. 1D shows one for the whole 24 hours.",
-        "Thin stem = lowest to highest price. Box = the middle half of the prices, the line in it = the median. With fewer than five prices there is only the stem.",
-        "Every price is the cheapest offer at a scan: 1D and 1W use the prices seen that day, longer timeframes one price per day, the one the line draws. A single known price gets no box. Hover the chart for the numbers." })
+        "Shows how the units on offer spread over the prices, one bar per day behind the price line.",
+        "Thin stem = the cheapest 25% of the units. Thick bar = the middle half, with a notch where half of them are listed. Dimmer stem = up to 95%, fading out where it leaves the chart; the dearest 5% are left out.",
+        "Gold = below Fair, violet = above it.",
+        "Midas records this at every full scan and keeps 90 days. Days without your own full scan show the price line only. Hover a day for the numbers." })
     end
     M.spreadToggle = spreadToggle
   end
   spreadToggle:SetChecked(SpreadOn())
 end
 
--- the read-out of a box: its span, the lowest and the highest price, under it
--- the middle half and the median (short = the narrow dock at the AH)
-local function spreadRead(b, y, short)
-  local dash = " \226\128\147 "
-  local l1
-  if b.by == "24h" then l1 = "24 h"
-  elseif b.by == "day" then l1 = "Day"
-  elseif short then l1 = (b.by == "week") and "Week" or "Month"
-  else l1 = M.DayLabel(b.d0) .. ((b.d1 > b.d0) and (dash .. M.DayLabel(b.d1)) or "") end
-  l1 = l1 .. "  \194\183  " .. M.MoneyPlain(b.lo) .. ((b.hi > b.lo) and (dash .. M.MoneyPlain(b.hi)) or "")
-  local cnt = b.n .. ((b.by == "day" or b.by == "24h") and " prices" or " days")
-  local l2 = cnt
-  if b.med then
-    l2 = "median " .. M.MoneyPlain(b.med)
-      .. (short and "" or ("  \194\183  middle half " .. M.MoneyPlain(b.q1) .. dash .. M.MoneyPlain(b.q3) .. "  \194\183  " .. cnt))
-  end
-  return { kind = "spread", y = y, l1 = l1, l2 = l2 }
+-- the read-out of a bar; q makes the hover draw the day as one table
+-- (SpreadTable), l1 / l2 are for a chart too low for it
+local function spreadRead(q, y)
+  return { kind = "spread", y = y, q = q, l1 = "Half of the units up to  " .. M.MoneyPlain(q[2]),
+    l2 = "25-75%  " .. M.MoneyPlain(q[1]) .. " \226\128\147 " .. M.MoneyPlain(q[3]) }
 end
 
--- one box plot at x, w px wide: the box = the middle half with the median as a
--- line in it, a thin stem from it to the lowest and the highest price, each
--- closed with a short bar. Without quartiles the stem stands alone.
-local function SpreadBox(canvas, b, x, w, Y)
-  local r, g, bl = TC("text")
-  local function put(dx, width, y0, y1, a)
+-- one bar at x, w px wide. low / fair in copper (fair may be nil: all gold);
+-- Yc = copper -> y, kept inside the plot; cut = the price at its upper edge
+local SPREAD_FADE = { 0.5, 0.35, 0.22, 0.1 }   -- a stem that leaves the scale fades out, 6 px a step
+local function SpreadBar(canvas, q, x, w, low, fair, Yc, cut)
+  local gr, gg, gb = TC("teal")
+  local pr, pg, pb = TC("purple")
+  local yf = fair and Yc(fair) or math.huge
+  local function put(width, y0, y1, r, g, b, a)
+    if y1 - y0 < 0.5 then return end
     local t = GetTex(canvas, "BORDER")
     t:SetDrawLayer("BORDER", -1)            -- over the volume bars, under the glow and every line
-    t:SetTexture(WHITE); t:SetVertexColor(r, g, bl, a)
-    t:SetSize(width, math.max(1, y1 - y0)); t:ClearAllPoints()
-    t:SetPoint("BOTTOM", canvas, "BOTTOMLEFT", x + dx, y0)
+    t:SetTexture(WHITE); t:SetVertexColor(r, g, b, a)
+    t:SetSize(width, y1 - y0); t:ClearAllPoints()
+    t:SetPoint("BOTTOM", canvas, "BOTTOMLEFT", x, y0)
   end
-  local yl, yh, cap = Y(b.lo / 10000), Y(b.hi / 10000), math.min(9, w)
-  put(0, cap, yl, yl, 0.6)
-  if yh - yl >= 1 then put(0, cap, yh, yh, 0.6) end
-  if not b.med then
-    if yh - yl > 1 then put(0, 1, yl, yh, 0.5) end
-    return
+  -- the colour changes exactly at Fair
+  local function part(width, y0, y1, a)
+    put(width, y0, math.min(y1, yf), gr, gg, gb, a)
+    put(width, math.max(y0, yf), y1, pr, pg, pb, a)
   end
-  local y1, y3, ym = Y(b.q1 / 10000), Y(b.q3 / 10000), Y(b.med / 10000)
-  if y1 - yl > 1 then put(0, 1, yl, y1, 0.5) end
-  if yh - y3 > 1 then put(0, 1, y3, yh, 0.5) end
-  put(0, w, y1, y3, 0.10)
-  if y3 - y1 > 3 then                       -- the frame: tells the box from a volume bar
-    put(0, w, y1, y1, 0.45); put(0, w, y3, y3, 0.45)
-    put(-(w - 1) / 2, 1, y1, y3, 0.45); put((w - 1) / 2, 1, y1, y3, 0.45)
+  local y0, y1, y2, y3, y4 = Yc(low), Yc(q[1]), Yc(q[2]), Yc(q[3]), Yc(q[4])
+  local stem = (w >= 5) and 2 or 1
+  part(stem, y0, y1, (w >= 3) and 0.75 or 0.4)
+  if q[4] <= cut then part(stem, y3, y4, (w >= 3) and 0.5 or 0.25)
+  else
+    for k, a in ipairs(SPREAD_FADE) do
+      part(stem, y3 + (k - 1) * 6, math.min(y4, y3 + k * 6), (w >= 3) and a or a / 2)
+    end
   end
-  put(0, w, ym, ym, 0.95)
+  if y3 - y1 < 3 then local m = (y1 + y3) / 2; y1, y3 = m - 1.5, m + 1.5 end   -- all at one price
+  part(w, y1, y3, 0.72)
+  if w >= 3 and y3 - y1 >= 7 then
+    local br, bg, bb = TC("bg0")
+    local yn = math.max(y1 + 1, math.min(y3 - 3, y2 - 1))
+    local t = GetTex(canvas, "BORDER")
+    t:SetDrawLayer("BORDER", 0)
+    t:SetTexture(WHITE); t:SetVertexColor(br, bg, bb, 0.9)
+    t:SetSize(w, 2); t:ClearAllPoints(); t:SetPoint("BOTTOM", canvas, "BOTTOMLEFT", x, yn)
+  end
 end
 
 -- hover text of an intraday point: an own scan names its time, a server point
@@ -1328,10 +1331,6 @@ function M.RenderAllTime(canvas, key)
   for day, v in pairs(series) do
     arr[#arr + 1] = { day = day, low = lows and lows[day] or v.low, cur = v.cur, qty = v.qty or 0,
                       dip = dipOf and dipOf[day] }
-    local a = arr[#arr]
-    -- for the spread: the stored low, and a day whose price is only the line
-    -- between its neighbours (M.ChartLows)
-    a.dayLow, a.bridged = v.low, (a.dip and a.low ~= v.cur) or false
   end
   table.sort(arr, function(a, b) return a.day < b.day end)
   -- big charts follow the global timeframe, preview cards their own setting;
@@ -1508,20 +1507,11 @@ function M.RenderAllTime(canvas, key)
       if g > vmax then vmax = g end
     end
   end
-  -- the "Spread" toggle: big charts only. The width of a week is taken from
-  -- the plain day span here (the X axis below may start a few hours later).
-  -- Day boxes may hold a low or a last scan beside the line: they join the
-  -- scale whole (M.ChartSpread keeps them within FAIR_TRIM of the line).
-  local spread
+  -- the "Spread" toggle: big charts only. Its bars join the scale last, below
+  local spread, spreadN
   if SpreadOn() and not canvas._compact and not canvas._rangeOverride and not canvas._cutDays then
-    local plot = W - 10 - gut(56)
-    local mode = win0 and "24h" or ((is1D or rangeDays == 7) and "day" or "range")
-    spread = M.ChartSpread(arr, ipts, lastOf, mode,
-      7 * dayStep(plot, math.max(1, arr[n].day - arr[1].day)))
-    for _, b in ipairs(spread) do
-      if b.lo / 10000 < vmin then vmin = b.lo / 10000 end
-      if b.hi / 10000 > vmax then vmax = b.hi / 10000 end
-    end
+    spread, spreadN = M.ChartSpread(arr, key)
+    if spreadN == 0 then spread = nil end
   end
   -- your trade dots draw at their realized UNIT price; sells usually clear
   -- ABOVE the daily low the line is built from. Big chart only (previews show
@@ -1697,6 +1687,16 @@ function M.RenderAllTime(canvas, key)
       if neuPts then table.sort(neuPts, function(a, b) return a.t < b.t end) end
     end
   end
+  -- the spread bars take only what room is left to them (SPREAD_ROOM): a bar
+  -- beyond it runs into the upper edge, the hover has the number
+  if spread then
+    local room = math.max((vmax - vmin) * SPREAD_ROOM, vmax * SPREAD_ROOM_FLAT)
+    local top, low = vmax + room, vmin - room
+    for _, q in pairs(spread) do
+      vmin = math.min(vmin, math.max(q[1] / 10000, low))
+      vmax = math.max(vmax, math.min(q[3] / 10000, top))
+    end
+  end
   vmin, vmax = minSpan(vmin, vmax, 0.0001)
   local pad = (vmax - vmin) * 0.15
   vmin, vmax = math.max(0, vmin - pad), vmax + pad
@@ -1804,24 +1804,28 @@ function M.RenderAllTime(canvas, key)
     VolumeBars(canvas, bars, bottom, ph, capped and 18 or math.max(1.5, math.min(10, dayW)), qmax)
   end
 
-  -- the boxes of the "Spread" toggle, each in the middle of the time its
-  -- prices were seen in (first to last price of the day / week / month)
-  if spread then
-    local function mid(b) return b and (X(b.t0) + X(b.t1)) / 2 end
-    for i, b in ipairs(spread) do
-      local x, room = mid(b), math.huge
-      local xa, xb = mid(spread[i - 1]), mid(spread[i + 1])
-      if xa then room = x - xa end
-      if xb and xb - x < room then room = xb - x end
-      local w = (b.by == "day") and 14 or math.max(7, math.min(28, (X(b.t1) - X(b.t0)) * 0.5))
-      SpreadBox(canvas, b, x, math.max(3, math.min(w, room * 0.6)), Y)
-    end
+  -- on the Charts tab the button row (ALERT / offer book /
+  -- timeframe, UI.lua) lies over the plot's upper edge: text at the top of
+  -- the plot stays under it (ceilY)
+  local ceilY = bottom + ph
+  if canvas == M.canvas and not canvas._compact then
+    local bar = M.alertUI and M.alertUI.bar
+    local cb, rb = canvas:GetBottom(), bar and bar:GetBottom()
+    ceilY = math.min(ceilY, (cb and rb) and (rb - cb - 3) or (H - 28))
   end
-  local function addSpread(reads, day)
-    for _, b in ipairs(spread or {}) do
-      if day >= b.d0 and day <= b.d1 then
-        reads[#reads + 1] = spreadRead(b, Y((b.med or (b.lo + b.hi) / 2) / 10000), W < 420)
-        return
+  local rowCut = ceilY < bottom + ph
+
+  -- the bars of the "Spread" toggle, each at its day's point; close days
+  -- (long timeframes, two late scans on 1W) make them narrower
+  if spread then
+    local function Yc(c) return math.min(clampY(c / 10000), ceilY) end
+    local cut = math.min(vmax * 10000, (vmin + (ceilY - bottom) / ph * (vmax - vmin)) * 10000)
+    for i = 1, n do
+      local q = spread[i]
+      if q then
+        local gap = math.min(i > 1 and dayX[i] - dayX[i - 1] or math.huge, i < n and dayX[i + 1] - dayX[i] or math.huge)
+        local w = math.max(1, math.floor(math.min(12, gap * 0.56) + 0.5))
+        SpreadBar(canvas, q, dayX[i], w, arr[i].px, fairByDay[arr[i].day], Yc, cut)
       end
     end
   end
@@ -1837,6 +1841,11 @@ function M.RenderAllTime(canvas, key)
     local reads = { { kind = "price", y = priceY,
       l1 = M.DayLabelW(d) .. when .. "  \194\183  " .. M.MoneyPlain(price),
       l2 = lp and lp.srv and SRV_NOTE or nil } }
+    local q = spread and spread[i]
+    if q then
+      -- plain: a price that is not the foot of the bar (a dip left out, a newer one)
+      reads[1].head, reads[1].val, reads[1].plain = M.DayLabelW(d) .. when, M.MoneyPlain(price), arr[i].dip and true or price > q[1]
+    end
     -- a short dip the line leaves out keeps its number in the read-out
     if arr[i].dip and i < n and not reads[1].l2 then
       reads[1].l2 = "short dip to " .. M.MoneyPlain(arr[i].dip) .. "  \194\183  not drawn"
@@ -1854,7 +1863,11 @@ function M.RenderAllTime(canvas, key)
       reads[#reads + 1] = { kind = "craft", y = clampY(cGold),
         l1 = "Crafted  " .. M.MoneyPlain(cv) .. (inScale(cGold) and "" or "  \194\183  off scale") }
     end
-    addSpread(reads, d)
+    if q then
+      local r = spreadRead(q, clampY(q[2] / 10000))
+      r.top = vmax * 10000
+      reads[#reads + 1] = r
+    end
     reads[#reads + 1] = { kind = "qty", y = qtyY(dayQ[i]), l1 = "Qty  " .. math.floor(dayQ[i] + 0.5) }
     pts[i] = { x = dayX[i], y = priceY, reads = reads }
   end
@@ -1929,16 +1942,6 @@ function M.RenderAllTime(canvas, key)
   -- The Y scale is stretched above to include trade prices; clampY stays as a
   -- safety net only.
   local legend = false
-  -- on the Charts tab the button row (ALERT / offer book /
-  -- timeframe, UI.lua) lies over the plot's upper edge: text at the top of
-  -- the plot stays under it (ceilY)
-  local ceilY = bottom + ph
-  if canvas == M.canvas and not canvas._compact then
-    local bar = M.alertUI and M.alertUI.bar
-    local cb, rb = canvas:GetBottom(), bar and bar:GetBottom()
-    ceilY = math.min(ceilY, (cb and rb) and (rb - cb - 3) or (H - 28))
-  end
-  local rowCut = ceilY < bottom + ph
   -- the spread adds a read-out: the taller stack stays under the button row
   canvas._readTop = spread and rowCut and ceilY or nil
   local legendY
@@ -2086,7 +2089,6 @@ function M.RenderAllTime(canvas, key)
           reads[#reads + 1] = { kind = "craft", y = clampY(cGold),
             l1 = "Crafted  " .. M.MoneyPlain(cv) .. (inScale(cGold) and "" or "  \194\183  off scale") }
         end
-        addSpread(reads, e.day)
         reads[#reads + 1] = { kind = "qty", y = qtyY(e.qty or 0), l1 = "Qty  " .. math.floor((e.qty or 0) + 0.5) }
         pts[#pts + 1] = { x = X(e.t), y = py, day = e.day, reads = reads }
       end
@@ -2192,6 +2194,10 @@ function M.RenderAllTime(canvas, key)
     local y
     if above then y = noteTop; noteTop = noteTop - 11 else y = noteBot; noteBot = noteBot + 11 end
     Label(canvas, left + 4, y, txt, "LEFT", r, g, b)
+  end
+  -- the toggle is on, but no day in view has been recorded yet
+  if spreadN == 0 and tonumber(key) then
+    edgeNote("Spread  \194\183  recorded with each full scan, none in this timeframe yet", false, TC("muted"))
   end
   if fOff and not canvas._compact then
     local fr, fg, fb = TC("purple")
