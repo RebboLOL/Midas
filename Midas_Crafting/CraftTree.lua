@@ -110,6 +110,14 @@ end
 local function setItem(id, noHist)
   id = tonumber(id)
   if not id then return end
+  -- text still waiting for the typing pause filters the list now, without
+  -- leading back to it later; the box gives the keyboard back
+  if ct.search then
+    ct.opening = true
+    ct.search.Flush()
+    ct.search.edit:ClearFocus()
+    ct.opening = nil
+  end
   if ct.id and ct.id ~= id and not noHist then
     ct.hist[#ct.hist + 1] = ct.id
     ct.fwd = {}
@@ -1742,6 +1750,7 @@ local function topRow(i)
     r.ic:SetTexCoord(0.07, 0.93, 0.07, 0.93)
     r.name = T.Text(r, T.SIZE.body, "text", T.FONT_MED)
     r.name:SetPoint("LEFT", r, "LEFT", 30, 0); r.name:SetJustifyH("LEFT")
+    r.tag = T.Text(r, T.SIZE.small, "sub", T.FONT_MED)      -- rows below the list: profession or Material
     r.cells = {}
     for _, def in ipairs(TOP_COLS) do
       if def.key == "craft" then
@@ -1890,6 +1899,66 @@ local function topList(known, sk)
   return filtered
 end
 
+-- ===== Search: what the list does not hold ==================================
+local function candidates()
+  if ct.cand then return ct.cand end
+  local Rx, seen, out = M.Recipes(), {}, {}
+  for _, id in ipairs(Rx.items) do
+    if not seen[id] then seen[id] = true; out[#out + 1] = id end
+  end
+  for id in pairs(Rx.usedIn) do
+    if not seen[id] then seen[id] = true; out[#out + 1] = id end
+  end
+  for id in pairs(Rx.enchIn) do
+    if not seen[id] then seen[id] = true; out[#out + 1] = id end
+  end
+  ct.cand = out
+  return out
+end
+
+-- load the names in small chunks once the search box is used: an item the
+-- client has not seen yet has no name to find
+local function warm()
+  if ct.warmed then return end
+  ct.warmed = true
+  local list, i = candidates(), 1
+  local function step()
+    local stop = min(#list, i + 59)
+    for k = i, stop do
+      if not M.GetItemInfo(list[k]) and C_Item and C_Item.RequestLoadItemDataByID then
+        C_Item.RequestLoadItemDataByID(list[k])
+      end
+    end
+    i = stop + 1
+    if i <= #list then C_Timer.After(0.2, step) end
+  end
+  step()
+end
+
+-- matches outside the filtered list: materials, crafts without market data and
+-- crafts the profession or Known recipes filter leaves out; crafts first, by name
+local function otherHits(list)
+  local out = {}
+  if not (ct.query and ct.query:find("%S%S")) then return out end
+  local listed, byItem = {}, M.Recipes().byItem
+  for _, e in ipairs(list) do listed[e.id] = true end
+  for _, id in ipairs(candidates()) do
+    if not listed[id] then
+      local nm = nameOf(id)
+      if M.TextMatch(nm:lower(), ct.query) then
+        local rec = byItem[id] and byItem[id][1]
+        out[#out + 1] = { id = id, nm = nm, prof = rec and rec.prof }
+      end
+    end
+  end
+  table.sort(out, function(a, b)
+    if (a.prof ~= nil) ~= (b.prof ~= nil) then return a.prof ~= nil end
+    if a.nm ~= b.nm then return a.nm < b.nm end
+    return a.id < b.id
+  end)
+  return out
+end
+
 local function collectRows(node, rows, enabled)
   rows[#rows + 1] = node
   local onRoute = enabled and node.rec ~= nil and (node.root or node.made)
@@ -1909,29 +1978,49 @@ local function drawTop()
   ct.topLay = L
   placeHeads(L, sk)
   local n = max(1, floor((H - 26 - 24) / TOP_ROWH))
-  ct.topOff = max(0, min(ct.topOff, #list - n))
+  -- further matches follow the list under a heading of their own
+  local more = otherHits(list)
+  local total = #list + ((#more > 0) and (#more + 1) or 0)
+  ct.topOff = max(0, min(ct.topOff, total - n))
   for _, r in ipairs(ct.topRows) do r:Hide() end
+  ct.topMore:Hide()
   for i = 1, n do
-    local e = list[i + ct.topOff]
-    if not e then break end
-    local r = topRow(i)
-    r:SetPoint("TOPLEFT", ct.top, "TOPLEFT", 0, -26 - (i - 1) * TOP_ROWH)
-    r:SetPoint("RIGHT", ct.top, "RIGHT", 0, 0)
-    placeRow(r, L)
-    r.id = e.id
-    r.node, r.action = nil, nil
-    if L.x.craft then
-      r.node = buildTree(e.id, {}, MAX_NODES, forceOf(e.id))
-      r.node.canCraft = ct.canCraftRec(r.node.rec)
-      if r.node.canCraft then ct.updateRunLabel(r) else r.craft:Hide() end
-    end
-    r.ic:SetTexture(iconOf(e.id))
-    r.name:SetText(nameOf(e.id)); r.name:SetTextColor(qcolor(e.id))
-    for _, def in ipairs(L.cols) do
-      if r.cells[def.key] then fillTopCell(r.cells[def.key], def.key, e) end
+    local at = i + ct.topOff
+    if at > total then break end
+    if at == #list + 1 then
+      ct.topMore:SetPoint("TOPLEFT", ct.top, "TOPLEFT", 30, -26 - (i - 1) * TOP_ROWH - 14)
+      ct.topMore:Show()
+    else
+      local e = list[at] or more[at - #list - 1]
+      local r = topRow(i)
+      r:SetPoint("TOPLEFT", ct.top, "TOPLEFT", 0, -26 - (i - 1) * TOP_ROWH)
+      r:SetPoint("RIGHT", ct.top, "RIGHT", 0, 0)
+      placeRow(r, L)
+      r.id = e.id
+      r.node, r.action = nil, nil
+      r.tag:SetShown(not e.profit)
+      if not e.profit then
+        r.craft:Hide()
+        r.tag:SetPoint("LEFT", r, "LEFT", L.itemW, 0)
+        r.tag:SetText(e.prof and M.ProfName(e.prof) or "Material")
+      elseif L.x.craft then
+        r.node = buildTree(e.id, {}, MAX_NODES, forceOf(e.id))
+        r.node.canCraft = ct.canCraftRec(r.node.rec)
+        if r.node.canCraft then ct.updateRunLabel(r) else r.craft:Hide() end
+      end
+      r.ic:SetTexture(iconOf(e.id))
+      r.name:SetText(nameOf(e.id)); r.name:SetTextColor(qcolor(e.id))
+      for _, def in ipairs(L.cols) do
+        local cell = r.cells[def.key]
+        if cell and e.profit then
+          fillTopCell(cell, def.key, e)
+        elseif cell then
+          cell.a:SetText(""); cell.b:SetText("")
+        end
+      end
     end
   end
-  if #list == 0 then
+  if total == 0 then
     if ct.query then
       ct.topEmpty:SetText("No crafts match your filters.")
     elseif not known then
@@ -1942,28 +2031,12 @@ local function drawTop()
       ct.topEmpty:SetText("No known recipes yet - open each profession window once on every character.")
     end
   end
-  ct.topEmpty:SetShown(#list == 0)
-  ct.topCount:SetText(string.format("%d crafts with market data  \194\183  %s%s%s", #list,
+  ct.topEmpty:SetShown(total == 0)
+  ct.topCount:SetText(string.format("%d crafts with market data  \194\183  %s%s%s%s", #list,
     ct.prof and M.ProfName(ct.prof) or "all professions", known and "  \194\183  known recipes" or "",
-    sdef and ("  \194\183  by " .. sdef.by) or ""))
+    sdef and ("  \194\183  by " .. sdef.by) or "",
+    (#more > 0) and ("  \194\183  " .. #more .. " more below") or ""))
   if ct.colPop and ct.colPop:IsShown() then fillColPop() end
-end
-
--- ===== Search ===============================================================
-local function candidates()
-  if ct.cand then return ct.cand end
-  local Rx, seen, out = M.Recipes(), {}, {}
-  for _, id in ipairs(Rx.items) do
-    if not seen[id] then seen[id] = true; out[#out + 1] = id end
-  end
-  for id in pairs(Rx.usedIn) do
-    if not seen[id] then seen[id] = true; out[#out + 1] = id end
-  end
-  for id in pairs(Rx.enchIn) do
-    if not seen[id] then seen[id] = true; out[#out + 1] = id end
-  end
-  ct.cand = out
-  return out
 end
 
 -- ===== Profession filter popup ==============================================
@@ -3121,11 +3194,14 @@ function M.BuildCrafting(panel)
   end
 
   ct.search = T.Input(panel, 240, 22, "Filter top crafts...", function(txt)
-    ct.query = txt:find("%S") and txt:lower() or nil
+    local q = txt:find("%S") and txt:lower() or nil
+    if q == ct.query then return end          -- e.g. Escape in an empty box
+    ct.query = q
     ct.topOff = 0
-    showTop()
+    if not ct.opening then showTop() end
   end)
   ct.search:SetPoint("TOPLEFT", 0, -2)
+  ct.search.edit:HookScript("OnEditFocusGained", warm)
 
   local back = T.Button(panel, "\226\128\185", 26, 22)
   back:SetPoint("LEFT", ct.search, "RIGHT", 8, 0)
@@ -3330,6 +3406,8 @@ function M.BuildCrafting(panel)
   end
   ct.topCount = T.Text(ct.top, T.SIZE.tiny, "muted", T.FONT_MED)
   ct.topCount:SetPoint("BOTTOMRIGHT", 0, 2); ct.topCount:SetJustifyH("RIGHT")
+  ct.topMore = T.Text(ct.top, T.SIZE.tiny, "muted", T.FONT_SEMI)
+  ct.topMore:SetText("ALSO MATCHING, NOT IN THIS LIST"); ct.topMore:Hide()
   ct.topEmpty = T.Text(ct.top, T.SIZE.body, "muted")
   ct.topEmpty:SetPoint("TOP", 0, -80)
   ct.topEmpty:SetText("No craft with market data yet - scan the AH to price materials and products.")
