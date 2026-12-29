@@ -52,11 +52,18 @@ function T.FaceList()
   end
   return out
 end
-function T.Face(font)
-  if faceNow == FACES[1] or T.CJK then return font end
-  if font == T.FONT_SEMI and font ~= T.FONT then return faceNow[3] or faceNow[1] end
-  if font == T.FONT_MED and font ~= T.FONT then return faceNow[2] or faceNow[1] end
-  if font == T.FONT then return faceNow[1] end
+local function faceByKey(key)
+  for i, f in ipairs(FACES) do
+    if f.key == key and (i == 1 or loadable(f[1])) then return f end
+  end
+end
+-- key: a font of its own instead of the chosen one (T.SetFace)
+function T.Face(font, key)
+  local face = key and faceByKey(key) or faceNow
+  if face == FACES[1] or T.CJK then return font end
+  if font == T.FONT_SEMI and font ~= T.FONT then return face[3] or face[1] end
+  if font == T.FONT_MED and font ~= T.FONT then return face[2] or face[1] end
+  if font == T.FONT then return face[1] end
   return font
 end
 
@@ -137,7 +144,7 @@ T.Scaled = scaled
 function T.RegFont(fs, font, size, fixed)
   fs._mFont, fs._mSize = font, size
   if fixed then fontReg[fs] = nil else fontReg[fs] = true end
-  fs:SetFont(fixed and font or T.Face(font), fixed and size or scaled(size), "")
+  fs:SetFont(fixed and font or T.Face(font, fs._mFace), fixed and size or scaled(size), "")
   -- CJK clients: this font string filters its own text (instance field only,
   -- the shared FontString methods stay untouched)
   if T.CJK and not fs._midasSafe and fs.GetObjectType and fs:GetObjectType() == "FontString" then
@@ -145,6 +152,14 @@ function T.RegFont(fs, font, size, fixed)
     local set = fs.SetText
     fs.SetText = function(self, s) return set(self, safeText(s)) end
   end
+end
+
+-- One font string with a font of its own (a key of T.FaceList); nil or a font
+-- the client cannot load follows the "Font" setting again.
+function T.SetFace(fs, key)
+  if not fs._mSize or fs._mFace == key then return end
+  fs._mFace = key
+  T.RegFont(fs, fs._mFont, fs._mSize)
 end
 
 -- Widgets that size themselves from their text measure again after a new
@@ -157,10 +172,10 @@ function T.OnFontScale(fn) relayout[#relayout + 1] = fn end
 local function fitNow(fs)
   local base, w = fs._mSize, fs._mFit
   local size = scaled(base)
-  fs:SetFont(T.Face(fs._mFont), size, "")
+  fs:SetFont(T.Face(fs._mFont, fs._mFace), size, "")
   if T.fontScale <= 1 or not w or w <= 0 then return end
   local nat = (fs.GetUnboundedStringWidth or fs.GetStringWidth)(fs) or 0
-  if nat > w then fs:SetFont(T.Face(fs._mFont), math.max(base, math.floor(size * w / nat * 2) / 2), "") end
+  if nat > w then fs:SetFont(T.Face(fs._mFont, fs._mFace), math.max(base, math.floor(size * w / nat * 2) / 2), "") end
 end
 function T.FitLabel(fs, w)
   if not fs._mSize then return end
@@ -171,7 +186,7 @@ function T.FitLabel(fs, w)
 end
 
 local function refont()
-  for fs in pairs(fontReg) do fs:SetFont(T.Face(fs._mFont), scaled(fs._mSize), "") end
+  for fs in pairs(fontReg) do fs:SetFont(T.Face(fs._mFont, fs._mFace), scaled(fs._mSize), "") end
   for _, fn in ipairs(relayout) do
     local ok, err = pcall(fn)
     if not ok and geterrorhandler then geterrorhandler()(err) end
@@ -180,10 +195,7 @@ end
 
 -- Set the font (a key of T.FaceList, nil = Inter); returns true when it changed.
 function T.SetFontFace(key)
-  local to = FACES[1]
-  if key and not T.CJK then
-    for i = 2, #FACES do if FACES[i].key == key and loadable(FACES[i][1]) then to = FACES[i] end end
-  end
+  local to = key and not T.CJK and faceByKey(key) or FACES[1]
   if to == faceNow then return false end
   faceNow, T.fontFace = to, to.key
   refont()

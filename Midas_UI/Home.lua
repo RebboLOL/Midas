@@ -3133,13 +3133,30 @@ end, "/midas tiles  -  arrange the Start page: drag its tiles, change their widt
 -- price can tell, any price below yours (undercuts above, all). Weapons and armor stay out there: the
 -- newest price of an item with random suffixes is the cheapest of any suffix.
 do
-  local MAXN, HOLD, FADE = 3, 7, 0.6
+  local MAXN, FADE = 3, 0.6
   local W, H = 290, 50
   local pops = {}
   local anchor
 
+  -- Settings > Auction house > Pop-ups, nil = default: popScale (1 = 100 %),
+  -- popAlpha (1 = solid), popHold (seconds), popFont (a key of T.FaceList, nil =
+  -- the font of Midas). try: values under the slider, shown but not stored yet.
+  local LOOK = { popScale = { 0.7, 2, 1 }, popAlpha = { 0.3, 1, 1 }, popHold = { 3, 30, 7 } }
+  local try
+  function M.PopupLook(key)
+    local v = try and try[key]
+    if v == nil then v = conf() and conf()[key] end
+    local r = LOOK[key]
+    if not r then return v end
+    v = tonumber(v)
+    if not v or v ~= v then return r[3] end
+    return max(r[1], min(r[2], v))
+  end
+
   function M.PopupPlace()
     if not anchor then return end
+    local k = M.PopupLook("popScale")
+    anchor:SetSize(W * k, H * k)   -- the anchor itself keeps the scale of the screen, and so does popPos
     local pos = conf() and conf().popPos
     anchor:ClearAllPoints()
     if type(pos) == "table" and tonumber(pos[1]) and tonumber(pos[2]) then
@@ -3159,10 +3176,24 @@ do
     end
   end
 
+  -- size, opacity and font of the settings; the rows follow the text size
+  local function dress(p)
+    local face = M.PopupLook("popFont")
+    for _, fs in ipairs({ p.tag, p.name, p.line }) do T.SetFace(fs, face) end
+    p.alpha = M.PopupLook("popAlpha")
+    p:SetScale(M.PopupLook("popScale")); p:SetAlpha(p.alpha)
+    local a, b = math.ceil(T.Scaled(T.SIZE.tiny) * 1.25), math.ceil(T.Scaled(T.SIZE.body) * 1.25)
+    local h = 7 + a + b + math.ceil(T.Scaled(T.SIZE.small) * 1.25) + 7
+    p:SetSize(W, max(H, h))
+    p.tag:ClearAllPoints(); p.tag:SetPoint("TOPLEFT", 50, -7)
+    p.name:ClearAllPoints(); p.name:SetPoint("TOPLEFT", 50, -7 - a)
+    p.line:ClearAllPoints(); p.line:SetPoint("TOPLEFT", 50, -7 - a - b)
+  end
+
   local function make()
     if not anchor then
       anchor = CreateFrame("Frame", "MidasPopupAnchor", UIParent)
-      anchor:SetSize(W, H); anchor:SetMovable(true); anchor:SetClampedToScreen(true)
+      anchor:SetMovable(true); anchor:SetClampedToScreen(true)
       M.PopupPlace()
     end
     local p = T.Surface(UIParent, "bg1", "borderlt")
@@ -3198,7 +3229,7 @@ do
       if self:IsMouseOver() then self.left = max(self.left, 2); self:SetAlpha(1); return end
       self.left = self.left - el
       if self.left <= 0 then self:Hide(); stack()
-      elseif self.left < FADE then self:SetAlpha(self.left / FADE) end
+      else self:SetAlpha(self.alpha * min(1, self.left / FADE)) end   -- solid under the mouse, see above
     end)
     p:SetScript("OnHide", function(self)   -- gone while dragged: never leave the stack at the pointer
       if self.dragged and GetTime() < self.dragged then anchor:StopMovingOrSizing(); self.dragged = nil end
@@ -3211,7 +3242,9 @@ do
   local function show(kind, key, name, line, demo)
     local p
     for _, q in ipairs(pops) do
-      if q:IsShown() and q.kind == kind and q.what == name and not q.demo then p = q; p.n = p.n + 1 end
+      if q:IsShown() and q.kind == kind and q.what == name and not q.demo == not demo then
+        p = q; p.n = demo and 1 or p.n + 1
+      end
     end
     if not p then
       for _, q in ipairs(pops) do if not q:IsShown() then p = q; break end end
@@ -3222,7 +3255,7 @@ do
       end
       p.n = 1
     end
-    p.kind, p.what, p.key, p.demo, p.left = kind, name, key, demo, HOLD
+    p.kind, p.what, p.key, p.demo, p.left = kind, name, key, demo, M.PopupLook("popHold")
     p.go = (kind == "sold") and "trades" or "chart"
     local c = (kind == "sold") and C.green or C.purple
     p.bar:SetColorTexture(c[1], c[2], c[3], 1)
@@ -3231,14 +3264,7 @@ do
     p.name:SetText(name); p.line:SetText(line or "")
     local id = key and M.BaseID and M.BaseID(key)
     p.icon:SetTexture((id and M.GetItemIcon and M.GetItemIcon(id)) or COIN)
-    -- the rows follow the text size
-    local a, b = math.ceil(T.Scaled(T.SIZE.tiny) * 1.25), math.ceil(T.Scaled(T.SIZE.body) * 1.25)
-    local h = 7 + a + b + math.ceil(T.Scaled(T.SIZE.small) * 1.25) + 7
-    p:SetSize(W, max(H, h))
-    p.tag:ClearAllPoints(); p.tag:SetPoint("TOPLEFT", 50, -7)
-    p.name:ClearAllPoints(); p.name:SetPoint("TOPLEFT", 50, -7 - a)
-    p.line:ClearAllPoints(); p.line:SetPoint("TOPLEFT", 50, -7 - a - b)
-    p:SetAlpha(1); p:Show(); stack()
+    dress(p); p:Show(); stack()
     return p
   end
 
@@ -3246,6 +3272,20 @@ do
   function M.PopupDemo(kind)
     show(kind, nil, (kind == "sold") and "This is how a sale shows" or "This is how an undercut shows",
       "Drag it to where you want it.", true)
+  end
+
+  -- a new look for the pop-ups on screen. preview: put an example there as well;
+  -- key, v: the value under a slider that is still being dragged
+  function M.PopupRestyle(preview, key, v)
+    try = key and { [key] = v } or nil
+    M.PopupPlace()
+    for _, p in ipairs(pops) do if p:IsShown() then dress(p) end end
+    stack()
+    if preview then
+      local cfg = conf()
+      M.PopupDemo((cfg and cfg.popUndercut == true and cfg.popSold ~= true) and "undercut" or "sold")
+    end
+    try = nil
   end
 
   -- the item a message names: among the auctions of this character (the game

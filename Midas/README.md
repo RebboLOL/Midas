@@ -184,7 +184,9 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    look at the item in the auction house, or through data sharing. The game itself does not report undercuts, so
    nothing shows without a newer price or when your auctions were last seen more than a day ago (two days on TBC
    Anniversary), and weapons and armor stay out because their variants differ in worth.
-   Drag a pop-up to where you want it; a click opens the item, a right-click closes it.
+   Drag a pop-up to where you want it; a click opens the item, a right-click closes it. Size (70-200%), opacity,
+   font and time on screen (3-30 seconds) are set right below the two switches, with an example on screen while
+   you move a slider.
 2. **Watchlist** – the heart of Midas: your **account-wide** watchlist as a full ranked table (shared
    across all your characters). **Type in the search box to find & add items**, **right-click a row to
    remove** it, click column headers to sort; **hover a row** for the mini price chart + stats on the

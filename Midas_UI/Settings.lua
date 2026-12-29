@@ -449,6 +449,43 @@ local OPTS = {
     end,
     desc = "A small pop-up when a newer price is below what you ask: after a scan, an item you look at in the auction house, or prices from the data sharing. The game itself does not report undercuts. Each one shows once; weapons and armor stay out.",
     tags = { "popup", "pop-up", "notification", "toast", "undercut", "outbid", "cheaper", "repost", "alert", "message" } },
+  -- the look of both; moving a slider shows an example on screen
+  { id = "popScale", g = "ah", sec = "Pop-ups", title = "Pop-up size", kind = "slider", min = 7, max = 20, def = 10, badge = "NEW",
+    get = function() return M.PopupLook and math.floor(M.PopupLook("popScale") * 10 + 0.5) or 10 end,
+    set = function(v) cfg().popScale = (v ~= 10) and v / 10 or nil; if M.PopupRestyle then M.PopupRestyle() end end,
+    live = function(v) if M.PopupRestyle then M.PopupRestyle(true, "popScale", v / 10) end end,
+    fmt = function(v) return (v * 10) .. "%" end, minL = "70%", maxL = "200%",
+    desc = "Makes the sold and undercut pop-ups larger or smaller, icon and text together. Comes on top of the text size of Midas. An example shows while you move the slider.",
+    tags = { "popup", "pop-up", "notification", "toast", "size", "scale", "bigger", "smaller", "larger", "text size", "font size", "sold", "undercut" } },
+  { id = "popAlpha", g = "ah", sec = "Pop-ups", title = "Pop-up opacity", kind = "slider", min = 3, max = 10, def = 10, badge = "NEW",
+    get = function() return M.PopupLook and math.floor(M.PopupLook("popAlpha") * 10 + 0.5) or 10 end,
+    set = function(v) cfg().popAlpha = (v ~= 10) and v / 10 or nil; if M.PopupRestyle then M.PopupRestyle() end end,
+    live = function(v) if M.PopupRestyle then M.PopupRestyle(true, "popAlpha", v / 10) end end,
+    fmt = function(v) return (v * 10) .. "%" end, minL = "30%", maxL = "100%",
+    desc = "Lets the game show through the pop-ups. Under your mouse a pop-up is always solid.",
+    tags = { "popup", "pop-up", "notification", "toast", "opacity", "alpha", "transparent", "transparency", "see through", "fade", "sold", "undercut" } },
+  { id = "popFont", g = "ah", sec = "Pop-ups", title = "Pop-up font", kind = "seg", def = "midas", badge = "NEW",
+    opts = (function()
+      local l = { { key = "midas", label = "Same as Midas" } }
+      for _, f in ipairs(T.FaceList()) do l[#l + 1] = f end
+      return l
+    end)(),
+    get = function()
+      local k = M.PopupLook and M.PopupLook("popFont")
+      for _, f in ipairs(T.FaceList()) do if f.key == k then return k end end
+      return "midas"
+    end,
+    set = function(k) cfg().popFont = (k ~= "midas") and k or nil; if M.PopupRestyle then M.PopupRestyle(true) end end,
+    reset = function() cfg().popFont = nil; if M.PopupRestyle then M.PopupRestyle() end end,
+    desc = "A font of their own for the pop-ups. Same as Midas follows Font under Interface.",
+    tags = { "popup", "pop-up", "notification", "toast", "font", "typeface", "lettering", "readable", "inter", "friz", "arial", "sold", "undercut" } },
+  { id = "popHold", g = "ah", sec = "Pop-ups", title = "Pop-up time on screen", kind = "slider", min = 3, max = 30, def = 7, badge = "NEW",
+    get = function() return M.PopupLook and math.floor(M.PopupLook("popHold") + 0.5) or 7 end,
+    set = function(v) cfg().popHold = (v ~= 7) and v or nil end,
+    live = function(v) if M.PopupRestyle then M.PopupRestyle(true, "popHold", v) end end,
+    fmt = function(v) return v .. " s" end, minL = "3 s", maxL = "30 s",
+    desc = "How long a pop-up stays before it fades. It waits as long as your mouse is on it.",
+    tags = { "popup", "pop-up", "notification", "toast", "duration", "time", "seconds", "longer", "shorter", "how long", "disappears", "too fast", "timeout", "sold", "undercut" } },
 
   -- Charts --------------------------------------------------------------------
   { id = "chartRange", g = "chart", sec = "Timeframes", title = "Big charts", kind = "seg", def = "all",
@@ -733,7 +770,9 @@ local function index(o)
 end
 -- one font only (Chinese / Korean clients): nothing to choose
 if #T.FaceList() < 2 then
-  for i, o in ipairs(OPTS) do if o.id == "fontFace" then table.remove(OPTS, i); break end end
+  for i = #OPTS, 1, -1 do
+    if OPTS[i].id == "fontFace" or OPTS[i].id == "popFont" then table.remove(OPTS, i) end
+  end
 end
 for _, o in ipairs(OPTS) do index(o) end
 M.SETTINGS_OPTS, M.SETTINGS_GROUPS = OPTS, GROUPS
