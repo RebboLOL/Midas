@@ -40,6 +40,7 @@ Wealth.lua
 Mobs.lua
 Ledger.lua
 Crafting.lua
+Lots.lua
 API.lua
 Prices.lua
 Datalink.lua

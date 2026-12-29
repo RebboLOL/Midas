@@ -209,7 +209,7 @@ local function bookGold(cat, d, info, src)
   local def = CATS[cat]
   if not def or not def.g then cat = (d > 0) and "oi" or "os"; def = CATS[cat] end
   if src ~= "gap" then
-    M.Fire("LEDGER_FLOW", "g", cat, d)
+    M.Fire("LEDGER_FLOW", "g", cat, d, nil, nil, src)
     if off() then S.skipped = S.skipped + d; return end
     S.flow = S.flow + d
   end
@@ -241,12 +241,12 @@ local function bookGold(cat, d, info, src)
 end
 
 -- one item flow: d = signed quantity change of the own snapshot
-local function bookItem(cat, id, d, src)
+local function bookItem(cat, id, d, src, from)   -- from = the cause behind a "fix"
   if d == 0 or not id then return end
   local def = CATS[cat]
   if not def or not def.i then cat = (d > 0) and "ix" or "xu"; def = CATS[cat] end
   S.itemFlow[id] = (S.itemFlow[id] or 0) + d
-  M.Fire("LEDGER_FLOW", "i", cat, d, id, unitValue(id))
+  M.Fire("LEDGER_FLOW", "i", cat, d, id, unitValue(id), from or src)
   if off() then return end
   local L = ldb(); if not L then return end
   local ck = ckey()
@@ -715,8 +715,16 @@ local function onItemDelta(id, d)
   purgeItems(now())
   local rest = claimItem(id, d)
   if rest ~= 0 then
-    local fb, cn = fallbackItem(id, rest)
-    heldI[#heldI + 1] = { id = id, d = rest, at = now(), fb = fb, ctx = cn }
+    -- a profession cast just now explains its share, whatever window is open (Lots.lua)
+    local made = M.JustCrafted and M.JustCrafted(id, rest) or 0
+    rest = rest - made
+    if rest ~= 0 then
+      local fb, cn = fallbackItem(id, rest)
+      heldI[#heldI + 1] = { id = id, d = rest, at = now(), fb = fb, ctx = cn }
+    end
+    if made ~= 0 then
+      heldI[#heldI + 1] = { id = id, d = made, at = now(), fb = (made > 0) and "ic" or "xk", ctx = "craft" }
+    end
     C_Timer.After(HOLD + 0.05, function() flushHeldI(false) end)
   end
 end
@@ -737,7 +745,7 @@ local function expectItem(e)
         r.open = r.open - x
         if r.fb and r.cat ~= e.cat then
           bookItem(r.cat, e.id, -x, "fix")
-          bookItem(e.cat, e.id, x, "fix")
+          bookItem(e.cat, e.id, x, "fix", e.src)
         end
         e.q = e.q - x
         if e.q == 0 then return end
@@ -1294,6 +1302,7 @@ local function getMail(i)
     if live.money == 0 then live.money = c.money end
     if live.cod == 0 then live.cod = c.cod end
     live.inv = live.inv or c.inv
+    live.paid = c.paid
     if #live.items == 0 then live.items = c.items end
   end
   inbox[i] = live
@@ -1303,7 +1312,7 @@ end
 local function mailItemCat(m, kind)
   if kind == "won" then return "ba" end
   if kind == "expired" or kind == "cancelled" then return "ar" end
-  if (m.cod or 0) > 0 then return "bp" end
+  if (m.cod or 0) > 0 or m.paid then return "bp" end   -- paid: the other items of that mail
   if ownName(m.sender) then return "at" end
   return "ir"
 end
@@ -1355,7 +1364,7 @@ local function takeItems(m, which)
   end
   if (m.cod or 0) > 0 then
     expectGold({ { cat = "bp", amt = -m.cod, id = first, partner = m.sender, src = "cod" } })
-    m.cod = 0
+    m.cod, m.paid = 0, true
   end
 end
 

@@ -1,10 +1,15 @@
 # Midas – Changelog
 
 ## 1.4.13 – 2026-12-29
+- **Trades: what your materials cost, against what the crafted item sold for.**
+  - **Margin for crafted items.** By Item now compares the sales of what you made with what exactly those materials cost you, intermediate products included; the cost of one unit stands in Avg Buy, in mint.
+  - **Hover a sale to see the purchases behind it.** The tooltip names cost, profit and the lots the sale came from, with their day and price, the oldest units first.
+  - **~ marks an estimate.** Materials you found count at their market value, and crafts sold before this version at that day's material prices. After the update, restart the game once instead of using /reload.
 - **Gear with a random suffix: a price for every variant.**
   - **Tooltips: fixed a bug where every variant shows the price of the cheapest one.** An item "of the Eagle" now shows what that variant costs, and "(any suffix)" marks the item's cheapest price where the variant has not been seen yet.
   - **Scan: prices per suffix without Auctionator.** The full scan now stores the last price of every variant, so you find it in Charts and can put it on the watchlist or set a price alert; keep the auction house open until the chat says the suffix prices are stored.
   - **History for the variants you follow.** A variant on the watchlist or with a price alert collects a price for every day you scan.
+- **Crafting: the search box filters Top crafts.** Type part of a name and the list narrows to it, with matches outside the list, materials included, right below. Contributed by Scubakay.
 - **Live Snipe: the play button stays until a snipe runs.** With the auction house open, one click on the arrow at the minimap starts your snipes and turns to the Live Snipe tab, whatever tab of Midas you are on.
 - **Fixed: disenchant values of low-level weapons.** Uncommon weapons of item level 21-30 counted Astral Essence, but outside TBC they give Greater Magic Essence, so their value was far too high in the tooltip, in Crafting and in Disenchant deals. On Classic Era and WoW Forever, gear above item level 65 no longer lists materials from Outland.
 - **Fixed: Ledger lists every item of a flow.** Clicking a flow showed only its eight most valuable items, so the list came to less than the band; now all of them stand there, and what was not recorded per item has a line of its own. Up to 40 items per flow and day are kept from now on, up from 12.

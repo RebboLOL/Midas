@@ -222,6 +222,9 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    **By Item** (per-item aggregate over the last 60 days: sold/returned auctions, sell-through %, a rating chip,
    avg sell/buy, the realized **margin** of the units you sold and the net cash flow, plus a price chart on
    hover; **click a row to expand** it into the individual transactions, each judged against that day's Fair).
+   The margin follows every purchase through your crafts into the sale, the oldest units first: hover a sale for
+   its cost, its profit and the purchases behind it. "~" marks a cost that is partly estimated (materials you
+   found, or crafts from before version 1.4.13).
    Every line names the **auction house** (Faction or Neutral) and what it kept (**AH Fee**): the cut of a sale,
    or the deposit lost with an auction that came back, next to the price you had asked. Lost deposits count in
    net for auctions posted while Midas is loaded, from version 1.4.12 on.
@@ -490,6 +493,7 @@ each from the game's own data tables, so changed Forever recipes show as they ar
 `/midas tree <item>`):
 - **Top crafts** – the start view lists the crafts with market data by profit now; **All professions** narrows
   it to one profession, **Known recipes** in the bar above to what one of your characters on this realm and faction can make.
+  Type part of a name into the search box to filter the list; matches that are not in it, materials included, follow below it.
   **Columns** under the list picks what it shows – profession, materials, AH price, profit, profit with every
   material bought or with make or buy, margin, making saves, units you sold per day (last 14 days), recipe payoff; a column that does not fit next to the
   item name says "no room" there. Click a column header to sort the list by it, highest first (Payoff: fewest crafts first).

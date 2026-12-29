@@ -537,7 +537,7 @@ local OPTS = {
   { id = "ledger", g = "feat", sec = "Modules", title = "Ledger recording", kind = "switch", def = true, badge = "BETA",
     get = function() return cfg().ledgerOff ~= true end,
     set = function(on) cfg().ledgerOff = (not on) and true or nil end,
-    desc = "Books every gold and item flow for the Ledger tab. Off stops new bookings; the history stays.",
+    desc = "Books every gold and item flow for the Ledger tab. Off stops new bookings; the history stays. What your materials cost is still followed for the margin of your sales.",
     tags = { "ledger", "gold log", "income", "expenses", "bookkeeping", "where did my gold go", "gold tracking", "transactions" }, cmd = "/midas ledger" },
   { id = "hardcore", g = "feat", sec = "Net worth", title = "Hardcore characters", kind = "switch", def = false,
     get = function() return cfg().hcMode == true end,
