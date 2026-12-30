@@ -16,7 +16,8 @@ import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
-FOLDERS = ["Midas", "Midas_UI", "Midas_Ledger", "Midas_Crafting", "Midas_Snipe", "Midas_Shop"]
+FOLDERS = ["Midas", "Midas_UI", "Midas_Ledger", "Midas_Crafting", "Midas_Snipe", "Midas_Shop",
+           "Midas_Map"]
 LINKED = ["Midas_UI", "Midas_Ledger", "Midas_Crafting"]
 SUFFIXES = {".lua", ".toc", ".md", ".txt", ".ttf", ".tga", ".blp", ".ogg", ".mp3", ".wav"}
 PRICES = b"MidasUplinkPrices = nil\n"
