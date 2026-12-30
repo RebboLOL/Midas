@@ -1762,6 +1762,7 @@ local function topRow(i)
         a:SetWidth(def.w); a:SetJustifyH(def.align or "RIGHT")
         b:SetWidth(def.w); b:SetJustifyH(def.align or "RIGHT")
         b:SetTextColor(T.Unpack(C.purple))
+        T.Dense(a, b)
         r.cells[def.key] = { a = a, b = b }
       end
     end
@@ -2707,6 +2708,7 @@ local function tblRow(i)
       local a = T.Text(r, T.SIZE.small, nil, T.FONT_MED)
       local b = T.Text(r, T.SIZE.tiny, nil, T.FONT_MED)
       a:SetWidth(c.w); a:SetJustifyH("RIGHT"); b:SetWidth(c.w); b:SetJustifyH("RIGHT")
+      T.Dense(a, b)
       r.cells[c.key] = { a = a, b = b }
     end
   end
@@ -3067,6 +3069,7 @@ local function buildTable(field)
       local a = T.Text(s, T.SIZE.small, nil, T.FONT_SEMI)
       local b = T.Text(s, T.SIZE.tiny, nil, T.FONT_MED)
       a:SetWidth(c.w); a:SetJustifyH("RIGHT"); b:SetWidth(c.w); b:SetJustifyH("RIGHT")
+      T.Dense(a, b)
       s.cells[c.key] = { a = a, b = b }
     end
   end

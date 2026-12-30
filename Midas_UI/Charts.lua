@@ -50,10 +50,15 @@ local V_LR = LOWER_RIGHT_VERTEX or 4
 local glowOK               -- nil = not probed yet, false = no glow on this client
 local glowCols             -- the ramp colours (CreateColor), made once per colour
 
+-- the text size of the chart labels: they are dense texts (Theme.lua T.Dense)
+local function labelScale()
+  local T = M.Theme
+  return T and (T.DenseScale and T.DenseScale() or T.fontScale) or 1
+end
 -- label gutters grow with the text size (Settings > Text size), so axis
 -- labels stay inside the canvas; at 100 % or below they are as drawn
 local function gut(v)
-  local k = M.Theme and M.Theme.fontScale or 1
+  local k = labelScale()
   if k <= 1 then return v end
   return math.ceil(v * k)
 end
@@ -127,6 +132,7 @@ local function GetFS(canvas)
     s = canvas:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall"); canvas._fs[canvas._fsN] = s
     -- canvas._fontSize: a chart may ask for larger labels (the Start dashboard)
     if M.Theme and M.Theme.RegFont then M.Theme.RegFont(s, M.Theme.FONT, canvas._fontSize or 10) end
+    if M.Theme and M.Theme.Dense then M.Theme.Dense(s) end
   end
   s:SetText(""); s:Show()
   return s
@@ -1247,6 +1253,7 @@ local function PlaceSpreadToggle(canvas)
       if M.db and M.db.config then M.db.config.chartSpread = on or nil end
       if M.RerenderCharts then M.RerenderCharts() end
     end)
+    spreadToggle:Dense()
     spreadToggle:SetPoint("LEFT", canvas, "TOPLEFT", 10, -13)
     if T.HelpTip then
       T.HelpTip(spreadToggle, "Price spread", {
@@ -3269,7 +3276,7 @@ function M.RenderHelpOdds(canvas)
   Label(canvas, X(13) + 4, Y(odds(13)) + 10,
     string.format("ask 13g (+30%%) \194\183 ~%.0f%%", odds(13) * 100), "LEFT", rr, rg, rb)
   -- tick row and axis title move apart with the text size
-  local kk = math.max(1, M.Theme and M.Theme.fontScale or 1)
+  local kk = math.max(1, labelScale())
   local tickY, titleY = bottom - 9 * kk, bottom - 20 * kk - (kk > 1 and 2 or 0)
   Label(canvas, X(10), tickY, "10g", "CENTER", mr, mg, mb)
   Label(canvas, X(15), tickY, "15g", "CENTER", mr, mg, mb)
@@ -3506,7 +3513,7 @@ function M.RenderWhyOdds(canvas, key)
   local anch = (X(cur) > left + pw * 0.6) and "RIGHT" or "LEFT"
   Label(canvas, X(cur) + ((anch == "LEFT") and 6 or -6), Y(odds(cur)) - 9,
     string.format("current %s (%+.0f%%) \194\183 ~%.0f%%", M.MoneyPlain(cur), m.delta * 100, curOdds * 100), anch, cr, cg, cb)
-  local kk = math.max(1, M.Theme and M.Theme.fontScale or 1)
+  local kk = math.max(1, labelScale())
   local tickY, titleY = bottom - 9 * kk, bottom - 20 * kk - (kk > 1 and 2 or 0)
   Label(canvas, left, tickY, M.MoneyPlain(pLo), "LEFT", mr, mg, mb)
   Label(canvas, left + pw, tickY, M.MoneyPlain(pHi), "RIGHT", mr, mg, mb)

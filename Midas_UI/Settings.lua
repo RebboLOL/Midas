@@ -64,10 +64,10 @@ end
 
 local OPTS = {
   -- Interface -----------------------------------------------------------------
-  { id = "textSize", g = "ui", sec = "Display", title = "Text size", kind = "slider", min = 18, max = 26, def = 20,
+  { id = "textSize", g = "ui", sec = "Display", title = "Text size", kind = "slider", min = 18, max = 30, def = 20,
     get = function() return math.floor(T.fontScale * 20 + 0.5) end,
     set = function(v) M.SetFontScale(v / 20) end,
-    fmt = function(v) return (v * 5) .. "%" end, minL = "90%", maxL = "130%",
+    fmt = function(v) return (v * 5) .. "%" end, minL = "90%", maxL = "150%",
     desc = "Makes all Midas text larger or smaller. The windows keep their size; item tooltips keep the game font.",
     tags = { "font", "font size", "bigger text", "smaller text", "scale", "zoom", "readability", "hard to read", "ui scale", "large text" } },
   { id = "fontFace", g = "ui", sec = "Display", title = "Font", kind = "seg", def = "inter", badge = "NEW",

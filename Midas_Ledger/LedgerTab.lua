@@ -119,6 +119,7 @@ function M.BuildLedger(panel)
     lbl:SetPoint("TOPLEFT", x, -34); lbl:SetWidth(w); lbl:SetText(label)
     local val = T.Text(panel, T.SIZE.h2 + 2, "text", T.FONT_SEMI)
     val:SetPoint("TOPLEFT", x, -47); val:SetWidth(w)
+    T.Dense(lbl, val)
     if tip and T.HelpTip then
       local hb = CreateFrame("Button", nil, panel)
       hb:SetPoint("TOPLEFT", x, -34); hb:SetSize(w, 32)
