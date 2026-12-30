@@ -316,7 +316,7 @@ page, one for every other tab: **CHART** (the item whose chart you opened last, 
 and the balance of the last seven days), **TIPS** (one tip at a time, first what fits your latest
 steps, then a random one; a click opens the help page or setting behind it), **QUICK SETTINGS**
 (switches of the Settings tab), **LIVE SNIPE** (profit, budget and running snipes), **SHOPPING
-LISTS** (what is below your limits, and the best disenchant deals) and **MARKET MAP** (what got cheaper or dearer). Right-click a card title and pick **Arrange tiles**, or type
+LISTS** (what is below your limits, and the best disenchant deals) and **MARKET MAP** (what got cheaper or more expensive). Right-click a card title and pick **Arrange tiles**, or type
 `/midas tiles`: every tile gets a grip, a dashed frame, its sizes **S | M | L** (where more room shows more, also **2x2** and **2x3**: M and L over two rows) and **×** in its title
 row, and a tray at the bottom lists the tiles that are not on the page. Drag a tile in front of another,
 to the end of a row or onto the tray; a row holds three units (S one, M two, L three) and the tiles
@@ -571,13 +571,13 @@ each from the game's own data tables, so changed Forever recipes show as they ar
 - **Charts** – the market line shows **Crafted** (what it costs to make now, with its distance to Current)
   next to Current and Fair. The big chart draws it as a mint line over time: each earlier day priced with
   that day's materials (on 1D each scan with the materials' prices at that moment), so you see what got cheaper
-  or dearer to make; a point at which a material had no price yet stays empty. The *Crafted* tick box in the
+  or more expensive to make; a point at which a material had no price yet stays empty. The *Crafted* tick box in the
   window header, left of *Fair*, hides the line. The preview charts of the Watchlist and Trades tabs draw the
   same line by day; there the same tick box hides it, and Midas remembers both choices apart. Hover the underlined value
   or the *Craft tree* chip next to the name for a small preview of the tree, click to open it.
 - **Spread** – the tick box above the big chart (off by default) puts one bar per day behind the price line: how
   the units on offer spread over the prices. Thin stem = the cheapest 25% of the units, thick bar = the middle half
-  with a notch at 50%, dimmer stem = up to 95%, fading out where it leaves the chart (the dearest 5% are left out);
+  with a notch at 50%, dimmer stem = up to 95%, fading out where it leaves the chart (the most expensive 5% are left out);
   gold below Fair, violet above. Hover a day for the numbers. Midas records it with each of your full scans and
   keeps 90 days, so it starts with the first full scan on 1.4.13. **Help > Spread bars** shows how to read them.
 - **Beta switch** – crafting is in beta. **Enable crafting** next to the BETA plaque in the tab (or Settings >
@@ -602,8 +602,8 @@ while nobody else is below your sell limit and you hold the item in your bags, i
 by itself. One press buys a stack of goods, too: the module asks for the price of now and takes it only if it is
 no higher than what the button showed. **Confirm before buying** (Settings > Live Snipe, off by default) brings the
 second press back; the button also asks for it when an item on Auto is clearly above Fair, or when it cannot tell
-which question a price belongs to. **Buy when the price moved** (off by default) also accepts a dearer answer, as
-long as the average stays within your buy limit. If the answer is dearer because someone took a part, the button
+which question a price belongs to. **Buy when the price moved** (off by default) also accepts a higher price, as
+long as the average stays within your buy limit. If the price is higher because someone took a part, the button
 turns to BUY with the number that is left. With **Price checks after a hit** (off by default) it shows **CHECK**
 while an item has the focus: a press asks for the price of a batch at once and buys it if it averages within your
 buy limit. `/midas snipe stats` shows how many presses became a purchase, and
@@ -685,7 +685,7 @@ shows or hides it, `/midas snipe off` switches the module off again. On Classic 
 Market map is a module that ships with Midas in a folder of its own (`Midas_Map`) and adds the **Market map**
 tab: the auction house as one picture. Every item of the last full scan with prices of at least 4 days and at
 least 5 units on offer is a tile, sorted into groups such as Consumables, Enchanting or Herbs.
-- **Color** – how the price moved: green got cheaper, red got dearer, the stronger the color the more (full at
+- **Color** – how the price moved: green got cheaper, red got more expensive, the stronger the color the more (full at
   20%). Compare with yesterday (**1 day**), a week ago (**7 days**) or Fair (**vs Fair**, full at 40%).
 - **Size** – Fair times the units offered near the market price, softened so that a few expensive items do not
   fill the picture. Units count up to 15% above Fair, or above the cheapest offer where even that one costs more;

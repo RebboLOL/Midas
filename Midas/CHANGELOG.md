@@ -1,6 +1,7 @@
 # Midas – Changelog
 
 ## 1.4.15 – 2026-12-30
+- **Clearer wording.** The Market map, the charts and the help now say "more expensive" for every price that is higher.
 - **Fixed: bars across the whole screen at the auction house.** With TradeSkillMaster's tab open first, the buttons on the docked offer book and price chart grew far too wide and raised a TexCoord error.
 
 ## 1.4.14 – 2026-12-30
@@ -94,7 +95,7 @@
   - **A hotkey for the button.** Settings > Live Snipe > Hotkey for the button takes a key of your choice, with Shift, Ctrl or Alt if you like, or an extra mouse button. While a snipe runs, one press of it is one press on BUY, CONFIRM or SELL; after that, and in combat, the key has its usual job back.
   - **Back from the mailbox in one click.** Settings > Live Snipe > Play button at the minimap adds a play arrow for the time the auction house is closed, in cities where you have opened it before. Next to an auctioneer it turns green: one click opens the auction house and the Live Snipe tab and starts the snipes that ran when you left. It remembers whether you use the full screen.
   - **Auto: Sell from stays near the front of the market.** The sell wall is now where the offers above Buy to add up to 3 % of all units listed. Before, a single price had to hold 10 %, so an item listed at many prices got a limit far behind thousands of cheaper units.
-  - **Auto: Buy to keeps its distance.** Buy to now lies your share below the normal price or the sell wall, whichever is lower. Before, dear offers at the back of the list could lift it to just under Sell from.
+  - **Auto: Buy to keeps its distance.** Buy to now lies your share below the normal price or the sell wall, whichever is lower. Before, expensive offers at the back of the list could lift it to just under Sell from.
   - **Auto: a warning in a price spike.** When the market stands 25 % or more above Fair, the terminal and a chat line say so, and a BUY that costs 10 % or more above Fair turns the button orange and names the percentage.
   - **Posts no longer undercut.** Goods that stack now post at the price of the cheapest other offer, and Auto puts Sell from on the sell wall itself. Settings > Live Snipe > Post at the same price switches back to one copper less.
   - **Fixed: BREAK EVEN counted purchases still in the mail.** A few cheap units waiting in your mailbox could pull the line below what the units in your bags cost. It now goes by the purchases that have arrived.
@@ -266,7 +267,7 @@
 - **Charts: glow under the price line.** A faint gold glow under the price line fades out towards the bottom in the big chart, the preview charts and the tooltip chart, while Fair, Floor MA and the other lines stay as they were.
 
 ## 1.3.8 – 2026-11-27
-- **Charts: heat map (beta).** The new Heat map page of an item shows its lowest price or the units listed for every 3-hour window of the last 7 days, with the cheapest and dearest times and the windows that have no scan yet.
+- **Charts: heat map (beta).** The new Heat map page of an item shows its lowest price or the units listed for every 3-hour window of the last 7 days, with the cheapest and most expensive times and the windows that have no scan yet.
 - **Watchlist and Trades: Crafted line in the preview.** The preview chart shows what a craftable item cost to make on each day, and a Crafted tick box next to Fair hides the line.
 - **Trades: filter by profession.** A profession list beside the search shows only the items that profession makes, in History and By Item, so you can compare the sell-through of your crafts on their own.
 - **Smaller saved data.** Intraday prices and the offer book are stored in a compact form, which makes the saved file several megabytes smaller on a busy auction house.

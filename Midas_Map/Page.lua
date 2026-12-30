@@ -56,7 +56,7 @@ local function age(ts)
 end
 
 -- the color of a change: the card's own tone, mixed step by step with Midas'
--- green (cheaper) or red (dearer), dark enough for white text on it
+-- green (cheaper) or red (more expensive), dark enough for white text on it
 local function mix(colors, v, mode)
   local k, cheap = L.Step(v, mode)
   if not k then return colors.bg1[1], colors.bg1[2], colors.bg1[3] end
@@ -379,7 +379,7 @@ function P.Refresh()
     foot.sw[i]:SetColorTexture(r, g, b, 1)
   end
   foot.cheap:SetText("cheaper " .. L.Pct(-full))
-  foot.dear:SetText(L.Pct(full) .. " dearer")
+  foot.dear:SetText(L.Pct(full) .. " more expensive")
   local top = PAD + bh + GAP
   local mh = h - top - PAD - lineH(foot.info) - 6
   local str = noteText()

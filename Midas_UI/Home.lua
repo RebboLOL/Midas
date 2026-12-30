@@ -2748,7 +2748,7 @@ do
     { help = "s_alert", on = "bought", title = "Let an alert tell you when to sell",
       text = "Set an ALERT above under the item's chart: Midas rings when a scan sees the price cross your limit." },
     { help = "oversupply", on = "returned", title = "It came back: post fewer, not cheaper",
-      text = "Most auctions that return were not too dear, there were too many of them. List no more than the market takes in a day." },
+      text = "Most auctions that return were not too expensive, there were too many of them. List no more than the market takes in a day." },
     { help = "odds", on = "returned", title = "Check the sell odds first",
       text = "The tooltip shows how likely one auction sells at the current price. Low odds even at Fair mean too much is listed." },
     { help = "quick", on = "returned", title = "Need the gold now?",
@@ -2760,7 +2760,7 @@ do
     { set = "autoScan", on = "scan", title = "Let the scan start itself",
       text = "With Auto-scan on, Midas scans when you open the auction house, as often as the server allows." },
     { help = "p_heat", on = "scan", title = "When is it cheapest?",
-      text = "The heat map of an item shows the days and hours at which your scans saw it cheap or dear." },
+      text = "The heat map of an item shows the days and hours at which your scans saw it cheap or expensive." },
     { help = "alerts", on = "alert", title = "Alerts on the chart",
       text = "Every price alert is a line on the item's chart. Change or clear it in the ALERT fields below the chart." },
     { help = "lines", on = "chart", title = "What the lines mean",
@@ -2808,7 +2808,7 @@ do
     { help = "shop.deals", need = "shop", title = "Worth more in pieces",
       text = "Disenchant deals lists gear of your last full scan that costs less than its materials bring." },
     { help = "marketmap.about", need = "marketmap", title = "The market at a glance",
-      text = "The Market map draws every item as a tile: green got cheaper, red got dearer. Click one for its chart." },
+      text = "The Market map draws every item as a tile: green got cheaper, red got more expensive. Click one for its chart." },
   }
   M.HOME_TIPS = TIPS
   local REASON = { noscan = "to get going", nowatch = "your watchlist is empty", undercut = "you were undercut",
