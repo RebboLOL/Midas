@@ -307,15 +307,18 @@ with **Bar | More | Off** and arrows to move it, resets the order, and sets the 
 on (the first tab of the bar, or the one you had open last). Module tabs start in the bar, in front of Settings and Help, and can move
 like any other; a bar with more tabs than room turns into a carousel without an end: scroll it with the mouse wheel in either direction - behind the last tab a small mark, then Start again - and the tab you open slides into view.
 
-**Arranging the Start page.** The four cards of the Start page are tiles, and three more wait off the
-page: **CHART** (the item whose chart you opened last, with its price now, Fair and a small chart),
-**BEST CRAFTS** (the recipes with the most profit per item right now) and **LEDGER** (gold in, gold out
-and the balance of the last seven days). Right-click a card title and pick **Arrange tiles**, or type
+**Arranging the Start page.** The four cards of the Start page are tiles, and more wait off the
+page, one for every other tab: **CHART** (the item whose chart you opened last, with its price now, Fair and a small chart),
+**BEST CRAFTS** (the recipes with the most profit per item right now), **LEDGER** (gold in, gold out
+and the balance of the last seven days), **TIPS** (one tip at a time, first what fits your latest
+steps, then a random one; a click opens the help page or setting behind it), **QUICK SETTINGS**
+(switches of the Settings tab), **LIVE SNIPE** (profit, budget and running snipes) and **SHOPPING
+LISTS** (what is below your limits, and the best disenchant deals). Right-click a card title and pick **Arrange tiles**, or type
 `/midas tiles`: every tile gets a grip, a dashed frame, its widths **S | M | L** and **×** in its title
 row, and a tray at the bottom lists the tiles that are not on the page. Drag a tile in front of another,
 to the end of a row or onto the tray; a row holds three units (S one, M two, L three) and the tiles
-flow in their order, so a tile that does not fit the rest of a row starts the next one. A page taller
-than the window scrolls with the mouse wheel. **Done**, another tab or closing the window locks the
+flow in their order, so a tile that does not fit the rest of a row starts the next one. The rows
+share the height of the window; a page that would get too tight to read scrolls with the mouse wheel. **Done**, another tab or closing the window locks the
 page; while it is unlocked a click on a tile does nothing else. **Settings > Interface > Start page**
 lists every tile with its width and a switch and puts the page of a fresh install back. Without
 changes the page stays exactly as before; the **Classic** view has no tiles.

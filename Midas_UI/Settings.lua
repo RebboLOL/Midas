@@ -110,7 +110,8 @@ local OPTS = {
     reset = function() if M.TilesReset then M.TilesReset() end end,
     desc = "The tiles of the Start page: their order, their width (S, M, L) and which ones show. Arrange tiles unlocks the page for dragging; a right-click on a tile's title does too. The Classic view has no tiles.",
     tags = { "start page", "dashboard", "tiles", "cards", "home", "widgets", "arrange", "layout", "reorder",
-      "hide card", "card width", "customize start", "last chart", "best crafts", "ledger" },
+      "hide card", "card width", "customize start", "last chart", "best crafts", "ledger",
+      "tips", "quick settings", "live snipe", "shopping" },
     cmd = "/midas tiles" },
   -- noReset: a fresh install starts with the shortcuts off, older installs kept them on -
   -- neither is "changed", and Reset all must not switch working shortcuts off
@@ -1234,6 +1235,7 @@ local function Switch(parent, onToggle)
   b:Paint(false)
   return b
 end
+M.SettingsSwitch = Switch      -- the QUICK SETTINGS tile of the Start page (Home.lua)
 
 -- a plain text button ("Reset", "Show in Tooltips  >")
 local function LinkButton(parent, size, colorKey)
