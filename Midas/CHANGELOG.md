@@ -1,5 +1,7 @@
 # Midas – Changelog
 
+## 1.4.15 – 2026-12-30
+
 ## 1.4.14 – 2026-12-30
 - **Market map: a new module.** The auction house as one picture, in a tab of its own: every item of your last full scan is a tile, in groups such as Herbs, Enchanting or Consumables. After the update, restart the game once instead of using /reload.
   - **Green got cheaper, red got more expensive.** Since yesterday, in 7 days or against Fair, whichever you pick.
