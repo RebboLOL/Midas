@@ -285,11 +285,12 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    performance check.
    `/midas set <word>` opens the tab with that search (`/midas set coin`).
 
-9. **Help** – ten topics on the left (**Start here, Prices & signals, Selling, The tabs, Item pages,
+9. **Help** – eleven topics on the left (**Start here, Prices & signals, Spread bars, Selling, The tabs, Item pages,
    Scans & data, Commands & keys, Troubleshooting, Glossary, Community**), each a few short articles:
    Midas in six steps with the tour and the release notes, Fair and the sell odds with a worked
    example and two illustrative charts (the Fair text reads its numbers from its chart, so both
-   follow the half-life you set), what every tab and item page is for, where the prices come from,
+   follow the half-life you set), how to read the spread bars (one bar taken apart, made from the offer book of
+   your own last full scan, and an example month full of them), what every tab and item page is for, where the prices come from,
    every slash command – **click one to put it into your chat box**, Enter runs it – answers to the
    common problems and a one-line glossary of every figure. Links open the tab, the Settings option
    or the article they name; the **‹ Back** pill returns to Help. The **search box** finds an article
@@ -573,7 +574,7 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   the units on offer spread over the prices. Thin stem = the cheapest 25% of the units, thick bar = the middle half
   with a notch at 50%, dimmer stem = up to 95%, fading out where it leaves the chart (the dearest 5% are left out);
   gold below Fair, violet above. Hover a day for the numbers. Midas records it with each of your full scans and
-  keeps 90 days, so it starts with the first full scan on 1.4.13.
+  keeps 90 days, so it starts with the first full scan on 1.4.13. **Help > Spread bars** shows how to read them.
 - **Beta switch** – crafting is in beta. **Enable crafting** next to the BETA plaque in the tab (or Settings >
   *Crafting (beta)*) turns all of it off: the tree, the Crafted price and line in Charts, the tooltip craft
   lines and the *Craft tree* links. The recipes your characters know keep being recorded meanwhile.

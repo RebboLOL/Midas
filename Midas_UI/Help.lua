@@ -1,5 +1,6 @@
--- Midas – Help tab. Ten topics on the left, each a few short articles in
--- cards: how the prices are made (with the two example charts), what every tab
+-- Midas – Help tab. Eleven topics on the left, each a few short articles in
+-- cards: how the prices are made (with the two example charts), how to read the
+-- bars of Charts > Spread (one of your own taken apart, a month of them), what every tab
 -- and item page is for, where the data comes from, every slash command (a
 -- click puts it into the chat box), answers to common problems, a glossary of
 -- every figure and the community. The search box finds an article by its
@@ -21,6 +22,8 @@ local PAD, RPAD = 12, 9           -- row padding: sides, top / bottom
 local LPAD = 6                    -- top / bottom of the one-line rows (terms, commands)
 local SB_W = 18                   -- the scroll bar sits right of the cards
 local DEMO_MAXW, DEMO_H = 720, 150   -- the example charts under their text (taller with the text size)
+-- the ones that need more height; the offer book gives its picture as many rows as it has prices
+local DEMO_TALL = { spread = function() return M.HelpSpreadHeight and M.HelpSpreadHeight() or 176 end, month = 230 }
 
 local function hx(c) return string.format("|cff%02x%02x%02x", c[1] * 255, c[2] * 255, c[3] * 255) end
 local HI, WHT = "|cffffe2a3", hx(C.text)
@@ -78,6 +81,7 @@ M.HelpToChat = toChat
 local TOPICS = {
   { id = "start",     name = "Start here",       blurb = "Midas in six steps, the tour and the release notes." },
   { id = "prices",    name = "Prices & signals", blurb = "How your scans become Current, Fair and a BUY or SELL signal, and what the lines on a chart mean." },
+  { id = "spread",    name = "Spread bars",      blurb = "What the bars behind the price line say about the offers: one bar taken apart, the shapes to look for, and a whole month of them." },
   { id = "selling",   name = "Selling",          blurb = "Will it sell, and how fast? Sell odds, sell speed, your own record and the helpers at the auction house." },
   { id = "tabs",      name = "The tabs",         blurb = "What each tab of the window is for. The links open it; the Back pill in the window header returns here." },
   { id = "items",     name = "Item pages",       blurb = "Every item links to every page Midas has for it, and the item tooltip carries the key numbers." },
@@ -133,6 +137,36 @@ local ODDS_TEXT = "Every auction ends SOLD or EXPIRED; Midas logs both, with how
   .. "is 10g: ask 10g and about 7 in 10 auctions sell, ask Fair (11g) and half of them, ask 13g (+30%) and only about 1 in 6. "
   .. "\226\128\156~11% odds at this price\226\128\157 next to the signal in the Charts tab simply reads that curve at today's price."
 
+-- Spread bars: the text names the numbers of the bar in the picture
+-- (Charts.lua M.HelpSpreadExample), your own scan as soon as there is one
+local function barText()
+  local e = M.HelpSpreadExample and M.HelpSpreadExample()
+  if not e then return "One bar stands for one full scan: how the units on offer spread over the prices." end
+  local function g(v) return WHT .. M.MoneyPlain(v) .. "|r" end
+  local from = e.id and ("The picture shows " .. WHT .. e.name .. "|r from your full scan of " .. M.DayLabelW(M.DayOf(e.ts)) .. ", " .. M.Clock(e.ts) .. ". ")
+    or "The picture shows an example, until a full scan of yours has an item on your watchlist that shows all parts clearly. "
+  local t = "One bar stands for one full scan. It lines up every unit on offer from cheap to dear and marks the prices on the way. "
+    .. from .. "Of " .. WHT .. e.units .. "|r units, the cheapest quarter costs " .. g(e.low) .. " to " .. g(e.q[1])
+    .. ": the thin stem, which starts at the price line. The middle half reaches up to " .. g(e.q[3])
+    .. ": the thick bar. The notch at " .. g(e.q[2]) .. " is the halfway mark. The dimmer stem runs on to " .. g(e.q[4])
+    .. ", and the dearest 5% are left out, so one absurd auction cannot stretch the bar."
+  if e.fair then t = t .. " In the bar gold is below Fair (" .. g(e.fair) .. ") and violet above it; the offer book shows prices below Fair in green." end
+  return t
+end
+local function spreadCap()
+  local e = M.HelpSpreadExample and M.HelpSpreadExample()
+  if e and e.id then return "YOUR SCAN \194\183 " .. e.name .. " \194\183 " .. M.DayLabelW(M.DayOf(e.ts)) .. ", " .. M.Clock(e.ts) end
+  return "EXAMPLE \194\183 the offer book of one scan and the bar made of it"
+end
+local function spreadDaysText()
+  local days = M.db and type(M.db.spread) == "table" and M.RealmKey and M.db.spread[M.RealmKey()]
+  local n = 0
+  for _ in pairs(type(days) == "table" and days or {}) do n = n + 1 end
+  return "Tick Spread above the big chart. Every full scan records the bars of all items, the last scan of a day counts, and 90 days are kept. "
+    .. "One full scan a day is enough for a chart like the month above. Recorded here so far: " .. WHT .. n .. (n == 1 and " day" or " days") .. "|r. "
+    .. "A day without a full scan of your own shows the price line only, and so does gear with a random suffix. Price scans, quick scans and the neutral auction house record no bars."
+end
+
 local E = {
   -- Start here ----------------------------------------------------------------
   { id = "s_scan", t = "start", sec = "Get going", kind = "step", num = 1, title = "Scan the auction house",
@@ -181,8 +215,8 @@ local E = {
     body = "Even at the trimmed market level one auction is unlikely to sell: more is listed than buyers take. Fair stays at the market level instead of chasing the price down \226\128\148 post fewer, not cheaper.",
     tags = { "oversupplied", "too many", "flooded", "saturated", "low odds" } },
   { id = "lines", t = "prices", sec = "On the chart", title = "Lines and dots",
-    body = "Gold: the daily cheapest price, with a faint glow under it; a dashed gap is a day without a scan. Purple: Fair. Blue: Floor MA. Dots: your own buys and sells, with a rose ring when made at a neutral auction house; a small rose dot at the edge of the Charts tab is a neutral trade off the scale, hover it for the price. Mint: Crafted, what the item cost to make (Crafting, beta). Rose: your scans at a neutral auction house (Settings > Charts). Faint grey lines with the values at the left edge mark round prices, if you switch them on (Settings > Charts). Spread, above the chart, puts one bar per day behind the line that shows how the units on offer spread over the prices: the thin stem holds the cheapest 25%, the thick bar the middle half with a notch at 50%, the dimmer stem runs up to 95%; gold is below Fair, violet above. It is recorded with each of your full scans and kept for 90 days. Crafted, Fair, My trades and Floor MA switch on and off at the top right of the window.",
-    go = { { "Price spread", openSetting("chartSpread") }, { "Neutral AH line", openSetting("chartNeutral") }, { "Price axis labels", openSetting("chartValueTicks") }, { "Line style", openSetting("lineStyle") } },
+    body = "Gold: the daily cheapest price, with a faint glow under it; a dashed gap is a day without a scan. Purple: Fair. Blue: Floor MA. Dots: your own buys and sells, with a rose ring when made at a neutral auction house; a small rose dot at the edge of the Charts tab is a neutral trade off the scale, hover it for the price. Mint: Crafted, what the item cost to make (Crafting, beta). Rose: your scans at a neutral auction house (Settings > Charts). Faint grey lines with the values at the left edge mark round prices, if you switch them on (Settings > Charts). Spread, above the chart, puts one bar per day behind the line: how the units on offer spread over the prices. Crafted, Fair, My trades and Floor MA switch on and off at the top right of the window.",
+    go = { { "Read the spread bars", "@sp_bar" }, { "Neutral AH line", openSetting("chartNeutral") }, { "Price axis labels", openSetting("chartValueTicks") }, { "Line style", openSetting("lineStyle") } },
     tags = { "legend", "colors", "spread", "box plot", "quantity", "distribution", "median", "range", "purple line", "blue line", "mint line", "rose line", "dots", "dashed", "glow", "chart lines", "price labels", "axis labels", "grid lines" } },
   { id = "floorma", t = "prices", sec = "On the chart", title = "Floor MA \226\128\148 the blue line",
     body = "The moving average of the daily cheapest prices over 20 days \226\128\148 a third of the history while it is shorter than 60 days, at least 4. It runs over the whole history, so the line stays the same in every timeframe.",
@@ -197,6 +231,37 @@ local E = {
   { id = "score", t = "prices", sec = "Ranking", title = "Score",
     body = "margin x liquidity x confidence. Margin is the spread between the 25th and the 75th percentile of the daily prices, capped at 150%; liquidity is the average quantity listed / 20, capped at 1; confidence grows with the days of data and is full at 10. An item is rated after 4 days of scans with about 5 or more listed on average.",
     tags = { "score", "ranking", "opportunity", "flip", "best items", "top picks", "margin" } },
+
+  -- Spread bars ---------------------------------------------------------------
+  { id = "sp_bar", t = "spread", sec = "One bar", demo = "spread", title = "How to read a bar",
+    body = barText, go = { { "Charts tab", openTab("Charts") }, { "How Fair is made", "@fair" } },
+    tags = { "spread", "spread bars", "price spread", "box plot", "candles", "candlestick", "distribution", "quantity", "median", "percentile", "notch", "stem", "violet bar", "gold bar" } },
+  { id = "sp_short", t = "spread", sec = "What the shape tells you", kind = "term", title = "Short thick bar",
+    body = "Sellers agree: half of the units ask nearly the same price. An offer well above the bar has a lot of stock in front of it.", tags = { "spread bars", "narrow" } },
+  { id = "sp_tall", t = "spread", sec = "What the shape tells you", kind = "term", title = "Tall thick bar",
+    body = "Sellers disagree: the units spread over a wide range of prices. The lowest price alone says little about this market.", tags = { "spread bars", "wide" } },
+  { id = "sp_low", t = "spread", sec = "What the shape tells you", kind = "term", title = "Bar close to the line",
+    body = "Plenty of stock near the lowest price. Buying the cheapest units hardly moves the price, and a new auction competes with all of it.", tags = { "spread bars", "wall", "flooded" } },
+  { id = "sp_stem", t = "spread", sec = "What the shape tells you", kind = "term", title = "Long stem below the bar",
+    body = "The cheap end is thinly stocked. Once those few units are sold, the lowest price can jump up to the bar.", tags = { "spread bars", "thin", "buyout" } },
+  { id = "sp_notch", t = "spread", sec = "What the shape tells you", kind = "term", title = "Notch low in the bar",
+    body = "Within the middle half the units crowd at the cheaper end; a notch near the top means they crowd at the dearer end.", tags = { "spread bars", "median", "50%" } },
+  { id = "sp_color", t = "spread", sec = "What the shape tells you", kind = "term", title = "Gold and violet",
+    body = "Gold units ask less than Fair of that day, violet ones more. Fair is built from each day's lowest price, so a mostly violet bar is normal; a mostly gold one means that much of the supply is cheap.", tags = { "spread bars", "colors", "purple" } },
+  { id = "sp_month", t = "spread", sec = "A month of bars", demo = "month", title = "What a full month shows",
+    body = "The price line follows the cheapest unit. The bars show what stands behind it, and side by side they show a change coming. "
+      .. HI .. "1|r Calm: short bars that hardly move, stock and price in balance. "
+      .. HI .. "2|r Flooded: more units come in, the bars sink with the line and stay close to it. The low price rests on a lot of stock. "
+      .. HI .. "3|r Thin floor: the line still looks cheap, but the bars have climbed away from it. Only a few cheap units are left. "
+      .. HI .. "4|r The line follows: they are sold, and the lowest price moves up to where the bars already were. "
+      .. "Real markets are less tidy, and a thin floor can also fill up again. Hover a day for its numbers.",
+    go = { { "Timeframes", "@ranges" } }, tags = { "spread bars", "month", "1m", "trend", "price jump", "supply", "history" } },
+  { id = "sp_limits", t = "spread", sec = "Good to know", title = "Offers, not sales",
+    body = "The bars show what sellers ask, not what buyers pay. Whether an auction will sell at a price is the job of the sell odds.",
+    go = { { "Sell odds", "@odds" } }, tags = { "spread bars", "demand", "sold" } },
+  { id = "sp_record", t = "spread", sec = "Good to know", title = "Switch it on and fill it up",
+    body = spreadDaysText, go = { { "Price spread setting", openSetting("chartSpread") }, { "Auto-scan setting", openSetting("autoScan") } },
+    tags = { "spread bars", "no bars", "missing bars", "90 days", "record", "enable spread", "full scan" } },
 
   -- Selling -------------------------------------------------------------------
   { id = "odds", t = "selling", sec = "Will it sell?", demo = "odds", title = "Sell odds \226\128\148 will ONE auction sell?",
@@ -577,7 +642,7 @@ end
 -- M.RegisterHelpTopic(topic) -> true | false, err   (module topics only)
 --   topic = { id, name, blurb, order }; id "<moduleId>" or "<moduleId>.<name>";
 --   order sorts the module topics among themselves (default 1000 + n), they
---   always follow the ten core topics
+--   always follow the core topics
 -- Error words: "id" (not a table / malformed id / no title or name),
 --   "reserved", "unknown module" (only checked while M.Module exists),
 --   "duplicate", "topic" (no such topic or not a string), "kind" (unknown kind).
@@ -774,7 +839,10 @@ local SUGGEST = { "fair", "sell odds", "not selling", "scan", "alerts", "lua err
 local CAP = {
   fair = "EXAMPLE \194\183 daily lows, one trimmed spike, base and Fair",
   odds = "EXAMPLE \194\183 x-axis = your ASKING price (not time) \194\183 floor 10g",
+  spread = spreadCap,
+  month = "EXAMPLE \194\183 30 days with one full scan each \194\183 hover a day",
 }
+local DEMO_FN = { fair = "RenderHelpFair", odds = "RenderHelpOdds", spread = "RenderHelpSpread", month = "RenderHelpSpreadMonth" }
 
 -- ===== search ================================================================
 -- words that only frame a question ("how do i", "why is my") or say what to
@@ -1110,7 +1178,7 @@ function M.BuildHelp(panel)
     end
     if e.demo then
       r.canvas = CreateFrame("Frame", nil, r)
-      r.cap = T.Text(r, T.SIZE.tiny, "muted", T.FONT_MED); r.cap:SetText(CAP[e.demo] or "")
+      r.cap = T.Text(r, T.SIZE.tiny, "muted", T.FONT_MED)
     end
     return r
   end
@@ -1121,13 +1189,20 @@ function M.BuildHelp(panel)
   end
 
   -- the example chart of an article, drawn again only when its size, the text
-  -- size or the Fair half-life (it shapes the example base) changed
+  -- size, the Fair half-life (it shapes the example base) or the bar taken
+  -- from your own scan changed
   function s.renderDemo(r)
-    local fn = (r.e.demo == "fair") and M.RenderHelpFair or M.RenderHelpOdds
+    local fn = M[DEMO_FN[r.e.demo] or ""]
     if not fn then return end
     local w, h = math.floor(r.canvas:GetWidth() or 0), math.floor(r.canvas:GetHeight() or 0)
     local hl = (M.FairHalflife and M.FairHalflife()) or 7
     local key = w .. "x" .. h .. "@" .. T.fontScale .. T.fontFace .. "/" .. hl
+    if r.e.demo == "spread" then
+      local e = M.HelpSpreadExample()
+      key = key .. "/" .. (e.id or 0) .. "/" .. (e.ts or 0) .. "/" .. (e.fair or 0)
+    elseif r.e.demo == "month" then
+      key = key .. "/" .. M.DayOf(time())
+    end
     if r.demoKey == key then return end
     r.demoKey = key
     fn(r.canvas)
@@ -1185,7 +1260,10 @@ function M.BuildHelp(panel)
     -- the example chart under its text, as wide as the text (labels need room)
     if demo then
       local cw = math.min(textW, DEMO_MAXW)
-      local ch = math.floor(DEMO_H * math.max(1, T.fontScale) + 0.5)
+      local dh = DEMO_TALL[e.demo] or DEMO_H
+      if type(dh) == "function" then dh = dh() end
+      local ch = math.floor(dh * math.max(1, T.fontScale) + 0.5)
+      r.cap:SetText(txt(CAP[e.demo]))
       r.canvas:ClearAllPoints(); r.canvas:SetPoint("TOPLEFT", x0, -(y + 10)); r.canvas:SetSize(cw, ch)
       r.cap:ClearAllPoints(); r.cap:SetPoint("TOPLEFT", r.canvas, "BOTTOMLEFT", 0, -4)
       T.FitLabel(r.cap, cw)
@@ -1404,12 +1482,10 @@ function M.BuildHelp(panel)
     -- topic list
     local ny = -TOP_H
     local nh = math.max(26, lineH(T.SIZE.body) + 10)
-    if #s.nav > CORE_TOPICS then
-      -- module topics: the list closes up rather than run past the panel
-      local ph = panel:GetHeight() or 0
-      if ph < 100 then ph = 426 end
-      nh = math.max(lineH(T.SIZE.body) + 2, math.min(nh, math.floor((ph - TOP_H) / #s.nav) - 2))
-    end
+    -- large text or module topics: the list closes up rather than run past the panel
+    local navH = panel:GetHeight() or 0
+    if navH < 100 then navH = 426 end
+    nh = math.max(lineH(T.SIZE.body) + 2, math.min(nh, math.floor((navH - TOP_H) / #s.nav) - 2))
     for _, b in ipairs(s.nav) do
       local active = mode == "browse" and b.tp.id == s.topic
       local n = (mode == "search") and (perTopic[b.tp.id] or 0) or 0
@@ -1521,7 +1597,7 @@ function M.BuildHelp(panel)
     end
     content:SetHeight(math.max(1, y))
     -- the example charts, once their rows are placed
-    for _, id in ipairs({ "fair", "odds" }) do
+    for _, id in ipairs({ "fair", "odds", "sp_bar", "sp_month" }) do
       local r = s.rows[id]
       if r and r:IsShown() and r.canvas and r.canvas:IsShown() then s.renderDemo(r) end
     end
