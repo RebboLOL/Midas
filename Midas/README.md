@@ -604,9 +604,9 @@ and keeps them moving with the market: Buy to a share below the item's normal pr
 Fair - or below the sell wall, where that is lower, and Sell from at the first sell wall (where the offers above Buy to add up to 3 % of all
 units listed) or the cheapest regular offer. Settings > Live Snipe
 picks the share and the rules. SELL arms once nobody else stands below Sell from - the cheaper offers in
-front are bought up first. Typing a limit switches Auto off for that item. In a price spike the limits of Auto climb with the market:
-when it stands 25 % or more above Fair, the terminal and a chat line say so, and a BUY that costs 10 % or more
-above Fair turns the button orange and names the percentage. Auto only sets limits:
+front are bought up first. Typing a limit switches Auto off for that item. The normal price is never above Fair, so in a price spike
+Buy to stays below Fair and Auto waits for cheaper offers; when the market stands 25 % or more above Fair, the terminal
+and a chat line say so. Auto only sets limits:
 every purchase and every post is still your press.
 
 A post asks the price of the cheapest other offer, never less than Sell from; gear that does not stack goes one
