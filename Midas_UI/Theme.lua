@@ -195,6 +195,26 @@ function T.FitFigure(fs)
 end
 function T.DenseScale() return math.min(T.fontScale, T.FONT_SCALE_DENSE) end
 
+-- Another addon can park a window out of sight at a scale near zero
+-- (TradeSkillMaster does that to the auction house while its own tab is open).
+-- Text on it then measures thousands of units wide.
+function T.Parked(fr)
+  local s = fr and fr.GetEffectiveScale and fr:GetEffectiveScale()
+  local issecret = rawget(_G, "issecretvalue")
+  if type(s) ~= "number" or (issecret and issecret(s)) then return false end
+  return s < 0.05
+end
+-- The width of a font string's text, for widgets that size themselves from it:
+-- on a parked window the same text is measured on the screen itself.
+local ruler
+function T.TextWidth(fs)
+  if not T.Parked(fs:GetParent()) then return fs:GetStringWidth() or 0 end
+  if not ruler then ruler = UIParent:CreateFontString(nil, "OVERLAY"); ruler:Hide() end
+  ruler:SetFont(fs:GetFont())
+  ruler:SetText(fs:GetText() or "")
+  return ruler:GetStringWidth() or 0
+end
+
 -- Widgets that size themselves from their text measure again after a new
 -- text size; fn runs once the fonts carry it.
 function T.OnFontScale(fn) relayout[#relayout + 1] = fn end
@@ -404,7 +424,7 @@ function T.Segment(parent, options, onSelect)
   function seg:Layout()
     local x = 2
     for _, b in ipairs(self.buttons) do
-      local w = math.floor(b.fs:GetStringWidth() + 0.5) + 18
+      local w = math.floor(T.TextWidth(b.fs) + 0.5) + 18
       b:SetSize(w, h); b:ClearAllPoints(); b:SetPoint("LEFT", x, 0)
       x = x + w
     end

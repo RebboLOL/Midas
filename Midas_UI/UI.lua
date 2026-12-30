@@ -2130,7 +2130,7 @@ local function dockToggle(parent, label, isOn, tipTitle, tipBody, onClick)
   b.box:SetSize(6, 6); b.box:SetPoint("LEFT", 6, 0)
   b.fs = T.Text(b, T.SIZE.tiny, "muted", T.FONT_MED)
   b.fs:SetPoint("LEFT", 16, 0); b.fs:SetText(label); T.Dense(b.fs)
-  local function fit() b:SetWidth(math.floor((b.fs:GetStringWidth() or 30) + 0.5) + 23) end
+  local function fit() b:SetWidth(math.floor(T.TextWidth(b.fs) + 0.5) + 23) end
   fit()
   if T.OnFontScale then T.OnFontScale(fit) end
   function b:Paint()
@@ -2193,6 +2193,14 @@ local ahChartFill
 local function ahChartDraw(force)
   local f = ahc
   if not (f and f:IsShown() and f._id and f._hasData) then return false end
+  -- the AH window is parked out of sight (T.Parked): its labels cannot be
+  -- measured now, the dock watch draws once the window is back
+  if T.Parked(f) then
+    f._parked = true
+    if force then f._sig = nil end
+    return false
+  end
+  f._parked = nil
   local cv = f.canvas
   local w, h = cv:GetWidth() or 0, cv:GetHeight() or 0
   if w < 60 or h < 40 then return false end
@@ -2493,7 +2501,12 @@ local function ahDockWatch(self, el)
     end
   end
   if ahc and ahc._want and chartOn() and not ahc._dismissed then
-    if ahc:IsShown() then ahChartRefit() else M.ShowAHChart(ahc._want) end
+    if ahc:IsShown() then
+      ahChartRefit()
+      if ahc._parked then ahChartDraw() end
+    else
+      M.ShowAHChart(ahc._want)
+    end
   end
 end
 

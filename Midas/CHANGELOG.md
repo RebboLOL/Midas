@@ -1,6 +1,7 @@
 # Midas – Changelog
 
 ## 1.4.15 – 2026-12-30
+- **Fixed: bars across the whole screen at the auction house.** With TradeSkillMaster's tab open first, the buttons on the docked offer book and price chart grew far too wide and raised a TexCoord error.
 
 ## 1.4.14 – 2026-12-30
 - **Market map: a new module.** The auction house as one picture, in a tab of its own: every item of your last full scan is a tile, in groups such as Herbs, Enchanting or Consumables. After the update, restart the game once instead of using /reload.
