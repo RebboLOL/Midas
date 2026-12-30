@@ -17,7 +17,7 @@ local DEBOUNCE   = 0.4   -- s item diff debounce
 local SEED_WAIT  = 5.0   -- s after login/zoning before item diffs count
 local REBOOK     = 10    -- s a fallback booking can still be corrected by a late cause
 local KEEP_DAYS  = 120   -- daily detail; older days fold into months
-local TOP_ITEMS  = 12    -- items kept per category and day
+local TOP_ITEMS  = 40    -- items kept per category and day (12 before 1.4.13)
 local TOP_PARTNERS = 20
 local RECENT_MAX = 300
 local SUBSET_MAX = 8
@@ -1871,7 +1871,6 @@ local function itemList(r, cat)
     if a.qty ~= b.qty then return a.qty > b.qty end
     return a.id < b.id
   end)
-  for i = #list, 9, -1 do list[i] = nil end
   return (#list > 0) and list or nil, (count > 0) and count or nil
 end
 
@@ -1889,7 +1888,6 @@ local function mergeItems(a, b)
     if x.value ~= y.value then return x.value > y.value end
     return x.id < y.id
   end)
-  for i = #out, 9, -1 do out[i] = nil end
   return out
 end
 

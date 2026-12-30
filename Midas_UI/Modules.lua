@@ -1448,10 +1448,11 @@ local function buildTile(h, d)
     end
   end
   local ok, err = M.RegisterTile({ id = d.id .. ".tile", module = d.id, title = title, colorKey = "purple",
-    sizes = t.sizes, size = t.size, tall = t.tall, on = false, safe = true, origin = name, jump = jump,
+    sizes = t.sizes, high = t.high, size = t.size, tall = t.tall, on = false, safe = true, origin = name, jump = jump,
     help = { title, { "A tile of the module " .. name .. ".", d.tab and "Click the title: the module's tab." or nil } },
     build = function(c)
-      c.ctx:SetText(name)
+      -- a tile that carries the module's name already does not say it twice
+      c.ctx:SetText(title:lower() ~= name:lower() and name or "")
       c.ctx:SetWordWrap(false); c.ctx:SetJustifyH("LEFT")
       local body = CreateFrame("Frame", nil, c)
       body:SetPoint("TOPLEFT", c, "TOPLEFT", TILE_PAD, -TILE_HEAD)
@@ -1822,7 +1823,9 @@ function UI.Text(parent, size, color, weight)
     bad("Text", 4, '"regular", "medium" or "semi"')
   end
   local font = (weight == "medium" and T.FONT_MED) or (weight == "semi" and T.FONT_SEMI) or T.FONT
-  return T.Text(parent, (type(size) == "string" and T.SIZE[size]) or size or T.SIZE.body, color or "text", font)
+  local fs = T.Text(parent, (type(size) == "string" and T.SIZE[size]) or size or T.SIZE.body, color or "text", font)
+  T.Dense(fs)      -- module layouts are made for texts of up to 130 %
+  return fs
 end
 
 function UI.Surface(parent, fill, border)
@@ -1835,7 +1838,9 @@ function UI.Button(parent, label, w, h)
   if not isFrame(parent) then bad("Button", 1, "a frame") end
   if not okText(label, 80) then bad("Button", 2, "a text of at most 80 characters") end
   optNum(w, "Button", 3, 1, 2000); optNum(h, "Button", 4, 1, 2000)
-  return T.Button(parent, esc(label), w, h)
+  local b = T.Button(parent, esc(label), w, h)
+  T.Dense(b.text)
+  return b
 end
 
 function UI.Chip(parent, h, compact)
@@ -1843,6 +1848,7 @@ function UI.Chip(parent, h, compact)
   optNum(h, "Chip", 2, 1, 200)
   if compact ~= nil and type(compact) ~= "boolean" then bad("Chip", 3, "true, false or nil") end
   local b = T.Chip(parent, h, compact)
+  T.Dense(b.fs, b.ex, b.ar)
   -- the chip's color is a copy: the theme's own color stays out of reach
   local function copyCol(c) return { c[1], c[2], c[3], c[4] } end
   b.col = copyCol(b.col)
@@ -1861,6 +1867,7 @@ function UI.Checkbox(parent, label, onToggle)
   optStr(label, "Checkbox", 2, 80); optFn(onToggle, "Checkbox", 3)
   local ref = {}
   ref.w = withFits(T.Checkbox, parent, escOpt(label), own(onToggle, ref))
+  ref.w:Dense()
   return ref.w
 end
 
@@ -1882,6 +1889,7 @@ function UI.Segment(parent, options, onSelect)
   optFn(onSelect, "Segment", 3)
   local ref = {}
   local seg = withFits(T.Segment, parent, list, own(onSelect, ref))
+  seg:Dense()
   ref.w = type(seg) == "table" and seg.frame or seg
   return seg
 end

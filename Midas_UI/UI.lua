@@ -1502,6 +1502,7 @@ local function ahBookPanel()
   ahb.head = T.Text(ahb, T.SIZE.tiny, "muted", T.FONT_MED)
   ahb.head:SetPoint("TOPLEFT", 10, -46)
   ahb.head:SetText("OFFER BOOK  \194\183  right-click: all pages")
+  T.Dense(ahb.title, ahb.sub, ahb.head)
   -- small X: hides the dock for this AH visit (Settings turns it off for good)
   if T.Close then
     local xb = T.Close(ahb)
@@ -2128,7 +2129,7 @@ local function dockToggle(parent, label, isOn, tipTitle, tipBody, onClick)
   b.box = b:CreateTexture(nil, "OVERLAY")
   b.box:SetSize(6, 6); b.box:SetPoint("LEFT", 6, 0)
   b.fs = T.Text(b, T.SIZE.tiny, "muted", T.FONT_MED)
-  b.fs:SetPoint("LEFT", 16, 0); b.fs:SetText(label)
+  b.fs:SetPoint("LEFT", 16, 0); b.fs:SetText(label); T.Dense(b.fs)
   local function fit() b:SetWidth(math.floor((b.fs:GetStringWidth() or 30) + 0.5) + 23) end
   fit()
   if T.OnFontScale then T.OnFontScale(fit) end
@@ -2229,6 +2230,7 @@ local function ahChartPanel()
   ahc.head = T.Text(ahc, T.SIZE.tiny, "muted", T.FONT_MED)
   ahc.head:SetPoint("TOPLEFT", 10, -46)
   ahc.head:SetText("PRICE CHART  \194\183  right-click: all pages")
+  T.Dense(ahc.title, ahc.sub, ahc.head)
   -- small X: hides the dock for this AH visit (Settings turns it off for good)
   if T.Close then
     local xb = T.Close(ahc)
@@ -2965,12 +2967,26 @@ local COL_HELP = {
 -- neutral auction house, next to what the item costs at yours.
 local NEU_COLS = {
   category = { "Your AH", "Your auction house", "The last price seen at your faction's auction house, to compare with the neutral one." },
-  today    = { "Seen", "Last seen", "When you last saw the item at a neutral auction house." },
+  today    = { "vs yours", "Neutral price vs your auction house", "How far the neutral price is from the price at your own auction house. Click to sort: where the neutral one is priciest first, click again for where it is cheapest.\n\n|cff5BD178Green|r = cheaper there, and selling it at home still pays after the 5% cut.\n|cffF0635ARed|r = pricier there, and selling it there still pays after the 15% cut.\nGrey = the cut eats the gap, or your newest scan at home did not find the item." },
   cur      = { "Neutral", "Neutral price", "The cheapest price of your newest scan at a neutral auction house (Booty Bay, Gadgetzan, Everlook)." },
   delta    = { "vs Fair", "Neutral price vs Fair", "The neutral price against the item's Fair price at your auction house.\n\n|cff5BD178Below (green)|r = cheaper there than it is worth at home, a buy.\n|cffF0635AAbove (red)|r = pricier there, a place to sell (the neutral cut is 15%, not 5%)." },
-  avgQty   = { "Qty", "Quantity", "Units listed at the neutral auction house on the day you last saw it." },
-  days     = { "Days", "Days of data", "On how many of the last 60 days you scanned the item at a neutral auction house." },
+  avgQty   = { "Seen", "Last seen", "When you last saw the item at a neutral auction house." },
+  days     = { "Qty", "Quantity", "Units listed at the neutral auction house on the day you last saw it." },
 }
+
+-- The gap between the two auction houses: neutral price / price at home - 1
+-- (nil without both), and the color of the side it pays on after the cut there
+-- (5% at home, 15% at a neutral one); "sub" = it pays on neither, "muted" = the
+-- newest scan at home did not find the item, its price there is an old one.
+local function neutralGap(m, n)
+  local home = m and m.cur
+  if not n or not home or home <= 0 then return nil end
+  local col = "sub"
+  if M.NotListed and M.NotListed(m) then col = "muted"
+  elseif n.cur < home * 0.95 then col = "green"
+  elseif n.cur * 0.85 > home then col = "red" end
+  return n.cur / home - 1, col
+end
 
 -- Today's recommendation from the latest price vs Fair (Top-Picks logic).
 local function todaySignal(m, key)
@@ -3000,10 +3016,10 @@ local function rankSortVal(e, fld, neu)
     if fld == "category" then return e.m and e.m.cur end
     local n = neu(e.key)
     if not n then return nil end
-    if fld == "today" then return n.ts
+    if fld == "today" then return (neutralGap(e.m, n))
     elseif fld == "cur" then return n.cur
-    elseif fld == "avgQty" then return n.qty
-    elseif fld == "days" then return n.days end
+    elseif fld == "avgQty" then return n.ts
+    elseif fld == "days" then return n.qty end
     local fair = e.m and e.m.fair
     return (fair and fair > 0) and (n.cur / fair - 1) or nil
   end
@@ -3099,8 +3115,8 @@ local function CreateRankTab(panel, opts)
     if neuGen ~= gen then neuGen, neuBy = gen, {} end
     local n = neuBy[key]
     if n == nil then
-      local cur, ts, qty, _, days = M.NeutralPrice(key)
-      n = cur and { cur = cur, ts = ts, qty = qty, days = days } or false
+      local cur, ts, qty = M.NeutralPrice(key)
+      n = cur and { cur = cur, ts = ts, qty = qty } or false
       neuBy[key] = n
     end
     return n
@@ -3209,7 +3225,8 @@ local function CreateRankTab(panel, opts)
       st.neuToggle = nb
       if T.HelpTip then
         T.HelpTip(nb, "Neutral AH", {
-          "Shows the prices of the neutral auction houses (Booty Bay, Gadgetzan, Everlook) instead of your own: last neutral price, when you saw it, and how it compares with Fair and with the price at home.",
+          "Shows the prices of the neutral auction houses (Booty Bay, Gadgetzan, Everlook) instead of your own: last neutral price, when you saw it, and how it compares with the price at home and with Fair.",
+          "Click the \"vs yours\" header to put the largest gaps between the two auction houses on top.",
           "They come from your own scans there: open a neutral auction house and scan. \"Browse all items\" then lists everything you saw." })
       end
     end
@@ -3789,13 +3806,14 @@ local function CreateRankTab(panel, opts)
     local fair = m and m.fair
     local function put(i, txt, col) fs[i]:SetText(txt or "\226\128\147"); colorize(fs[i], txt and col or C.muted) end
     put(2, m and m.cur and M.MoneyPlain(m.cur) or nil, C.sub)
-    put(3, n and M.NeutralAge(n.ts) or nil, C.sub)
+    local gap, gcol = neutralGap(m, n)
+    put(3, gap and string.format("%+.0f%%", gap * 100) or nil, C[gcol or "sub"] or C.sub)
     put(4, n and M.MoneyPlain(n.cur) or nil, C.neutral)
     put(5, fair and M.MoneyPlain(fair) or nil, C.sub)
     local d = (n and fair and fair > 0) and (n.cur / fair - 1) or nil
     put(6, d and string.format("%+.0f%%", d * 100) or nil, d and C[M.DeltaColor and M.DeltaColor(d) or "sub"] or C.sub)
-    put(7, n and tostring(math.floor((n.qty or 0) + 0.5)) or nil, C.sub)
-    put(8, n and tostring(n.days) or nil, C.sub)
+    put(7, n and M.NeutralAge(n.ts) or nil, C.sub)
+    put(8, n and tostring(math.floor((n.qty or 0) + 0.5)) or nil, C.sub)
     put(9, fair and m.score and string.format("%.2f", m.score) or nil, C.accent)
   end
 
@@ -4556,6 +4574,7 @@ function M.BuildTrades(panel)
     local val = T.Text(panel, T.SIZE.h2 + 2, "text", T.FONT_SEMI)
     val:SetPoint("TOPLEFT", x, -47); val:SetWidth(w)
     val.lbl = lbl
+    T.Dense(lbl, val)
     if tip and T.HelpTip then
       local hb = CreateFrame("Button", nil, panel)
       hb:SetPoint("TOPLEFT", x, -34); hb:SetSize(w, 32)
@@ -4587,7 +4606,7 @@ function M.BuildTrades(panel)
   st.sRate  = stat(832, 112, "SELL-THROUGH")
   -- own consumption, tucked under the BOUGHT stat
   st.sCons = T.Text(panel, T.SIZE.tiny, "muted", T.FONT_MED)
-  st.sCons:SetPoint("TOPLEFT", 580, -64); st.sCons:SetWidth(160); st.sCons:SetJustifyH("LEFT")
+  st.sCons:SetPoint("TOPLEFT", 580, -64); st.sCons:SetWidth(160); st.sCons:SetJustifyH("LEFT"); T.Dense(st.sCons)
 
   local div = T.Divider(panel)
   div:SetPoint("TOPLEFT", 0, -74); div:SetPoint("TOPRIGHT", 0, -74)
@@ -5406,6 +5425,7 @@ function M.BuildWealth(panel)
   local lh = T.Text(panel, T.SIZE.tiny, "muted", T.FONT_MED)
   lh:SetPoint("TOPLEFT", 580, -4); lh:SetText("TOP LOSERS")
   w.mvHeads = { gh, lh }
+  T.Dense(lbl, gh, lh)
   local function miniTip(self)
     local e = self.e; if not e then return end
     OpenInfoTip()
@@ -5631,7 +5651,7 @@ function M.BuildWealth(panel)
       end
       if cls == "Auctions" then
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Value still listed on the AH, discounted by how likely each lot is to sell.", C.muted[1], C.muted[2], C.muted[3], true)
+        GameTooltip:AddLine("Value still listed on the AH: your ask, discounted by how likely it is to sell, but never less than the item counts for in your bags.", C.muted[1], C.muted[2], C.muted[3], true)
       end
       GameTooltip:Show()
     end)
@@ -5658,6 +5678,7 @@ function M.BuildWealth(panel)
     r.name = T.Text(panel, T.SIZE.body, "text"); r.name:SetPoint("TOPLEFT", low, "TOPLEFT", 532, y); r.name:SetWidth(146)
     r.val = T.Text(panel, T.SIZE.body, "sub", T.FONT_MED); r.val:SetPoint("TOPLEFT", low, "TOPLEFT", 676, y); r.val:SetWidth(92); r.val:SetJustifyH("RIGHT")
     r.chg = T.Text(panel, T.SIZE.small, "muted", T.FONT_MED); r.chg:SetPoint("TOPLEFT", low, "TOPLEFT", 772, y); r.chg:SetWidth(122); r.chg:SetJustifyH("RIGHT")
+    T.FitFigure(r.val); T.FitFigure(r.chg)
     r.btn = CreateFrame("Button", nil, panel)
     r.btn:SetPoint("TOPLEFT", low, "TOPLEFT", 530, y + 2); r.btn:SetSize(364, 15)
     local hl = r.btn:CreateTexture(nil, "HIGHLIGHT"); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.04)
@@ -6113,7 +6134,7 @@ function M.BuildWealth(panel)
         btn.fs[5]:SetText(M.MoneyPlain(e.value)); colorize(btn.fs[5], C.text)
         btn.fs[6]:SetText((iv.total > 0) and string.format("%.0f%%", e.value / iv.total * 100) or ""); colorize(btn.fs[6], C.muted)
         -- market effect on this character's CURRENT stack over the window.
-        -- AH rows: e.value is SellChance-discounted, price the units directly.
+        -- AH rows: e.value comes from your ask (CharAssets), price the units directly.
         local dm
         local pR = pmap and pmap[e.id]
         if pR and e.qty and e.qty > 0 then
@@ -6911,8 +6932,8 @@ function M.FillWorthClass()
       r.name:SetText(M.ItemName(key)); r.name:SetTextColor(qc.r, qc.g, qc.b)
       r.qty:SetText("x" .. (e.qty or 0))
       r.val:SetText(M.MoneyPlain(e.value or 0))
-      -- account-wide stock+market effect; the Auctions class is valued with
-      -- the sell-chance discount, a price delta would be misleading there
+      -- account-wide stock+market effect; the Auctions class is valued from
+      -- your ask (CharAssets), a price delta would be misleading there
       local dtot
       local ae = cls ~= "Auctions" and byId[e.id] or nil
       if ae then
@@ -7335,7 +7356,7 @@ function M.BuildCharts(panel)
   -- and one dimmed personal line that only exists when there is history.
   M.chartSignal = T.Text(panel, T.SIZE.h1, "text", T.FONT_SEMI)
   M.chartSignal:SetPoint("TOPLEFT", 206, -38); M.chartSignal:SetPoint("TOPRIGHT", -12, -38)
-  M.chartSignal:SetJustifyH("LEFT")
+  M.chartSignal:SetJustifyH("LEFT"); T.Dense(M.chartSignal)
   M.chartLine1 = T.Text(panel, T.SIZE.body, "text")
   M.chartLine1:SetPoint("TOPLEFT", 206, -64); M.chartLine1:SetPoint("TOPRIGHT", -12, -64)
   M.chartLine1:SetJustifyH("LEFT")
@@ -7366,7 +7387,7 @@ function M.BuildCharts(panel)
     "Fair = B \194\183 clamp(floor7\194\183r*/B, 1, 1.10) - at most +10% over the base, and never past the prices your sales really cleared at.",
     "Crafted - what it costs to make from its materials at the newest prices (each material bought or made, whichever is cheaper); the % is the distance to Current. Hover it for a peek at the tree, click to open the Crafting tab. The mint line in the chart shows the same cost for each earlier day, from that day's material prices; a day on which a material had no price yet stays empty.",
     "Quick-sell - at/just under the current floor: sells near-certainly, with less margin.",
-    "Sells - how fast it moves: your realized sales per day and the market's liquidity class.",
+    "Sells - how fast it moves: the units you sold per day over the last 14 days and the market's liquidity class.",
     "How these are computed, with examples: Help tab." })
   -- the record line opens this item's trades (By Item, unfolded); it stops
   -- short of the category/qty/days read-out on the right
@@ -7383,7 +7404,7 @@ function M.BuildCharts(panel)
   -- real data (its scan days, its own odds curve)
   local whyBtn = CreateFrame("Button", nil, panel)
   local wbf = whyBtn:CreateFontString(nil, "OVERLAY")
-  T.RegFont(wbf, T.FONT_MED, T.SIZE.small); wbf:SetPoint("RIGHT", 0, 0)
+  T.RegFont(wbf, T.FONT_MED, T.SIZE.small); wbf:SetPoint("RIGHT", 0, 0); T.Dense(wbf)
   wbf:SetText("why these numbers?"); wbf:SetTextColor(T.Unpack(C.accent))
   whyBtn:SetSize(130, 16); whyBtn:SetPoint("TOPRIGHT", -12, -40)
   whyBtn:SetFrameLevel(panel:GetFrameLevel() + 10)
@@ -7497,6 +7518,7 @@ function M.BuildCharts(panel)
     M.db.config.depthSplit = (key == "split") or nil
     M.ShowDepth(M.chartKey)
   end)
+  depthSeg:Dense()
   depthSeg.frame:SetPoint("TOPRIGHT", -228, -108)
   depthSeg.frame:SetFrameLevel(panel:GetFrameLevel() + 10)
   do
@@ -7525,7 +7547,7 @@ function M.BuildCharts(panel)
   alertBar:SetSize(252, 22)
   alertBar:SetPoint("TOPRIGHT", depthSeg.frame, "TOPLEFT", -18, 0)
   local alLbl = T.Text(alertBar, T.SIZE.tiny, "muted", T.FONT_MED)
-  alLbl:SetPoint("LEFT", 0, 0); alLbl:SetText("ALERT")
+  alLbl:SetPoint("LEFT", 0, 0); alLbl:SetText("ALERT"); T.Dense(alLbl)
   local function alertField(ph, x)
     local box = T.Surface(alertBar, "bg0", "border")
     box:SetSize(86, 20); box:SetPoint("LEFT", x, 0)
@@ -8254,6 +8276,7 @@ function M.BuildCharts(panel)
 
   -- timeframe switch, top-right corner of the plot (under the value labels)
   local rangeSeg = makeRangeSeg(panel)
+  rangeSeg:Dense()
   rangeSeg.frame:SetPoint("TOPRIGHT", -64, -108)
   rangeSeg.frame:SetFrameLevel(panel:GetFrameLevel() + 10)
   -- the offer-book switch stays joined to the timeframe switch when a larger
@@ -8462,7 +8485,7 @@ function M.RefreshCharts()
       local fairTxt = M.MoneyPlain(m.fair)
       if m.oddsAtFair then fairTxt = fairTxt .. MUT .. string.format(" ~%.0f%%|r", m.oddsAtFair * 100) end
       if m.fairCapped then fairTxt = fairTxt .. MUT .. " oversupplied|r" end
-      local sellsTxt = m.speed and string.format("~%.1f/day \194\183 %s", m.speed, m.liqLabel or "?") or (m.liqLabel or "?")
+      local sellsTxt = m.speed and (M.PerDay(m.speed) .. " \194\183 " .. (m.liqLabel or "?")) or (m.liqLabel or "?")
       local pre = MUT .. (gone and "Last seen|r  " or "Current|r  ") .. M.MoneyPlain(m.cur) ..
         MUT .. "      Fair|r  " .. fairTxt .. "      "
       -- what it costs to make, next to what it costs to buy (Crafting tab)
@@ -8885,6 +8908,20 @@ M.NEWS = {
       M.EnsureUI()
       M.frame:Show()
       local d = M.TabDesc and M.TabDesc("shop")
+      if d and d.index then M.SelectTab(d.index) end
+    end,
+  },
+  {
+    id = "map-1.4.14", version = "1.4.14", title = "Market map",
+    text = "The auction house as one picture. Every item of your last full scan is a tile, the larger the more of it "
+      .. "is on offer near its market price: green got cheaper, red got dearer. Click a tile for its chart, or a "
+      .. "group's name to see that group alone.",
+    where = "Market map tab   \194\183   Start  \226\128\186  Arrange tiles",
+    preview = "marketmap", needs = "marketmap",
+    open = function()
+      M.EnsureUI()
+      M.frame:Show()
+      local d = M.TabDesc and M.TabDesc("marketmap")
       if d and d.index then M.SelectTab(d.index) end
     end,
   },
@@ -9375,6 +9412,30 @@ local function drawShopPreview(f)
   fs:SetPoint("TOPLEFT", 14, -118); fs:SetText("it finds \194\183 you buy")
 end
 
+-- tiny market map: a few tiles in the colors of the real one
+-- (on M: this file is close to Lua's limit of local names)
+function M.DrawMapPreview(f)
+  local G, R, N = C.green, C.red, C.bg2
+  local tiles = { { 0, 0, 74, 62, -0.5, "\226\136\1463.6%" }, { 0, 63, 74, 41, 0.3, "+1.4%" }, { 75, 0, 46, 44, 0.75, "+12%" },
+    { 122, 0, 38, 44, -1, "" }, { 75, 45, 40, 32, 0, "0%" }, { 116, 45, 44, 32, -0.3, "" }, { 75, 78, 28, 26, -0.75, "" },
+    { 104, 78, 28, 26, 0.5, "" }, { 133, 78, 27, 26, -0.3, "" } }
+  for _, t in ipairs(tiles) do
+    local k, to, dim = math.abs(t[5]), t[5] < 0 and G or R, t[5] < 0 and 0.64 or 0.72
+    local rgb = {}
+    for i = 1, 3 do rgb[i] = N[i] * 1.3 + (to[i] * dim - N[i] * 1.3) * k end
+    local x = f:CreateTexture(nil, "ARTWORK")
+    x:SetColorTexture(rgb[1], rgb[2], rgb[3], 1)
+    x:SetPoint("TOPLEFT", 10 + t[1], -12 - t[2]); x:SetSize(t[3], t[4])
+    if t[6] ~= "" then
+      local fs = T.Text(f, T.SIZE.tiny, "text", T.FONT_SEMI)
+      fs:SetPoint("CENTER", x, "CENTER", 0, 0); fs:SetText(t[6])
+    end
+  end
+  local TL = C.teal or C.accent
+  local fs = T.Text(f, T.SIZE.tiny, "text", T.FONT_SEMI); fs:SetTextColor(TL[1], TL[2], TL[3])
+  fs:SetPoint("TOPLEFT", 14, -122); fs:SetText("green = cheaper")
+end
+
 -- tiny crafting tree: three materials feed one product, each priced now (gold)
 -- over Fair (purple); regions only, like every preview
 local function drawCraftingPreview(f)
@@ -9555,7 +9616,8 @@ local function renderNews(f)
     elseif item.preview == "datalink" then drawDatalinkPreview(f.preview)
     elseif item.preview == "home" then drawHomePreview(f.preview)
     elseif item.preview == "snipe" then drawSnipePreview(f.preview)
-    elseif item.preview == "shop" then drawShopPreview(f.preview) end
+    elseif item.preview == "shop" then drawShopPreview(f.preview)
+    elseif item.preview == "marketmap" then M.DrawMapPreview(f.preview) end
   end
   f.pager:SetText(f._idx .. " / " .. n)
   local multi = n > 1

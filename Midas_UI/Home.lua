@@ -6,7 +6,8 @@
 -- the cards are laid out from the window size and draw from widget pools that
 -- only grow.
 -- The cards are tiles of a registry (M.RegisterTile): a row is three units
--- wide (S 1, M 2, L 3), the tiles flow in their order, and the player may
+-- wide (S 1, M 2, L 3; 2x2 and 2x3 are M and L over two rows), the tiles
+-- flow in their order, and the player may
 -- arrange them (M.TilesUnlock; MidasDB.config.homeTiles). Without a saved
 -- layout the page is the four cards above, exactly where they always were.
 local ADDON, M = ...
@@ -29,6 +30,7 @@ local CUT = 0.95                          -- the AH keeps 5% of a sale
 local HIT_FRESH = 24 * 3600               -- a fired alert counts as news this long
 local SZ_HERO, SZ_VALUE, SZ_ROW, SZ_LABEL = 28, 17, 12, 11
 local R2_MIN = BASE_H - 150 - GUT         -- a tall row at the 980x560 minimum
+local ROW_FIT = 136                       -- no row gets lower than this to spare the scroll bar (at 100 % text)
 local TRAY_H = 32                         -- the tray of hidden tiles while the tiles are unlocked
 local arranging = false                   -- the tiles are unlocked (never saved)
 -- TRADING card geometry by text size (Settings > Text size); 100 %: the
@@ -365,11 +367,19 @@ local function latestTrades(realm, n, perDay)
       if g then
         g.count = g.count + (e.count or 1); g.amt = g.amt + amt
       elseif #out < n then
-        g = { kind = e.kind, day = e.day, id = e.id, name = e.name, count = e.count or 1, amt = amt }
+        g = { kind = e.kind, day = e.day, id = e.id, name = e.name, count = e.count or 1, amt = amt, n = #out }
         byKey[gk] = g
         out[#out + 1] = g
       end
     end
+  end
+  -- with their dates shown the days stand in order (the log goes by the mail)
+  if perDay then
+    table.sort(out, function(a, b)
+      local da, db = a.day or 0, b.day or 0
+      if da ~= db then return da > db end
+      return a.n < b.n
+    end)
   end
   return out
 end
@@ -543,6 +553,7 @@ local function newCard(h, key, title, colorKey, opts)
     local go = T.Text(c, SZ_LABEL, "muted")
     go:SetPoint("TOPRIGHT", -PAD, -11); go:SetJustifyH("RIGHT")
     go:SetText((opts.go or opts.tab:lower()) .. ARROW)
+    T.Dense(go)
     c.go = go
   end
   -- the explanation lives on the title row, above the card's click button
@@ -638,7 +649,9 @@ end
 --             module's tile leaves the page (its place is kept)
 --   colorKey  the title dot (theme colour key)
 --   sizes     the widths it allows: a list of 1 (S), 2 (M), 3 (L)
---   size      its width without a saved layout; tall = true: a tall row
+--   high      true: also 2x2 (code 4) and 2x3 (code 5), its widths M and L
+--             over two rows
+--   size      its size without a saved layout; tall = true: a tall row
 --   on        on the page without a saved layout
 --   tab, go   the card opens that tab ("go ›" names it); click = own action
 --   jump      the title row opens it instead (no card-wide button)
@@ -651,8 +664,11 @@ end
 -- The callbacks of a module's tile run through the module (M.ModuleCall).
 local tileDefs, tileSeq = {}, 0
 local CORE_TILES = { "hero", "trading", "map", "moves" }
-local SIZE_LABEL = { "S", "M", "L" }
-local SIZE_WORD = { "small", "medium", "large" }
+-- a size is a code: 1-3 the widths S, M, L; 4 and 5 are M and L two rows high
+local NSIZE = 5
+local SPAN, HIGH = { 1, 2, 3, 2, 3 }, { 1, 1, 1, 2, 2 }
+local SIZE_LABEL = { "S", "M", "L", "2x2", "2x3" }
+local SIZE_WORD = { "small", "medium", "large", "medium, two rows high", "large, two rows high" }
 local relayout   -- marks the page for a new layout and fills it when it shows (below)
 
 function M.RegisterTile(desc)
@@ -671,6 +687,7 @@ function M.RegisterTile(desc)
   end
   for n = 1, 3 do if sizes[n] and not first then first = n end end
   if not first then return nil, "sizes" end
+  if desc.high == true then sizes[4], sizes[5] = sizes[2], sizes[3] end
   local size = desc.size
   if size ~= nil and not sizes[size] then return nil, "size" end
   tileSeq = tileSeq + 1
@@ -695,7 +712,9 @@ local function avail(def)
   return hd ~= nil and not hd.disabled
 end
 
--- the saved layout, cleaned: { order, size, on } or nil (none, or not one we read)
+-- the saved layout, cleaned: { order, size, on } or nil (none, or not one we
+-- read). On disk `size` stays a width and `high` names the tiles over two rows:
+-- a Midas that does not know them reads the width alone.
 local function readStore()
   local c = conf()
   local t = c and c.homeTiles
@@ -711,6 +730,11 @@ local function readStore()
     -- anything else is dropped here and so never written back
     for id, n in pairs(t.size) do
       if type(id) == "string" and type(n) == "number" and (n == 1 or n == 2 or n == 3) then size[id] = n end
+    end
+  end
+  if type(t.high) == "table" then
+    for id, v in pairs(t.high) do
+      if v == true and size[id] and size[id] > 1 then size[id] = size[id] + 2 end
     end
   end
   if type(t.on) == "table" then
@@ -742,6 +766,7 @@ local function arrange()
     if not def or used[id] or not avail(def) then return end
     used[id] = true
     local size = st and st.size[id]
+    if size and size > 3 and not def.sizes[size] then size = SPAN[size] end
     if not (size and def.sizes[size]) then size = def.size end   -- a width it does not allow: its own
     local on = def.on
     if st and st.on[id] ~= nil then on = st.on[id] end
@@ -752,7 +777,7 @@ local function arrange()
   return list, st
 end
 
--- order, switch and width of every tile (a hidden tile keeps its width too)
+-- order, switch and size of every tile (a hidden tile keeps its size too)
 local function sigOf(list)
   local p = {}
   for i, e in ipairs(list) do p[i] = e.id .. "=" .. (e.on and "+" or "-") .. e.size end
@@ -789,7 +814,12 @@ local function save(list)
       if not known[id] then size[id], on[id] = old.size[id], old.on[id] end
     end
   end
-  c.homeTiles = { v = 1, order = order, size = size, on = on }
+  local high
+  for id, n in pairs(size) do
+    if n > 3 then high = high or {}; high[id] = true end
+  end
+  for id in pairs(high or {}) do size[id] = SPAN[size[id]] end
+  c.homeTiles = { v = 1, order = order, size = size, on = on, high = high }
   return true
 end
 
@@ -815,7 +845,7 @@ function M.TileLayout()
   local out = {}
   for i, e in ipairs((arrange())) do
     local sz = {}
-    for n = 1, 3 do if e.def.sizes[n] then sz[#sz + 1] = n end end
+    for n = 1, NSIZE do if e.def.sizes[n] then sz[#sz + 1] = n end end
     out[i] = { id = e.id, title = e.def.title, on = e.on, size = e.size, sizes = sz, tall = e.tall,
                module = e.def.module, origin = originOf(e.def) }
   end
@@ -884,15 +914,34 @@ end
 
 function M.TilesUnlocked() return arranging end
 
--- the shown tiles in rows: { { tall, [k] = { e, u } }, ... } (u = first unit)
+-- the shown tiles in rows: { { tall, high, [k] = { e, u } }, ... } (u = first
+-- unit). Each tile takes the first free place behind the one before it; a tile
+-- over two rows stands in its upper row and marks both as high, so the tiles
+-- after it fill the room beside it row by row.
 local function flow(list)
-  local rows, row, used = {}, nil, 3
+  local rows, taken, r, u = {}, {}, 1, 0
+  local function free(n, hi)
+    for k = r, r + hi - 1 do
+      for x = u, u + n - 1 do if taken[k] and taken[k][x] then return false end end
+    end
+    return true
+  end
   for _, e in ipairs(list) do
     if e.on then
-      if not row or used + e.size > 3 then row = { tall = false }; rows[#rows + 1] = row; used = 0 end
-      row[#row + 1] = { e = e, u = used }
-      used = used + e.size
-      if e.tall then row.tall = true end
+      local n, hi = SPAN[e.size], HIGH[e.size]
+      while u + n > 3 or not free(n, hi) do
+        u = u + 1
+        if u + n > 3 then r, u = r + 1, 0 end
+      end
+      for k = r, r + hi - 1 do
+        rows[k] = rows[k] or { tall = false, high = false }
+        taken[k] = taken[k] or {}
+        for x = u, u + n - 1 do taken[k][x] = true end
+        if hi > 1 then rows[k].high = true end
+      end
+      rows[r][#rows[r] + 1] = { e = e, u = u }
+      if e.tall and hi == 1 then rows[r].tall = true end
+      u = u + n
     end
   end
   return rows
@@ -903,9 +952,9 @@ function M.TileMenu(id)
   local _, e = find((arrange()), id)
   local rows = { { label = "Arrange tiles", on = arranging, fn = function() M.TilesUnlock(not arranging) end } }
   if e then
-    for n = 1, 3 do
+    for n = 1, NSIZE do
       if e.def.sizes[n] then
-        rows[#rows + 1] = { label = "Width " .. SIZE_LABEL[n] .. " (" .. SIZE_WORD[n] .. ")", on = e.on and e.size == n,
+        rows[#rows + 1] = { label = (n > 3 and "Size " or "Width ") .. SIZE_LABEL[n] .. " (" .. SIZE_WORD[n] .. ")", on = e.on and e.size == n,
           fn = function() M.TileSetSize(id, n) end }
       end
     end
@@ -1481,6 +1530,7 @@ local function buildHeroTile(hero, h)
   h.nwTotal:SetPoint("TOPLEFT", PAD, -33)
   h.nwPill1 = newPill(hero); h.nwPill1:SetPoint("TOPLEFT", PAD, -70)
   h.nwPill2 = newPill(hero); h.nwPill2:SetPoint("LEFT", h.nwPill1, "RIGHT", 6, 0)
+  T.Dense(h.nwTotal, h.nwPill1.fs, h.nwPill2.fs)
   h.attr = linkText(hero, SZ_LABEL, "sub")
   h.attr:SetPoint("TOPLEFT", PAD, -96)
   h.attr.btn:SetScript("OnClick", function()
@@ -1603,7 +1653,7 @@ local function buildMapTile(map, h)
   h.map.legR = T.Text(map, SZ_LABEL, "muted"); h.map.legR:SetText("over")
   h.map.legDot = map:CreateTexture(nil, "ARTWORK"); h.map.legDot:SetTexture(CIRCLE)
   h.map.legDot:SetVertexColor(C.accent[1], C.accent[2], C.accent[3], 1); h.map.legDot:SetSize(7, 7)
-  h.map.legSell = T.Text(map, SZ_LABEL, "muted"); h.map.legSell:SetText("to sell")
+  h.map.legSell = T.Text(map, SZ_LABEL, "muted"); h.map.legSell:SetText("to sell"); T.Dense(h.map.legSell)
   h.map.empty = T.Text(map, SZ_ROW, "sub")
   h.map.empty:SetWordWrap(true); h.map.empty:SetJustifyH("CENTER"); h.map.empty:SetSpacing(4)
   h.map.empty:SetText("Your watchlist is empty. Right-click any item in Midas to watch it - this map then tints every watched item by its price against Fair.")
@@ -1700,7 +1750,11 @@ local function layHero(h, w, hgt)
   -- number, pills, why-line and composition on the left, chart right
   local lw = max(268, floor(w * 0.42))
   h.compW = lw - PAD
-  h.compBg:ClearAllPoints(); h.compBg:SetPoint("TOPLEFT", PAD, -118); h.compBg:SetSize(h.compW, 6)
+  -- a row below its usual height: the lower lines move up, the legend stays inside
+  local up = max(0, min(14, 150 - hgt))
+  h.compBg:ClearAllPoints(); h.compBg:SetPoint("TOPLEFT", PAD, -(118 - up)); h.compBg:SetSize(h.compW, 6)
+  h.attr:ClearAllPoints(); h.attr:SetPoint("TOPLEFT", PAD, -(96 - floor(up * 0.4)))
+  h.nwPill1:ClearAllPoints(); h.nwPill1:SetPoint("TOPLEFT", PAD, -(70 - floor(up / 4)))
   h.attr:SetWidth(h.compW)
   h.attr:SetJustifyH("LEFT")
   local chartX = lw + PAD + 8
@@ -1739,7 +1793,7 @@ local function placeAll(h)
   for _, row in ipairs(h.rows or {}) do
     for _, cell in ipairs(row) do
       local c = h.cards[cell.id]
-      if c then place(c, cell.x, row.y - off, cell.w, row.h) end
+      if c then place(c, cell.x, cell.y - off, cell.w, cell.h) end
     end
   end
   local sb = h.sb
@@ -1791,12 +1845,15 @@ end
 -- The rows of the page: a row is 3 units of 4 grid columns; a low row has the
 -- height of the top row of the four cards (r1), the tall rows share what is
 -- left of the panel, each at least as tall as the bottom row at the window's
--- minimum size. More than fits: a scroll bar (mouse wheel). Unlocked, the
--- tray of hidden tiles takes the bottom of the panel.
+-- minimum size. Without a tall row the rows of a tile over two rows share it.
+-- More than that (a third row): every row gives up height, the
+-- tall ones stay 1.4 times a low one, down to ROW_FIT; only a page that is too
+-- high even then gets a scroll bar (mouse wheel). Unlocked, the tray of hidden
+-- tiles takes the bottom of the panel.
 layout = function(h)
   local W, Hh = dims()
   local list = arrange()
-  local sig = W .. "x" .. Hh .. (arranging and "u" or "") .. ":" .. sigOf(list)
+  local sig = W .. "x" .. Hh .. (arranging and "u" or "") .. "@" .. (M.Theme.fontScale or 1) .. ":" .. sigOf(list)
   if h._lsig == sig then return end
   h._lsig, h.geoSig = sig, sig
   h._lw, h._lh = W, Hh
@@ -1804,9 +1861,10 @@ layout = function(h)
   local view = Hh - (arranging and (TRAY_H + GUT) or 0)
   local ex = Hh - BASE_H
   local r1 = 150 + floor(ex * 0.25)
-  local nT, nL, lastTall = 0, 0, nil
+  local nT, nL, nH, lastTall, lastHigh = 0, 0, 0, nil, nil
   for k, row in ipairs(rows) do
     if row.tall then nT = nT + 1; lastTall = k else nL = nL + 1 end
+    if row.high then nH = nH + 1; lastHigh = k end
   end
   local gaps = GUT * max(0, #rows - 1)
   local tallMin = R2_MIN - (arranging and (TRAY_H + GUT) or 0)
@@ -1816,27 +1874,49 @@ layout = function(h)
     tallH = max(tallMin, floor(free / nT))
     if tallH * nT < free then rest = free - tallH * nT end   -- the last tall row takes the odd pixels
   end
-  local pageH = nL * r1 + nT * tallH + rest + gaps
+  local highH, highRest = r1, 0                       -- no tall row: the high ones grow
+  if nT == 0 and nH > 0 then
+    local free = view - (nL - nH) * r1 - gaps
+    if free > nH * r1 then highH = floor(free / nH); highRest = free - highH * nH end
+  end
+  local pageH = nL * r1 + nT * tallH + rest + nH * (highH - r1) + highRest + gaps
+  local avail = view - gaps
+  -- larger text needs its lines: then a row keeps up to its usual 150
+  local fit = max(ROW_FIT, min(150, floor(ROW_FIT * (M.Theme.fontScale or 1))))
+  if pageH > view and avail >= #rows * fit then
+    r1 = min(r1, max(fit, floor(avail / (nL + nT * 1.4))))
+    highH, highRest = r1, 0
+    if nT > 0 then
+      tallH = floor((avail - nL * r1) / nT)
+      rest = avail - nL * r1 - nT * tallH
+    end
+    pageH = nL * r1 + nT * tallH + rest + gaps
+  end
   local scroll = pageH > view
   local Wc = scroll and (W - SCROLL_W) or W
   local col = (Wc - 11 * GUT) / 12
   local function cx(i) return floor(i * (col + GUT) + 0.5) end
   local function cw(i, n) return floor((i + n) * (col + GUT) - GUT + 0.5) - cx(i) end
   local out, shown, geo, y = {}, {}, {}, 0
+  local hs = {}
   for k, row in ipairs(rows) do
-    local rh = row.tall and (tallH + ((k == lastTall) and rest or 0)) or r1
-    local cells = { y = y, h = rh }
+    hs[k] = row.tall and (tallH + ((k == lastTall) and rest or 0))
+      or row.high and (highH + ((k == lastHigh) and highRest or 0)) or r1
+  end
+  for k, row in ipairs(rows) do
+    local cells = { y = y, h = hs[k] }
     for i, cell in ipairs(row) do
       local e = cell.e
+      local rh = hs[k] + ((HIGH[e.size] > 1) and GUT + hs[k + 1] or 0)
       if not h.cards[e.id] then makeTile(h, e.def) end
-      local x, w = cx(cell.u * 4), cw(cell.u * 4, e.size * 4)
-      cells[i] = { id = e.id, x = x, w = w }
+      local x, w = cx(cell.u * 4), cw(cell.u * 4, SPAN[e.size] * 4)
+      cells[i] = { id = e.id, x = x, w = w, y = y, h = rh }
       shown[e.id] = true
       geo[e.id] = { w = w, h = rh }
       if LAY[e.id] then LAY[e.id](h, w, rh) end
     end
     out[k] = cells
-    y = y + rh + GUT
+    y = y + hs[k] + GUT
   end
   for id, c in pairs(h.cards) do
     local want = shown[id] == true
@@ -2001,7 +2081,7 @@ local function trRow(h, i)
   local card = h.cards.trading
   r = CreateFrame("Button", nil, card)
   r:SetFrameLevel(card:GetFrameLevel() + 4)
-  r.date = T.Text(r, SZ_ROW, "muted"); r.date:SetPoint("LEFT", 0, 0)
+  r.date = T.Text(r, SZ_ROW, "muted"); r.date:SetPoint("LEFT", 0, 0); T.Dense(r.date)
   r.pill = newPill(r); r.pill:SetPoint("LEFT", 44, 0)
   r.icon = r:CreateTexture(nil, "ARTWORK"); r.icon:SetSize(14, 14); r.icon:SetPoint("LEFT", 96, 0)
   r.icon:SetTexCoord(0.07, 0.93, 0.07, 0.93)
@@ -2144,6 +2224,7 @@ local function mapTile(h, i)
   tl.fs:SetPoint("BOTTOM", 0, 5); tl.fs:SetJustifyH("CENTER")
   tl.more = T.Text(tl, SZ_ROW, "sub", T.FONT_SEMI); tl.more:SetPoint("CENTER", 0, 5)
   tl.cap = T.Text(tl, SZ_LABEL, "muted"); tl.cap:SetPoint("BOTTOM", 0, 5)
+  T.Dense(tl.fs, tl.more, tl.cap)
   -- the gold dot: you hold this and it trades well over Fair (= SELL)
   tl.dotBg = tl:CreateTexture(nil, "OVERLAY", nil, 1); tl.dotBg:SetTexture(CIRCLE)
   tl.dotBg:SetVertexColor(C.bg0[1], C.bg0[2], C.bg0[3], 1); tl.dotBg:SetSize(10, 10); tl.dotBg:SetPoint("TOPRIGHT", -1, -1)
@@ -2427,6 +2508,7 @@ local function moveRow(h, i)
   r.name:SetJustifyH("LEFT")
   r.why = T.Text(r, SZ_LABEL, "muted")
   r.why:SetPoint("TOPLEFT", 64, -19); r.why:SetPoint("TOPRIGHT", 0, -19); r.why:SetJustifyH("LEFT")
+  T.Dense(r.val, r.name, r.why)
   wireItem(r, moveTip)
   h.mv.rows[i] = r
   return r
@@ -2614,19 +2696,19 @@ core("hero", { title = "NET WORTH", colorKey = "accent", sizes = { 2, 3 }, size 
   tab = "Net Worth", go = "net worth", help = HELP.hero, helpFn = heroHelp,
   build = function(c, h) buildHeroTile(c, h) end,
   refresh = function(c, w, hgt, mo) refreshHero(M.home, mo) end })
-core("trading", { title = "TRADING", colorKey = "accent", sizes = { 1, 2 }, size = 1, on = true, order = 20,
+core("trading", { title = "TRADING", colorKey = "accent", sizes = { 1, 2 }, high = true, size = 1, on = true, order = 20,
   tab = "Trades", help = HELP.trading,
   build = function(c, h) buildTradingTile(c, h) end,
   refresh = function(c, w, hgt, mo) refreshTrading(M.home, mo, w, hgt) end })
-core("map", { title = "WATCHLIST", colorKey = "accent", sizes = { 1, 2, 3 }, size = 2, tall = true, on = true,
+core("map", { title = "WATCHLIST", colorKey = "accent", sizes = { 1, 2, 3 }, high = true, size = 2, tall = true, on = true,
   order = 30, tab = "Watchlist", help = HELP.map,
   build = function(c, h) buildMapTile(c, h) end,
   refresh = function(c, w, hgt, mo) refreshMap(M.home, mo, w, hgt) end })
-core("moves", { title = "NEXT MOVES", colorKey = "accent", sizes = { 1, 2, 3 }, size = 1, tall = true, on = true,
+core("moves", { title = "NEXT MOVES", colorKey = "accent", sizes = { 1, 2, 3 }, high = true, size = 1, tall = true, on = true,
   order = 40, help = HELP.moves,
   build = function(c, h) buildMovesTile(c, h) end,
   refresh = function(c, w, hgt, mo) refreshMoves(M.home, mo, w) end })
-core("charts", { title = "CHART", colorKey = "blue", sizes = { 1, 2, 3 }, size = 1, order = 50,
+core("charts", { title = "CHART", colorKey = "blue", sizes = { 1, 2, 3 }, high = true, size = 1, order = 50,
   tab = "Charts", go = "chart",
   click = function()
     local key = lastChart()
@@ -2636,6 +2718,317 @@ core("charts", { title = "CHART", colorKey = "blue", sizes = { 1, 2, 3 }, size =
                            "Click: its full chart." } },
   build = function(c) buildChartTile(c) end,
   refresh = function(c, w, hgt) refreshChartTile(c, w, hgt) end })
+
+-- ===== the TIPS tile ==========================================================
+-- One tip at a time: first what fits the player's latest steps of this session
+-- (a sale, a scan, an opened chart ...) or the state of the page (no scan yet),
+-- else a random one; none comes twice before all have been shown. It turns by
+-- itself while the tile is seen and the pointer is elsewhere; the arrows leaf,
+-- a click opens the Help page or the setting behind the tip. Nothing is saved.
+do
+  -- help / set = where a click leads (Help.lua M.HELP_ENTRIES, Settings.lua OPT);
+  -- on = the steps it fits; need = the module it is about
+  local TIPS = {
+    { help = "s_scan", on = "noscan", title = "Start with a scan",
+      text = "Open the auction house and click Midas Scan at its top right. Every scan is kept and makes Fair, the odds and the charts sharper." },
+    { help = "d_import", on = "noscan", title = "Already using Auctionator or aux?",
+      text = "Midas takes over their price history when you log in, so your charts do not start empty." },
+    { help = "s_watch", on = "nowatch", title = "Watch what you trade",
+      text = "Right-click any item in Midas to watch it. The Watchlist ranks your items by how far they are from Fair." },
+    { help = "sellthrough", on = "sold", title = "How much of it sells?",
+      text = "Sell-through is the share of your own auctions that sold in the last 60 days. Trades > By Item shows it for every item." },
+    { help = "tab_trades", on = "sold", title = "What did you earn on it?",
+      text = "Hover a sale in Trades to see the purchases behind it, the oldest units first, and what is left as profit." },
+    { set = "popSold", on = "sold", title = "Hear about a sale at once",
+      text = "Midas can show a small pop-up the moment one of your auctions sells. It is off until you switch it on." },
+    { help = "fx_missing", on = "sold", title = "Sales come by mail",
+      text = "Trades reads your auction mail while the mailbox is open. The Ledger counts the gold once you take it." },
+    { help = "fair", on = "bought", title = "What is it worth?",
+      text = "Fair is the price an item really clears at on your realm. Below it you buy well, above it you sell well." },
+    { help = "s_alert", on = "bought", title = "Let an alert tell you when to sell",
+      text = "Set an ALERT above under the item's chart: Midas rings when a scan sees the price cross your limit." },
+    { help = "oversupply", on = "returned", title = "It came back: post fewer, not cheaper",
+      text = "Most auctions that return were not too dear, there were too many of them. List no more than the market takes in a day." },
+    { help = "odds", on = "returned", title = "Check the sell odds first",
+      text = "The tooltip shows how likely one auction sells at the current price. Low odds even at Fair mean too much is listed." },
+    { help = "quick", on = "returned", title = "Need the gold now?",
+      text = "Quick-sell is 2% under the lower of Current and Fair: it sells faster and costs you a little margin." },
+    { help = "s_book", on = "scan", title = "Look at the offer book before you price",
+      text = "It lists every price an item is offered at, with the supply up to each one: the wall you would sit behind." },
+    { help = "sp_bar", on = "scan", title = "Your scan drew a new bar",
+      text = "With Spread on, the chart shows one bar per day: how the units on offer were spread over the prices." },
+    { set = "autoScan", on = "scan", title = "Let the scan start itself",
+      text = "With Auto-scan on, Midas scans when you open the auction house, as often as the server allows." },
+    { help = "p_heat", on = "scan", title = "When is it cheapest?",
+      text = "The heat map of an item shows the days and hours at which your scans saw it cheap or dear." },
+    { help = "alerts", on = "alert", title = "Alerts on the chart",
+      text = "Every price alert is a line on the item's chart. Change or clear it in the ALERT fields below the chart." },
+    { help = "lines", on = "chart", title = "What the lines mean",
+      text = "Gold is the cheapest price of each day, purple is Fair, blue the Floor MA. The dots are your own buys and sales." },
+    { help = "chips", on = "chart", title = "One click to the other pages",
+      text = "The chips next to an item's name open its craft tree, offer book, heat map, your trades and your stock." },
+    { help = "ranges", on = "chart", title = "Zoom the chart",
+      text = "1D, 1W, 1M, 3M and All zoom every big chart at once, Net Worth included." },
+    { help = "selldock", on = "undercut", title = "Undercut? Post the best sale first",
+      text = "Under the sell tab, the Sell helper lists the items in your bags, the best sale first." },
+    { set = "popUndercut", on = "undercut", title = "Know when you are undercut",
+      text = "Midas can show a small pop-up when it sees a price below yours. It is off until you switch it on." },
+    { help = "signal", title = "BUY and SELL",
+      text = "BUY shows from 15% under Fair, SELL from 15% over it. In between an item is neutral, in every table, chart and tooltip." },
+    { help = "score", title = "What the score says",
+      text = "Score is margin x liquidity x confidence: a wide spread counts little when hardly anything is listed." },
+    { help = "speed", title = "Fast, Steady, Slow",
+      text = "Sell speed comes from how many units the market lists on average. For items you trade, ~N/day says how many you sold." },
+    { help = "menu", title = "Right-click any item",
+      text = "The item menu leads to all its pages, watches it, posts its price to chat and searches it at the auction house." },
+    { help = "pricecard", title = "Somebody asks for a price?",
+      text = "With click shortcuts on, Alt-click an item to post its price card to chat." },
+    { help = "back", title = "Back to where you were",
+      text = "After a jump to another tab, the Back pill at the top returns to exactly the place you came from." },
+    { help = "tab_nw", title = "Who holds what?",
+      text = "\"All items\" on the Net Worth tab lists what each of your characters holds, by bags, bank and mail." },
+    { help = "dockmove", title = "Move the helpers at the auction house",
+      text = "Offer book, price chart and sell helper can be unlocked, dragged anywhere and resized." },
+    { help = "tab_arrange", title = "Your own tab order",
+      text = "Right-click a tab and pick Arrange tabs: move the ones you use to the front and hide the rest." },
+    { help = "tile_arrange", title = "Your own Start page",
+      text = "Right-click a card title and pick Arrange tiles: drag them around, change their size or take them off." },
+    { set = "tooltipMode", title = "Tooltips the way you like",
+      text = "Full, reduced or only the lines you pick, always there or only while you hold a key." },
+    { help = "g_timer", title = "Gold per hour",
+      text = "Right-click the coin at the minimap to start the gold timer: gold and loot per hour from that moment on." },
+    { help = "tab_craft", need = "Crafting", title = "What is worth crafting?",
+      text = "Top crafts ranks your recipes by profit. Click one to see its materials and whether to make or buy each." },
+    { help = "tab_ledger", need = "Ledger", title = "Where did the gold go?",
+      text = "The Ledger draws every gold flow as a band. Hover one for its amount, click it for its items." },
+    { help = "snipe.about", need = "snipe", title = "Watch several items live",
+      text = "Live Snipe watches items against your limits and gets the button ready. Every purchase is one press of yours." },
+    { help = "shop.about", need = "shop", title = "A list with price limits",
+      text = "Put items on a shopping list with the most you want to pay: what falls to your limit moves to the top." },
+    { help = "shop.deals", need = "shop", title = "Worth more in pieces",
+      text = "Disenchant deals lists gear of your last full scan that costs less than its materials bring." },
+    { help = "marketmap.about", need = "marketmap", title = "The market at a glance",
+      text = "The Market map draws every item as a tile: green got cheaper, red got dearer. Click one for its chart." },
+  }
+  M.HOME_TIPS = TIPS
+  local REASON = { noscan = "to get going", nowatch = "your watchlist is empty", undercut = "you were undercut",
+                   sold = "after a sale", bought = "after a purchase", returned = "after a return",
+                   scan = "after your scan", alert = "an alert fired", chart = "after a chart" }
+  local STAY, FRESH = 15, 1800     -- seconds a tip stays; how long a step counts as recent
+  local steps = {}                 -- [step] = GetTime() of the last one
+  local seen, trail, at = {}, {}, 0
+  local chart0
+  local function clock() return GetTime and GetTime() or time() end
+
+  M.On("TRADE_RECORDED", function(e)
+    local k = type(e) == "table" and e.kind
+    if k == "sold" or k == "bought" or k == "returned" then steps[k] = clock() end
+  end)
+  M.On("SCAN_COMMITTED", function() steps.scan = clock() end)
+  M.On("PRICE_ALERT", function() steps.alert = clock() end)
+
+  local function usable(t)
+    if t.need and not ((M.TAB and M.TAB[t.need]) or (M.Module and M.Module(t.need))) then return false end
+    local hd = t.need and M.Module and M.Module(t.need)
+    if hd and hd.disabled then return false end
+    -- a page the Help tab does not have (a module without it) gets no tip
+    if t.help then
+      for _, e in ipairs(M.HELP_ENTRIES or {}) do if e.id == t.help then return true end end
+      return false
+    end
+    return true
+  end
+
+  -- the steps and states that hold now, the most pressing first
+  local function reasons(mo)
+    local out = {}
+    if mo and mo.moves and mo.moves.noScan then out[#out + 1] = "noscan" end
+    local key = lastChart()
+    if chart0 == nil then chart0 = key or false
+    elseif key and key ~= chart0 then chart0 = key; steps.chart = clock() end
+    local rec, t = {}, clock()
+    for k, v in pairs(steps) do if t - v <= FRESH then rec[#rec + 1] = k end end
+    table.sort(rec, function(a, b)
+      if steps[a] ~= steps[b] then return steps[a] > steps[b] end
+      return a < b
+    end)
+    for _, k in ipairs(rec) do out[#out + 1] = k end
+    for _, m in ipairs(mo and mo.moves and mo.moves.list or {}) do
+      if m.kind == "undercut" then out[#out + 1] = "undercut"; break end
+    end
+    if mo and mo.map and #mo.map.items == 0 then out[#out + 1] = "nowatch" end
+    return out
+  end
+
+  -- -> tip, why (nil = by chance)
+  local function pick(mo)
+    for _, why in ipairs(reasons(mo)) do
+      for _, t in ipairs(TIPS) do
+        if t.on == why and not seen[t] and usable(t) then return t, why end
+      end
+    end
+    local last = trail[#trail] and trail[#trail].tip
+    for round = 1, 2 do
+      local pool = {}
+      for _, t in ipairs(TIPS) do
+        if not seen[t] and t ~= last and t.on ~= "noscan" and usable(t) then pool[#pool + 1] = t end
+      end
+      if #pool > 0 then return pool[math.random(#pool)] end
+      if round == 1 then for k in pairs(seen) do seen[k] = nil end end
+    end
+    return last or TIPS[1]
+  end
+
+  local function step(c, d)
+    if d < 0 then at = max(1, at - 1)
+    elseif at < #trail then at = at + 1
+    else
+      local t, why = pick(M.home and M.home.model)
+      seen[t] = true
+      trail[#trail + 1] = { tip = t, why = why }
+      if #trail > 60 then table.remove(trail, 1) end
+      at = #trail
+    end
+    c.age = 0
+  end
+
+  local function draw(c, w, hgt)
+    local e = trail[at]
+    if not e then return end
+    local inner = w - 2 * PAD
+    c.head:SetWidth(inner - 44); c.head:SetText(e.tip.title)
+    local top = HEAD + 6 + math.ceil(c.head:GetStringHeight() or 14)
+    c.text:ClearAllPoints(); c.text:SetPoint("TOPLEFT", PAD, -top)
+    c.text:SetWidth(inner); c.text:SetHeight(max(14, hgt - top - 8))
+    c.text:SetText(e.tip.text)
+    c.go:SetText((e.tip.set and "setting" or "read more") .. ARROW)
+    c.ctx:SetWidth(max(20, w - 2 * PAD - 22 - (c.title:GetStringWidth() or 0) - (c.go:GetStringWidth() or 0) - 10))
+    c.ctx:SetText(e.why and REASON[e.why] or "")
+    c.prev:SetAlpha(at > 1 and 1 or 0.35)
+  end
+
+  local function turn(c, d)
+    if arranging then return end
+    step(c, d)
+    if c.tw then draw(c, c.tw, c.th) end
+  end
+  M.HomeTipStep = function(d)
+    local c = M.home and M.home.cards.tips
+    if c then turn(c, d or 1) end
+  end
+  M.HomeTipNow = function() local e = trail[at]; return e and e.tip, e and e.why end
+
+  core("tips", { title = "TIPS", colorKey = "green", sizes = { 1, 2, 3 }, size = 1, order = 80,
+    tab = "Help", go = "read more",
+    click = function()
+      local e = trail[at]
+      if not e then return end
+      if e.tip.set then M.OpenSettings(e.tip.set) else M.OpenHelp(e.tip.help) end
+    end,
+    help = { "Tips", { "What Midas can do, one tip at a time: first what fits your latest steps, then a random one.",
+                       "It turns every " .. STAY .. " seconds and waits while the pointer is on it. Click: the page or setting behind it." } },
+    build = function(c)
+      c.ctx:SetJustifyH("LEFT"); c.ctx:SetWordWrap(false)
+      c.head = T.Text(c, SZ_ROW, "text", T.FONT_SEMI)
+      c.head:SetPoint("TOPLEFT", PAD, -(HEAD + 2)); c.head:SetJustifyH("LEFT"); c.head:SetWordWrap(false)
+      c.text = T.Text(c, SZ_ROW, "sub")
+      c.text:SetJustifyH("LEFT"); c.text:SetJustifyV("TOP"); c.text:SetWordWrap(true); c.text:SetSpacing(3)
+      local function arrow(x, str, d)
+        local b = CreateFrame("Button", nil, c)
+        b:SetFrameLevel(c:GetFrameLevel() + 5)
+        b:SetSize(20, 20); b:SetPoint("TOPRIGHT", x, -(HEAD - 2))
+        b.fs = T.Text(b, 14, "sub", T.FONT_SEMI); b.fs:SetPoint("CENTER", 0, 0); b.fs:SetText(str)
+        b:SetScript("OnEnter", function() colorize(b.fs, C.accent) end)
+        b:SetScript("OnLeave", function() colorize(b.fs, C.sub) end)
+        b:SetScript("OnClick", function() turn(c, d) end)
+        return b
+      end
+      c.nxt = arrow(-(PAD - 6), "\226\128\186", 1)
+      c.prev = arrow(-(PAD + 14), "\226\128\185", -1)
+      c.age = 0
+      -- the clock runs with the tile only: a hidden frame gets no OnUpdate
+      local tick = CreateFrame("Frame", nil, c)
+      tick:SetScript("OnUpdate", function(_, dt)
+        if arranging or c:IsMouseOver() then return end
+        c.age = c.age + (dt or 0)
+        if c.age >= STAY then turn(c, 1) end
+      end)
+      c.tick = tick
+    end,
+    -- a refresh of the page keeps the tip that is being read
+    refresh = function(c, w, hgt)
+      c.tw, c.th = w, hgt
+      if at == 0 then step(c, 1) else reasons(M.home and M.home.model) end
+      draw(c, w, hgt)
+    end })
+end
+
+-- ===== the QUICK SETTINGS tile ================================================
+-- the switches players flip most, right on the page; the name opens the setting
+do
+  local LIST = { "popSold", "popUndercut", "autoScan", "openWithAH", "ahBook", "ahChart", "sellDock", "vendorLine",
+                 "chartSpread", "chartNeutral", "craftLines", "quickScan", "scanBtn", "minimap", "ledger" }
+  M.HOME_SWITCHES = LIST
+  local ROW = 23
+  local function usable(o) return o and o.kind == "switch" and o.get and o.set and not (o.hidden and o.hidden()) end
+
+  local function rowOf(c, i)
+    local r = c.rows[i]
+    if r then return r end
+    r = CreateFrame("Button", nil, c)
+    r:SetFrameLevel(c:GetFrameLevel() + 4)
+    r:SetHeight(ROW - 1)
+    r.sw = M.SettingsSwitch(r, function(on)
+      local o = r.opt
+      if arranging or not o then r.sw:SetChecked(not on); return end
+      o.set(on)
+      if M.RefreshSettings then M.RefreshSettings() end
+      M.RefreshHome()
+    end)
+    r.sw:SetPoint("LEFT", 0, 0)
+    r.sw:SetFrameLevel(r:GetFrameLevel() + 1)
+    r.fs = T.Text(r, SZ_ROW, "text"); r.fs:SetPoint("LEFT", 42, 0); r.fs:SetPoint("RIGHT", -4, 0)
+    r.fs:SetJustifyH("LEFT"); r.fs:SetWordWrap(false)
+    r:SetScript("OnEnter", function(self)
+      if not self.opt then return end
+      colorize(self.fs, C.accent)
+      tipOpen(self, self.opt.title, C.accent)
+      if type(self.opt.desc) == "string" then tipLine(self.opt.desc, C.sub, true) end
+      tipLine("Click the name: this setting", C.muted)
+      GameTooltip:Show()
+    end)
+    r:SetScript("OnLeave", function(self) colorize(self.fs, C.text); tipClose() end)
+    r:SetScript("OnClick", function(self) if self.opt and not arranging then M.OpenSettings(self.opt.id) end end)
+    c.rows[i] = r
+    return r
+  end
+
+  core("settings", { title = "QUICK SETTINGS", colorKey = "sub", sizes = { 1, 2, 3 }, size = 1, order = 90,
+    tab = "Settings", go = "settings",
+    help = { "Quick settings", { "The switches players use most. They work right here; a wider or taller tile shows more of them.",
+                                 "Click a name: the setting with its explanation." } },
+    build = function(c) c.rows = {} end,
+    refresh = function(c, w, hgt)
+      local by, n = {}, 0
+      for _, o in ipairs(M.SETTINGS_OPTS or {}) do by[o.id] = o end
+      local cols = max(1, floor((w - 2 * PAD) / 260))
+      local colW = floor((w - 2 * PAD) / cols)
+      local cap = cols * max(1, floor((hgt - HEAD - 8) / ROW))
+      for _, id in ipairs(M.SettingsSwitch and LIST or {}) do
+        local o = by[id]
+        if n < cap and usable(o) then
+          n = n + 1
+          local r = rowOf(c, n)
+          r.opt = o
+          r.fs:SetText(o.title)
+          r.sw:SetChecked(o.get() == true)
+          place(r, PAD + ((n - 1) % cols) * colW, HEAD + 2 + floor((n - 1) / cols) * ROW, colW - 8, ROW - 1)
+          r:Show()
+        end
+      end
+      for i = n + 1, #c.rows do c.rows[i]:Hide(); c.rows[i].opt = nil end
+    end })
+end
 
 -- ===== refresh ================================================================
 local paintTiles   -- the unlocked page (below)
@@ -2667,7 +3060,7 @@ function M.RefreshHome()
     for _, cell in ipairs(row) do
       local c = h.cards[cell.id]
       local def = c and c.def
-      if def and def.refresh then runTile(def, def.refresh, c, cell.w, row.h, mo) end
+      if def and def.refresh then runTile(def, def.refresh, c, cell.w, cell.h, mo) end
     end
   end
   if M.HomeLoadingSet then
@@ -2680,7 +3073,7 @@ end
 
 -- ===== the unlocked page ========================================================
 -- Unlocked (M.TilesUnlock(true); /midas tiles; Settings; a title row's menu):
--- every tile gets a grip, a dashed frame, its widths and x in its title row,
+-- every tile gets a grip, a dashed frame, its sizes and x in its title row,
 -- the tiles it hides wait in a tray at the bottom; a tile dragged onto another
 -- goes in front of it, into a gap in front of the gap's right neighbour, past
 -- the end of a row behind the row's last tile, onto the tray off the page.
@@ -2703,35 +3096,48 @@ local function cursorIn(h)
   return x / (s or 1) - l, t - y / (s or 1) + (h.scroll or 0)
 end
 
+-- a drop in front of this tile
+local function before(cell)
+  return { before = cell.id, mx = cell.x - GUT / 2, y = cell.y, h = cell.h }
+end
+
 -- where a drop lands: { off = true } (the tray), { before = id | nil (behind
--- the last tile), mx, row } or nil (nowhere)
+-- the last tile), mx, y, h } or nil (nowhere); mx, y, h = the landing mark
 local function dropTarget(h)
   if ui.tray and ui.tray:IsShown() and ui.tray:IsMouseOver() then return { off = true } end
   if not h.root:IsMouseOver() then return nil end
   local rows = h.rows or {}
   local px, py = cursorIn(h)
   if px then
+    local edge, last = 0, nil
     for k, row in ipairs(rows) do
       if py < row.y + row.h + GUT then
-        for _, cell in ipairs(row) do
-          if px < cell.x + cell.w then return { before = cell.id, mx = cell.x - GUT / 2, row = row } end
+        -- a tile that reaches down into this row
+        for _, cell in ipairs(k > 1 and rows[k - 1] or {}) do
+          if cell.y + cell.h > row.y then
+            if px >= cell.x - GUT and px < cell.x + cell.w then return before(cell) end
+            edge = max(edge, cell.x + cell.w)
+          end
         end
-        -- behind the row's last tile: in front of the next row's first
-        local nxt = rows[k + 1]
-        local last = row[#row]
-        return { before = nxt and nxt[1].id or nil, mx = last.x + last.w + GUT / 2, row = row }
+        for _, cell in ipairs(row) do
+          if px < cell.x + cell.w then return before(cell) end
+          edge = max(edge, cell.x + cell.w)
+        end
+        -- behind the row's last tile: in front of the first tile further down
+        local nxt
+        for j = k + 1, #rows do nxt = nxt or rows[j][1] end
+        return { before = nxt and nxt.id or nil, mx = edge + GUT / 2, y = row.y, h = row.h }
       end
+      last = row[#row] or last
     end
-    local row = rows[#rows]
-    if not row then return { before = nil } end
-    local last = row[#row]
-    return { before = nil, mx = last.x + last.w + GUT / 2, row = row }
+    if not last then return { before = nil } end
+    return { before = nil, mx = last.x + last.w + GUT / 2, y = last.y, h = last.h }
   end
   -- no geometry: the tile under the pointer
   for _, row in ipairs(rows) do
     for _, cell in ipairs(row) do
       local c = h.cards[cell.id]
-      if c and c:IsMouseOver() then return { before = cell.id, mx = cell.x - GUT / 2, row = row } end
+      if c and c:IsMouseOver() then return before(cell) end
     end
   end
   return nil
@@ -2741,10 +3147,10 @@ local function showMark(h, t)
   if ui.tray then ui.tray.lit:SetShown(t ~= nil and t.off == true) end
   local mk = ui.mark
   if not mk then return end
-  if not (t and t.row and t.mx) then mk:Hide(); return end
+  if not (t and t.y and t.mx) then mk:Hide(); return end
   mk:ClearAllPoints()
-  mk:SetPoint("TOPLEFT", h.root, "TOPLEFT", floor(t.mx - 1 + 0.5), -floor(t.row.y - (h.scroll or 0) + 0.5))
-  mk:SetSize(2, t.row.h)
+  mk:SetPoint("TOPLEFT", h.root, "TOPLEFT", floor(t.mx - 1 + 0.5), -floor(t.y - (h.scroll or 0) + 0.5))
+  mk:SetSize(2, t.h)
   mk:Show()
 end
 
@@ -2901,7 +3307,7 @@ local function dashes(cv, w, hgt)
   for k = n + 1, #cv.dash do cv.dash[k]:Hide() end
 end
 
-local SB_W, SB_GAP = 18, 2               -- a width button, the room between two
+local SB_W, SB_GAP = 18, 2               -- a size button, the room between two
 local function sizeButton(cv, n)
   local b = CreateFrame("Button", nil, cv)
   b:SetFrameLevel(cv:GetFrameLevel() + 2)
@@ -2911,7 +3317,7 @@ local function sizeButton(cv, n)
   b.fs:SetText(SIZE_LABEL[n])
   b:SetScript("OnClick", function() if cv.tileId then M.TileSetSize(cv.tileId, n) end end)
   b:SetScript("OnEnter", function(self)
-    tipOpen(self, "Width: " .. SIZE_WORD[n], C.accent)
+    tipOpen(self, (n > 3 and "Size: " or "Width: ") .. SIZE_WORD[n], C.accent)
     GameTooltip:Show()
   end)
   b:SetScript("OnLeave", tipClose)
@@ -2945,7 +3351,7 @@ local function cover(c)
   cv.origin = T.Text(cv, SZ_LABEL, "muted")
   cv.origin:SetJustifyH("LEFT"); cv.origin:SetWordWrap(false)
   cv.sz = {}
-  for n = 1, 3 do cv.sz[n] = sizeButton(cv, n) end
+  for n = 1, NSIZE do cv.sz[n] = sizeButton(cv, n) end
   cv.x = CreateFrame("Button", nil, cv)
   cv.x:SetFrameLevel(cv:GetFrameLevel() + 2)
   cv.x:SetSize(16, 16)
@@ -2962,7 +3368,7 @@ local function cover(c)
   return cv
 end
 
--- the cover's title row: x and the widths at the right, grip, dot, title and
+-- the cover's title row: x and the sizes at the right, grip, dot, title and
 -- origin at the left; a narrow tile drops the grip first, then the origin,
 -- and the controls never lie over the title
 local function dressCover(cv, e, w, hgt)
@@ -2971,14 +3377,16 @@ local function dressCover(cv, e, w, hgt)
   local x = w - PAD + 2
   cv.x:ClearAllPoints(); cv.x:SetPoint("TOPRIGHT", cv, "TOPRIGHT", -(PAD - 2), -7)
   x = x - 16 - 6
-  for n = 3, 1, -1 do
+  local nAllowed = 0
+  for k = 1, NSIZE do if def.sizes[k] then nAllowed = nAllowed + 1 end end
+  for n = NSIZE, 1, -1 do
     local b = cv.sz[n]
     local allowed = def.sizes[n] == true
-    local nAllowed = 0
-    for k = 1, 3 do if def.sizes[k] then nAllowed = nAllowed + 1 end end
     b:SetShown(allowed and nAllowed > 1)
     if allowed and nAllowed > 1 then
-      x = x - SB_W
+      local bw = (n > 3) and max(26, min(34, textW(b.fs) + 6)) or SB_W
+      b:SetWidth(bw)
+      x = x - bw
       b:ClearAllPoints(); b:SetPoint("TOPLEFT", cv, "TOPLEFT", x, -7)
       x = x - SB_GAP
       local on = e.size == n
@@ -3024,7 +3432,7 @@ paintTiles = function(h)
   local list = arrange()
   local on = {}
   for _, row in ipairs(h.rows or {}) do
-    for _, cell in ipairs(row) do on[cell.id] = { cell = cell, row = row } end
+    for _, cell in ipairs(row) do on[cell.id] = cell end
   end
   local byId = {}
   for _, e in ipairs(list) do byId[e.id] = e end
@@ -3032,7 +3440,7 @@ paintTiles = function(h)
     local at = arranging and on[id] and byId[id]
     if at then
       local cv = cover(c)
-      dressCover(cv, byId[id], on[id].cell.w, on[id].row.h)
+      dressCover(cv, byId[id], on[id].w, on[id].h)
       cv:Show()
       for _, r in pairs(headParts(h, c)) do r:Hide() end
     elseif c.cov and c.cov:IsShown() then
@@ -3123,7 +3531,7 @@ M.RegisterSlash("tiles", function(rest)
   else
     M.TilesUnlock(not arranging)
   end
-end, "/midas tiles  -  arrange the Start page: drag its tiles, change their width; /midas tiles reset puts it back",
+end, "/midas tiles  -  arrange the Start page: drag its tiles, change their size; /midas tiles reset puts it back",
   { owner = "ui", order = 33 })
 
 -- ===== Pop-ups: an auction sold, an auction undercut (Settings > Auction house) =====
@@ -3133,13 +3541,30 @@ end, "/midas tiles  -  arrange the Start page: drag its tiles, change their widt
 -- price can tell, any price below yours (undercuts above, all). Weapons and armor stay out there: the
 -- newest price of an item with random suffixes is the cheapest of any suffix.
 do
-  local MAXN, HOLD, FADE = 3, 7, 0.6
+  local MAXN, FADE = 3, 0.6
   local W, H = 290, 50
   local pops = {}
   local anchor
 
+  -- Settings > Auction house > Pop-ups, nil = default: popScale (1 = 100 %),
+  -- popAlpha (1 = solid), popHold (seconds), popFont (a key of T.FaceList, nil =
+  -- the font of Midas). try: values under the slider, shown but not stored yet.
+  local LOOK = { popScale = { 0.7, 2, 1 }, popAlpha = { 0.3, 1, 1 }, popHold = { 3, 30, 7 } }
+  local try
+  function M.PopupLook(key)
+    local v = try and try[key]
+    if v == nil then v = conf() and conf()[key] end
+    local r = LOOK[key]
+    if not r then return v end
+    v = tonumber(v)
+    if not v or v ~= v then return r[3] end
+    return max(r[1], min(r[2], v))
+  end
+
   function M.PopupPlace()
     if not anchor then return end
+    local k = M.PopupLook("popScale")
+    anchor:SetSize(W * k, H * k)   -- the anchor itself keeps the scale of the screen, and so does popPos
     local pos = conf() and conf().popPos
     anchor:ClearAllPoints()
     if type(pos) == "table" and tonumber(pos[1]) and tonumber(pos[2]) then
@@ -3159,10 +3584,24 @@ do
     end
   end
 
+  -- size, opacity and font of the settings; the rows follow the text size
+  local function dress(p)
+    local face = M.PopupLook("popFont")
+    for _, fs in ipairs({ p.tag, p.name, p.line }) do T.SetFace(fs, face) end
+    p.alpha = M.PopupLook("popAlpha")
+    p:SetScale(M.PopupLook("popScale")); p:SetAlpha(p.alpha)
+    local a, b = math.ceil(T.Scaled(T.SIZE.tiny) * 1.25), math.ceil(T.Scaled(T.SIZE.body) * 1.25)
+    local h = 7 + a + b + math.ceil(T.Scaled(T.SIZE.small) * 1.25) + 7
+    p:SetSize(W, max(H, h))
+    p.tag:ClearAllPoints(); p.tag:SetPoint("TOPLEFT", 50, -7)
+    p.name:ClearAllPoints(); p.name:SetPoint("TOPLEFT", 50, -7 - a)
+    p.line:ClearAllPoints(); p.line:SetPoint("TOPLEFT", 50, -7 - a - b)
+  end
+
   local function make()
     if not anchor then
       anchor = CreateFrame("Frame", "MidasPopupAnchor", UIParent)
-      anchor:SetSize(W, H); anchor:SetMovable(true); anchor:SetClampedToScreen(true)
+      anchor:SetMovable(true); anchor:SetClampedToScreen(true)
       M.PopupPlace()
     end
     local p = T.Surface(UIParent, "bg1", "borderlt")
@@ -3198,7 +3637,7 @@ do
       if self:IsMouseOver() then self.left = max(self.left, 2); self:SetAlpha(1); return end
       self.left = self.left - el
       if self.left <= 0 then self:Hide(); stack()
-      elseif self.left < FADE then self:SetAlpha(self.left / FADE) end
+      else self:SetAlpha(self.alpha * min(1, self.left / FADE)) end   -- solid under the mouse, see above
     end)
     p:SetScript("OnHide", function(self)   -- gone while dragged: never leave the stack at the pointer
       if self.dragged and GetTime() < self.dragged then anchor:StopMovingOrSizing(); self.dragged = nil end
@@ -3211,7 +3650,9 @@ do
   local function show(kind, key, name, line, demo)
     local p
     for _, q in ipairs(pops) do
-      if q:IsShown() and q.kind == kind and q.what == name and not q.demo then p = q; p.n = p.n + 1 end
+      if q:IsShown() and q.kind == kind and q.what == name and not q.demo == not demo then
+        p = q; p.n = demo and 1 or p.n + 1
+      end
     end
     if not p then
       for _, q in ipairs(pops) do if not q:IsShown() then p = q; break end end
@@ -3222,7 +3663,7 @@ do
       end
       p.n = 1
     end
-    p.kind, p.what, p.key, p.demo, p.left = kind, name, key, demo, HOLD
+    p.kind, p.what, p.key, p.demo, p.left = kind, name, key, demo, M.PopupLook("popHold")
     p.go = (kind == "sold") and "trades" or "chart"
     local c = (kind == "sold") and C.green or C.purple
     p.bar:SetColorTexture(c[1], c[2], c[3], 1)
@@ -3231,14 +3672,7 @@ do
     p.name:SetText(name); p.line:SetText(line or "")
     local id = key and M.BaseID and M.BaseID(key)
     p.icon:SetTexture((id and M.GetItemIcon and M.GetItemIcon(id)) or COIN)
-    -- the rows follow the text size
-    local a, b = math.ceil(T.Scaled(T.SIZE.tiny) * 1.25), math.ceil(T.Scaled(T.SIZE.body) * 1.25)
-    local h = 7 + a + b + math.ceil(T.Scaled(T.SIZE.small) * 1.25) + 7
-    p:SetSize(W, max(H, h))
-    p.tag:ClearAllPoints(); p.tag:SetPoint("TOPLEFT", 50, -7)
-    p.name:ClearAllPoints(); p.name:SetPoint("TOPLEFT", 50, -7 - a)
-    p.line:ClearAllPoints(); p.line:SetPoint("TOPLEFT", 50, -7 - a - b)
-    p:SetAlpha(1); p:Show(); stack()
+    dress(p); p:Show(); stack()
     return p
   end
 
@@ -3246,6 +3680,20 @@ do
   function M.PopupDemo(kind)
     show(kind, nil, (kind == "sold") and "This is how a sale shows" or "This is how an undercut shows",
       "Drag it to where you want it.", true)
+  end
+
+  -- a new look for the pop-ups on screen. preview: put an example there as well;
+  -- key, v: the value under a slider that is still being dragged
+  function M.PopupRestyle(preview, key, v)
+    try = key and { [key] = v } or nil
+    M.PopupPlace()
+    for _, p in ipairs(pops) do if p:IsShown() then dress(p) end end
+    stack()
+    if preview then
+      local cfg = conf()
+      M.PopupDemo((cfg and cfg.popUndercut == true and cfg.popSold ~= true) and "undercut" or "sold")
+    end
+    try = nil
   end
 
   -- the item a message names: among the auctions of this character (the game
@@ -3286,7 +3734,7 @@ do
     if told == name and toldBy ~= event and GetTime() - toldAt < 2 then told, toldBy = nil, event; return end
     told, toldBy, toldAt = name, event, GetTime()
     local key, ask = ownByName(name)
-    show("sold", key, name, ask and ("You asked " .. M.MoneyPlain(ask) .. " each. The gold comes by mail.") or "The gold comes by mail.")
+    show("sold", key, name, ask and ("You asked " .. M.MoneyPlain(ask) .. " each.") or nil)
   end)
 
   -- cfg.popSeen: what has been shown already, { [itemKey] = your price }. It

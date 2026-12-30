@@ -369,7 +369,7 @@ local function buildLines(itemID, mode, stackN, bags, key, unknown)
     else curTxt = "Not listed  \194\183  last " .. M.MoneyTip(cur) end
   end
   local liqTxt = m.liqLabel or ""
-  if m.speed then liqTxt = string.format("~%.1f/day \194\183 %s", m.speed, m.liqLabel or "") end
+  if m.speed then liqTxt = M.PerDay(m.speed) .. " \194\183 " .. (m.liqLabel or "") end
   -- Fair carries its meaning: the sell chance it is calibrated to (lower if capped)
   local fairTxt = "Fair  " .. M.MoneyTipGold(m.fair)
   if m.oddsAtFair then fairTxt = string.format("Fair (~%.0f%%)  %s", m.oddsAtFair * 100, M.MoneyTipGold(m.fair)) end

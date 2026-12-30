@@ -1,0 +1,28 @@
+## Interface: 11509, 16001, 20506
+## Title: Midas |cffE8B44AAH|r - Market map
+## Notes: The auction house as one picture for Midas: every item a tile, as large as its market, green where it got cheaper and red where it got dearer. Needs Midas.
+## Author: Rebo
+## Version: 1.4.14
+## Dependencies: Midas
+## OptionalDeps: Midas_UI
+## SavedVariables: MidasMapDB
+## X-Category: Auction/Economy
+## Category-enUS: Auctions
+## Category-deDE: Auktionen
+## Category-esES: Subastas
+## Category-esMX: Subastas
+## Category-frFR: Ventes
+## Category-itIT: Aste
+## Category-koKR: 경매
+## Category-ptBR: Leilões
+## Category-ruRU: Лоты
+## Category-zhCN: 拍卖
+## Category-zhTW: 拍賣
+## Group: Midas
+## IconTexture: Interface\Icons\INV_Misc_Coin_01
+## X-License: MIT
+
+Groups.lua
+Logic.lua
+Page.lua
+Map.lua

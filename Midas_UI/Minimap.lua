@@ -116,7 +116,7 @@ function M.FillSellTooltip(tip)
       tip:AddDoubleLine(M.ItemName(key) .. "  x" .. p.qty, right,
         qc.r, qc.g, qc.b, 0.36, 0.82, 0.47)
       local liq = p.liqLabel or "?"
-      if p.speed then liq = string.format("~%.1f/day \194\183 %s", p.speed, p.liqLabel or "?") end
+      if p.speed then liq = M.PerDay(p.speed) .. " \194\183 " .. (p.liqLabel or "?") end
       tip:AddLine(string.format("   Fair %s \194\183 %s \194\183 %dd",
         M.MoneyPlain(p.fair), liq, p.days), 0.55, 0.58, 0.64)
     end

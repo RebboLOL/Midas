@@ -1,6 +1,6 @@
 -- Midas – Core: namespace, constants, helpers, events, slash, init
 local ADDON, M = ...
-M.version = "1.4.13"
+M.version = "1.4.14"
 -- Folders of this Midas that may share the namespace. A folder gets M only
 -- with the same version stamp: an old Midas_UI next to a new base stays off
 -- instead of half-working. Asking again gives M again. A module folder (true
@@ -111,6 +111,7 @@ M.C = {
   PRUNE_CHUNK    = 20000, -- daily values the archive clean-up looks at per frame (Data.lua M.Prune)
   -- Trades / sellability (mail-based)
   SELL_WINDOW    = 60,    -- rolling days used for the sellability rating
+  SPEED_DAYS     = 14,    -- rolling days behind "~N/day", the units you sell per day
   SELL_MIN_N     = 3,     -- min sold+returned auctions before we rate an item
   SELL_HOT       = 0.85,  -- >= this sell-through -> "Underpriced" (probably too cheap)
   SELL_COLD      = 0.34,  -- <  this sell-through -> "Overpriced" (too expensive)
@@ -572,7 +573,7 @@ end
 --   its live price .......... M.FreshLive (MidasDB.live, when newer than its rows)
 --   its trade outcomes ...... M.OutcomeCounts / M.RealizedSell by item id; the
 --                             realized ratio also reads Floor7 of the plain id's
---                             rows, sales per day the oldest day of the log
+--                             rows, units per day the oldest day of the log
 --   the class anchor ........ sell-odds counters of its liquidity class
 --                             (M.CurveNote) -> M.DirtyClasses
 --   Top Picks only .......... M.IsTradeable: item info and M.VendorPins (vendor
@@ -1473,6 +1474,13 @@ function M.MergeRealm(old)
       end
     end
     db.realms[oldKey] = nil
+  end
+  -- price spread per day (Data.lua M.StoreSpread): fill missing days
+  if type(db.spread) == "table" and type(db.spread[oldKey]) == "table" then
+    local dst = db.spread[new]; if type(dst) ~= "table" then dst = {}; db.spread[new] = dst end
+    for day, s in pairs(db.spread[oldKey]) do if dst[day] == nil then dst[day] = s end end
+    db.spread[oldKey] = nil
+    if M.SpreadDrop then M.SpreadDrop() end
   end
   -- trade log: retag (the Trades UI filters on e.realm)
   if db.trade and db.trade.log then

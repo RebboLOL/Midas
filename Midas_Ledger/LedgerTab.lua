@@ -119,6 +119,7 @@ function M.BuildLedger(panel)
     lbl:SetPoint("TOPLEFT", x, -34); lbl:SetWidth(w); lbl:SetText(label)
     local val = T.Text(panel, T.SIZE.h2 + 2, "text", T.FONT_SEMI)
     val:SetPoint("TOPLEFT", x, -47); val:SetWidth(w)
+    T.Dense(lbl, val)
     if tip and T.HelpTip then
       local hb = CreateFrame("Button", nil, panel)
       hb:SetPoint("TOPLEFT", x, -34); hb:SetSize(w, 32)
@@ -255,7 +256,7 @@ function M.BuildLedger(panel)
     if not hit then return end
     local ref = hit.node or hit.link or {}
     if (ref.items and #ref.items > 0) or ref.sub then
-      lg.focus = { label = ledgerTitle(hit), items = ref.items, sub = ref.sub }
+      lg.focus = { label = ledgerTitle(hit), items = ref.items, sub = ref.sub, total = hit.value }
       M.RefreshLedger()
     end
   end
@@ -312,11 +313,19 @@ function M.RefreshLedger()
     lg.tHead:SetText("\226\128\185  all flows   \194\183   " .. (lg.focus.label or ""))
     colorize(lg.tHead, C.accent)
     lg.h1:SetText("ITEM"); lg.h2:SetText("VALUE"); lg.h3:SetText("QTY")
+    local listed = 0
     for _, it in ipairs(lg.focus.items or {}) do
+      listed = listed + (it.value or 0)
       local key = it.id and tostring(it.id)
       data[#data + 1] = { label = (key and M.ItemName(key)) or "?", itemKey = key,
                           qc = key and M.ItemQualityColor(key) or nil,
                           amount = M.MoneyPlain(it.value or 0), extra = tostring(it.qty or "") }
+    end
+    -- what the flow holds beyond its items: days older than the daily detail,
+    -- items over the cap of a day, sales without a known item
+    local rest = (lg.focus.total or 0) - listed
+    if listed > 0 and rest >= 1 then
+      data[#data + 1] = { label = "Not recorded per item", rgb = C.muted, amount = M.MoneyPlain(rest) }
     end
     for _, s in ipairs(lg.focus.sub or {}) do
       data[#data + 1] = { label = s.label or "?", rgb = C.sub, amount = M.MoneyPlain(s.value or 0) }
@@ -332,7 +341,7 @@ function M.RefreshLedger()
         label = r.label or r.key, rgb = (cat and C[cat.color]) or C.text,
         amount = M.MoneyPlain(r.value or 0),
         extra = (base and base > 0) and string.format("%.0f%%", (r.value or 0) / base * 100) or "",
-        focus = ((r.items and #r.items > 0) and { label = r.label, items = r.items }) or nil,
+        focus = ((r.items and #r.items > 0) and { label = r.label, items = r.items, total = r.value }) or nil,
       }
     end
   end

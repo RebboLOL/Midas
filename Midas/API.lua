@@ -32,8 +32,10 @@
 --         odds, oddsAtFair, oddsAtQuick, score, margin, confidence, delta,
 --         avgQty, days, lastDay, lastSeen (epoch), liquidity ("Fast".."Illiquid"),
 --         soldPerDay (your own sales/day, nil without record) }
---   MidasAPI.GetHistory(item, days?)  -> array | nil     ascending {day, time, low, qty};
---                                        `days` caps to the last N calendar days
+--   MidasAPI.GetHistory(item, days?)  -> array | nil     ascending {day, time, low, qty, last};
+--                                        `days` caps to the last N calendar days; last = the
+--                                        price of the day's last scan where it differs from
+--                                        low (else nil; since 1.4.14)
 --   MidasAPI.GetTradeStats(item)      -> table | nil     YOUR record for the item:
 --       { itemKey, sold, expired, sellThrough, avgBuyPrice, boughtUnits,
 --         medianSellPrice, soldListings, soldPerDay, sellability, sellRate }
@@ -41,6 +43,11 @@
 --       { ts, units, listed, auctions, levels = {{price, qty, auctions, cum}...} }
 --       cheapest 20 unit prices, ascending; buyout-only; no seller names;
 --       units = sum over those levels, listed = ALL units on the AH, auctions = all buyout auctions
+--   MidasAPI.GetSpread(item)          -> table | nil     how the units of the newest full scan
+--                                        spread over the prices (Has("spread"), since 1.4.14):
+--       { day, time, p25, p50, p75, p95 }   p25 = the price up to which the cheapest quarter
+--       of the units is listed, and so on; worked out from every offer, also those above the
+--       20 prices of GetDepth; plain item ids only
 --   MidasAPI.GetDepthSnapshot()       -> table | nil     the whole newest ladder, this realm:
 --       { ts, market = {client, region, realm, faction, ruleset},
 --         items = { [itemID] = { auctions, listed, levels = {{price, qty, auctions}...} } } }
@@ -257,6 +264,8 @@
 --       tile    (v4) { title 24 (the module's name if left out), sizes (1..3
 --                 of 1/"S", 2/"M", 3/"L", once each; all three if left out),
 --                 size (one of sizes; the smallest if left out), tall (boolean),
+--                 high (boolean, since Midas 1.4.14, Has("tiles.high"): the
+--                 player may also pick 2x2 and 2x3, M and L over two rows),
 --                 Build(frame, ui) (required), Refresh(frame, width, height) }
 --               off the page until the player puts it on (Settings > Interface
 --               > Start page, /midas tiles); Build once, Refresh with every
@@ -404,10 +413,12 @@ local FEATURES = {
   ["events.ah"] = true, ["events.server"] = true,
   modules = true,
   tiles = true,
+  ["tiles.high"] = true,
   ["modules.pages"] = true,
   disenchant = true,
   tradelog = true, owned = true,
   ["watchlist.add"] = true, clock = true,
+  spread = true,
 }
 
 -- Background searches ----------------------------------------------------------
@@ -538,7 +549,7 @@ function API.GetMarketInfo(item)
     score = m.score, margin = m.margin, confidence = m.conf, delta = m.delta,
     avgQty = m.avgQty, days = m.days, lastDay = m.lastDay,
     lastSeen = m.lastDay and (m.lastDay * 86400 + M.C.SCAN_DAY_0) or nil,
-    liquidity = m.liqLabel, soldPerDay = m.speed,
+    liquidity = m.liqLabel, soldPerDay = m.maxPerDay,
   }
 end
 
@@ -552,7 +563,7 @@ function API.GetHistory(item, days)
   local out = {}
   for d, v in pairs(series) do
     if v.low and (not minDay or d > minDay) then
-      out[#out + 1] = { day = d, time = d * 86400 + M.C.SCAN_DAY_0, low = v.low, qty = v.qty or 0 }
+      out[#out + 1] = { day = d, time = d * 86400 + M.C.SCAN_DAY_0, low = v.low, qty = v.qty or 0, last = v.cur }
     end
   end
   table.sort(out, function(a, b) return a.day < b.day end)
@@ -579,6 +590,16 @@ function API.GetDepth(item)
     levels[i] = { price = l.price, qty = l.qty, auctions = l.auctions, cum = l.cum }
   end
   return { ts = d.ts, units = d.units, listed = d.listed, auctions = d.auctions, levels = levels }
+end
+
+function API.GetSpread(item)
+  if not (M.db and M.SpreadOfBook) then return nil end
+  local key = keyOf(item)
+  local id = key and tonumber(key)
+  if not id then return nil end
+  local q, day = M.SpreadOfBook(id)
+  if not q then return nil end
+  return { day = day, time = day * 86400 + M.C.SCAN_DAY_0, p25 = q[1], p50 = q[2], p75 = q[3], p95 = q[4] }
 end
 
 function API.GetDepthSnapshot()
@@ -1551,6 +1572,7 @@ local function checkTile(t)
   end
   c.size = size or c.sizes[1]
   c.tall = flag(t, "tall", "tile.tall") == true
+  c.high = flag(t, "high", "tile.high") == true
   c.Build = fn(t, "Build", "tile.Build", true)
   c.Refresh = fn(t, "Refresh", "tile.Refresh")
   return c

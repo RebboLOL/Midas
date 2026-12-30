@@ -894,6 +894,13 @@ local desc = {
     end,
   },
 
+  -- the tile on the Start page (Midas from 1.4.0 on)
+  tile = has("tiles") and {
+    title = "SHOPPING LISTS", sizes = { 1, 2, 3 }, high = true, size = 1,
+    Build = function(frame, ui) S.Page.TileBuild(frame, ui) end,
+    Refresh = function(frame, w, h) S.Page.TileRefresh(frame, w, h) end,
+  } or nil,
+
   settings = {
     group = { name = "Shopping Lists",
               blurb = "Lists of items to buy below a limit of yours, and Disenchant deals: gear of the last scan that is worth more disenchanted than it costs." },
@@ -1052,6 +1059,19 @@ S.core = {
   deals = function() return deals end,
   dealInfo = function() return dealInfo end,
   computeDeals = function() computeDeals(); changed() end,
+  -- a drawing put off for a moment; true when it will come
+  later = function(sec, fn)
+    if not (C_Timer and C_Timer.After) then return nil end
+    C_Timer.After(sec, fn)
+    return true
+  end,
+  -- the Start tile asks for the deals: worked out once and not while it draws;
+  -- from then on every full scan renews them, as after a look at the tab
+  dealsSoon = function()
+    if seen or not (C_Timer and C_Timer.After) then return end
+    seen = true
+    C_Timer.After(0.5, function() if deals == nil and deOn() then computeDeals(); changed() end end)
+  end,
   condText = condText,
   deOn = deOn,
   modern = function() return MODERN end,

@@ -64,10 +64,10 @@ end
 
 local OPTS = {
   -- Interface -----------------------------------------------------------------
-  { id = "textSize", g = "ui", sec = "Display", title = "Text size", kind = "slider", min = 18, max = 26, def = 20,
+  { id = "textSize", g = "ui", sec = "Display", title = "Text size", kind = "slider", min = 18, max = 30, def = 20,
     get = function() return math.floor(T.fontScale * 20 + 0.5) end,
     set = function(v) M.SetFontScale(v / 20) end,
-    fmt = function(v) return (v * 5) .. "%" end, minL = "90%", maxL = "130%",
+    fmt = function(v) return (v * 5) .. "%" end, minL = "90%", maxL = "150%",
     desc = "Makes all Midas text larger or smaller. The windows keep their size; item tooltips keep the game font.",
     tags = { "font", "font size", "bigger text", "smaller text", "scale", "zoom", "readability", "hard to read", "ui scale", "large text" } },
   { id = "fontFace", g = "ui", sec = "Display", title = "Font", kind = "seg", def = "inter", badge = "NEW",
@@ -108,9 +108,10 @@ local OPTS = {
     get = function() return M.TilesSig and M.TilesSig() or "" end,
     changed = function() return cfg().homeTiles ~= nil end,
     reset = function() if M.TilesReset then M.TilesReset() end end,
-    desc = "The tiles of the Start page: their order, their width (S, M, L) and which ones show. Arrange tiles unlocks the page for dragging; a right-click on a tile's title does too. The Classic view has no tiles.",
+    desc = "The tiles of the Start page: their order, their size (S, M, L; 2x2 and 2x3 are two rows high) and which ones show. Arrange tiles unlocks the page for dragging; a right-click on a tile's title does too. The Classic view has no tiles.",
     tags = { "start page", "dashboard", "tiles", "cards", "home", "widgets", "arrange", "layout", "reorder",
-      "hide card", "card width", "customize start", "last chart", "best crafts", "ledger" },
+      "hide card", "card width", "tile size", "2x2", "two rows", "customize start", "last chart", "best crafts", "ledger",
+      "tips", "quick settings", "live snipe", "shopping" },
     cmd = "/midas tiles" },
   -- noReset: a fresh install starts with the shortcuts off, older installs kept them on -
   -- neither is "changed", and Reset all must not switch working shortcuts off
@@ -449,6 +450,43 @@ local OPTS = {
     end,
     desc = "A small pop-up when a newer price is below what you ask: after a scan, an item you look at in the auction house, or prices from the data sharing. The game itself does not report undercuts. Each one shows once; weapons and armor stay out.",
     tags = { "popup", "pop-up", "notification", "toast", "undercut", "outbid", "cheaper", "repost", "alert", "message" } },
+  -- the look of both; moving a slider shows an example on screen
+  { id = "popScale", g = "ah", sec = "Pop-ups", title = "Pop-up size", kind = "slider", min = 7, max = 20, def = 10, badge = "NEW",
+    get = function() return M.PopupLook and math.floor(M.PopupLook("popScale") * 10 + 0.5) or 10 end,
+    set = function(v) cfg().popScale = (v ~= 10) and v / 10 or nil; if M.PopupRestyle then M.PopupRestyle() end end,
+    live = function(v) if M.PopupRestyle then M.PopupRestyle(true, "popScale", v / 10) end end,
+    fmt = function(v) return (v * 10) .. "%" end, minL = "70%", maxL = "200%",
+    desc = "Makes the sold and undercut pop-ups larger or smaller, icon and text together. Comes on top of the text size of Midas. An example shows while you move the slider.",
+    tags = { "popup", "pop-up", "notification", "toast", "size", "scale", "bigger", "smaller", "larger", "text size", "font size", "sold", "undercut" } },
+  { id = "popAlpha", g = "ah", sec = "Pop-ups", title = "Pop-up opacity", kind = "slider", min = 3, max = 10, def = 10, badge = "NEW",
+    get = function() return M.PopupLook and math.floor(M.PopupLook("popAlpha") * 10 + 0.5) or 10 end,
+    set = function(v) cfg().popAlpha = (v ~= 10) and v / 10 or nil; if M.PopupRestyle then M.PopupRestyle() end end,
+    live = function(v) if M.PopupRestyle then M.PopupRestyle(true, "popAlpha", v / 10) end end,
+    fmt = function(v) return (v * 10) .. "%" end, minL = "30%", maxL = "100%",
+    desc = "Lets the game show through the pop-ups. Under your mouse a pop-up is always solid.",
+    tags = { "popup", "pop-up", "notification", "toast", "opacity", "alpha", "transparent", "transparency", "see through", "fade", "sold", "undercut" } },
+  { id = "popFont", g = "ah", sec = "Pop-ups", title = "Pop-up font", kind = "seg", def = "midas", badge = "NEW",
+    opts = (function()
+      local l = { { key = "midas", label = "Same as Midas" } }
+      for _, f in ipairs(T.FaceList()) do l[#l + 1] = f end
+      return l
+    end)(),
+    get = function()
+      local k = M.PopupLook and M.PopupLook("popFont")
+      for _, f in ipairs(T.FaceList()) do if f.key == k then return k end end
+      return "midas"
+    end,
+    set = function(k) cfg().popFont = (k ~= "midas") and k or nil; if M.PopupRestyle then M.PopupRestyle(true) end end,
+    reset = function() cfg().popFont = nil; if M.PopupRestyle then M.PopupRestyle() end end,
+    desc = "A font of their own for the pop-ups. Same as Midas follows Font under Interface.",
+    tags = { "popup", "pop-up", "notification", "toast", "font", "typeface", "lettering", "readable", "inter", "friz", "arial", "sold", "undercut" } },
+  { id = "popHold", g = "ah", sec = "Pop-ups", title = "Pop-up time on screen", kind = "slider", min = 3, max = 30, def = 7, badge = "NEW",
+    get = function() return M.PopupLook and math.floor(M.PopupLook("popHold") + 0.5) or 7 end,
+    set = function(v) cfg().popHold = (v ~= 7) and v or nil end,
+    live = function(v) if M.PopupRestyle then M.PopupRestyle(true, "popHold", v) end end,
+    fmt = function(v) return v .. " s" end, minL = "3 s", maxL = "30 s",
+    desc = "How long a pop-up stays before it fades. It waits as long as your mouse is on it.",
+    tags = { "popup", "pop-up", "notification", "toast", "duration", "time", "seconds", "longer", "shorter", "how long", "disappears", "too fast", "timeout", "sold", "undercut" } },
 
   -- Charts --------------------------------------------------------------------
   { id = "chartRange", g = "chart", sec = "Timeframes", title = "Big charts", kind = "seg", def = "all",
@@ -475,8 +513,8 @@ local OPTS = {
   { id = "chartSpread", g = "chart", sec = "Lines", title = "Price spread", kind = "switch", def = false, badge = "NEW",
     get = function() return cfg().chartSpread == true end,
     set = function(on) cfg().chartSpread = on and true or nil; redraw() end,
-    desc = "Box plots of the price behind the line, one per day, week or month: lowest to highest, the middle half and the median. Also the Spread box above the big chart.",
-    tags = { "spread", "box plot", "boxplot", "range", "median", "percentile", "volatility", "high low" } },
+    desc = "One bar per day behind the line: how the units on offer spread over the prices. Recorded with each full scan, kept for 90 days. Also the Spread box above the big chart.",
+    tags = { "spread", "quantity", "supply", "distribution", "box plot", "boxplot", "range", "median", "percentile", "volatility", "high low" } },
   { id = "chartNeutral", g = "chart", sec = "Lines", title = "Neutral AH line", kind = "switch", def = false,
     get = function() return cfg().chartNeutral == true end,
     set = function(on) cfg().chartNeutral = on and true or nil; redraw() end,
@@ -733,7 +771,9 @@ local function index(o)
 end
 -- one font only (Chinese / Korean clients): nothing to choose
 if #T.FaceList() < 2 then
-  for i, o in ipairs(OPTS) do if o.id == "fontFace" then table.remove(OPTS, i); break end end
+  for i = #OPTS, 1, -1 do
+    if OPTS[i].id == "fontFace" or OPTS[i].id == "popFont" then table.remove(OPTS, i) end
+  end
 end
 for _, o in ipairs(OPTS) do index(o) end
 M.SETTINGS_OPTS, M.SETTINGS_GROUPS = OPTS, GROUPS
@@ -1234,6 +1274,7 @@ local function Switch(parent, onToggle)
   b:Paint(false)
   return b
 end
+M.SettingsSwitch = Switch      -- the QUICK SETTINGS tile of the Start page (Home.lua)
 
 -- a plain text button ("Reset", "Show in Tooltips  >")
 local function LinkButton(parent, size, colorKey)
@@ -1774,10 +1815,10 @@ end
 
 -- ===== the tiles of the Start page (Home.lua) ================================
 -- Every tile in the order of the page, with where it comes from, two arrows
--- (one place up or down), its widths (only those it allows) and a switch: on
+-- (one place up or down), its sizes (only those it allows) and a switch: on
 -- the page or not. Arrange tiles unlocks the page; Reset (second click within
 -- 5 s) brings the page of a fresh install back.
-local SIZE_KEYS = { "S", "M", "L" }
+local SIZE_KEYS = { "S", "M", "L", "2x2", "2x3" }   -- the codes of Home.lua
 local function buildTiles(s, r)
   r.title = T.Text(r, T.SIZE.body, "text", T.FONT_MED); r.title:SetJustifyH("LEFT")
   r.title:SetText(OPT.homeTiles.title)
@@ -1813,7 +1854,7 @@ local function buildTiles(s, r)
   end)
   if T.HelpTip then
     T.HelpTip(r.arrange, "Arrange tiles", {
-      "Opens the Start page with its tiles unlocked: drag a tile to its new place or onto the tray at the bottom, pick its width in its title row. Done in the window header locks the page again; so does another tab or closing the window." })
+      "Opens the Start page with its tiles unlocked: drag a tile to its new place or onto the tray at the bottom, pick its size in its title row. Done in the window header locks the page again; so does another tab or closing the window." })
     T.HelpTip(r.reset, "Reset", { "Back to the Start page of a fresh install. Asks for a second click." })
   end
   r.lines = {}
@@ -1841,7 +1882,7 @@ local function buildTiles(s, r)
     r.lines[k] = ln
     return ln
   end
-  -- one width choice per set of allowed widths ("12", "23", "123")
+  -- one size choice per set of allowed sizes ("12", "23", "12345")
   local function seg(ln, sizes)
     local key = table.concat(sizes)
     local sg = ln.segs[key]

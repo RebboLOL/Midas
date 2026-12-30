@@ -792,9 +792,10 @@ function A.match(r) return (r.commodity and db().match ~= false) or nil end
 -- share below the normal price, the sell limit at the first sell wall or just
 -- under the cheapest regular offer. The normal price follows the market slowly
 -- (A.TRAIL), so a sudden cheap offer is a chance before it is the new
--- normal. The limits are saved like typed ones, the fields show them.
+-- normal. It never stands above Fair, so a spike does not lift the buy limit.
+-- The limits are saved like typed ones, the fields show them.
 -- Auto only sets limits: buying and posting stay a press.
--- The Fair price its warnings go by: the FAIR line of the offer book.
+-- The Fair price its limits and warnings go by: the FAIR line of the offer book.
 function A.fair(id) return fairFixed(id) or fairOf(id) end
 -- percent above Fair: of the market, and of a purchase at this price per unit
 -- (nil = nothing to warn of). Typed limits are the player's own call.
@@ -806,7 +807,7 @@ function A.apply(r)
   if not r or not r.live or not r.auto or not r.rows then return end
   local d, t = db(), now()
   local a = L.AutoLimits(L.Levels(r.rows, r.commodity), {
-    pct = d.autoPct, base = d.autoBase, sell = d.autoSell, fair = fairOf(r.id),
+    pct = d.autoPct, base = d.autoBase, sell = d.autoSell, fair = A.fair(r.id),
     ref = r.autoRef, dt = r.autoAt and (t - r.autoAt) or nil,
     trail = A.TRAIL, minUnits = A.MIN_UNITS, match = A.match(r),
   })
@@ -818,8 +819,8 @@ function A.apply(r)
   r.hot = L.AboveFair(market, A.fair(r.id), L.WARN_MARKET)
   if r.hot and not r.hotSaid then
     r.hotSaid = true
-    say(string.format("%s: the market stands %d %% above Fair (%s, Fair %s). Auto goes by the market - "
-      .. "a BUY above Fair says so on the button.",
+    say(string.format("%s: the market stands %d %% above Fair (%s, Fair %s). Auto keeps Buy to "
+      .. "below Fair and waits for cheaper offers.",
       itemName(r.id), r.hot, L.Money(market), L.Money(A.fair(r.id))))
   end
   local buy, sell = a.buy or 0, a.sell or 0
@@ -847,7 +848,7 @@ local function evaluate(r, answer)
   local fair = fairOf(r.id)
   -- The guard: a typed buy limit at or above the item's normal price is a slip
   -- (4g for 4s) and buys nothing - no plan is made, so no button arms for it.
-  -- Limits on Auto come from the market and need none.
+  -- Limits on Auto stay below the market and below Fair and need none.
   local buyMax, over = r.buyMax, nil
   if buyMax > 0 and not r.auto and db().guard ~= false then
     over = L.BuyGuard(L.Levels(r.rows, r.commodity), buyMax, fair, A.MIN_UNITS)
@@ -3489,6 +3490,13 @@ local ok, err, field = MidasAPI.RegisterModule({
     Hint = "Every purchase and post is one press of yours on the action button. The finder only searches.",
   },
 
+  -- the tile on the Start page (Midas from 1.4.0 on)
+  tile = MidasAPI.Has and MidasAPI.Has("tiles") and {
+    title = "LIVE SNIPE", sizes = { 1, 2, 3 }, high = true, size = 1,
+    Build = function(frame, ui) S.Page.TileBuild(frame, ui) end,
+    Refresh = function(frame, w, h) S.Page.TileRefresh(frame, w, h) end,
+  } or nil,
+
   settings = {
     group = { name = "Live Snipe",
       blurb = "Watches items at the auction house against your limits, several at a time. You press for every purchase and every post." },
@@ -3580,7 +3588,7 @@ local ok, err, field = MidasAPI.RegisterModule({
         get = function() return db().autoPct end,
         set = function(v) db().autoPct = max(5, min(80, floor(tonumber(v) or 30))); A.again() end },
       { id = "autobase", kind = "seg", title = "Auto: normal price", def = "market",
-        desc = "What Auto takes as the normal price. Market level: the price half of the units listed right now are at or below - a few cheap units do not move it. Fair: the Fair price of Midas. A market with hardly any offers goes by Fair either way.",
+        desc = "What Auto takes as the normal price. Market level: the price half of the units listed right now are at or below - a few cheap units do not move it. Fair: the Fair price of Midas. The normal price is never above Fair, so Auto does not follow a price spike, and a market with hardly any offers goes by Fair either way.",
         tags = { "auto", "fair", "market", "normal price" },
         opts = { { key = "market", label = "Market level" }, { key = "fair", label = "Fair" } },
         get = function() return db().autoBase == "fair" and "fair" or "market" end,
@@ -3687,8 +3695,8 @@ local ok, err, field = MidasAPI.RegisterModule({
         .. "Out of the box Buy to lies 30 % below the lower of the two and Sell from goes by the sell wall; both can be changed in Settings > Live Snipe. "
         .. "SELL arms only when nobody else stands below Sell from: the cheaper offers in front are bought up first. "
         .. "An item on Auto starts without typed limits. Typing a limit switches Auto off for that item, and the limits stay where Auto left them. "
-        .. "Auto goes by the market, so in a price spike its limits climb too. When the market stands 25 % or more above Fair, the terminal and a chat line say so, "
-        .. "and a BUY that costs 10 % or more above Fair turns the button from green to orange and names the percentage. "
+        .. "The normal price is never above Fair: in a price spike Buy to stays below Fair and Auto waits for cheaper offers. "
+        .. "When the market stands 25 % or more above Fair, the terminal and a chat line say so. "
         .. "Auto sets limits and nothing else: every purchase and every post is still your press, and the budget counts as always.",
       tags = { "auto", "automatic", "spike", "above fair", "warning", "orange", "trailing", "sell wall", "below fair", "percent", "default", "sell from", "calculate" },
       go = { { "How far below", { setting = "autopct" } }, { "Normal price", { setting = "autobase" } }, { "Sell at", { setting = "autosell" } } } },
