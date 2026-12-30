@@ -7,7 +7,8 @@
 -- caches across ALL characters, values each item at its market median (or the
 -- vendor price), and adds the value still tied up in active auctions -- each
 -- auction discounted by how likely it is to actually sell (high-volume mats keep
--- most of their value, expensive BoE gear is discounted hard). A snapshot is
+-- most of their value, expensive BoE gear is discounted hard), but never below
+-- what the same units count for in the bags. A snapshot is
 -- written once per day so a net-worth history builds up and can be charted.
 local ADDON, M = ...
 
@@ -372,7 +373,9 @@ function M.CharAssets(ck)
   local function addAuction(id, a)
     local qty, gold = a.qty or 0, a.gold or 0
     local unit = (qty > 0) and (gold / qty) or gold
-    local val = math.floor(gold * M.SellChance(id, unit))
+    -- never less than the same units in the bags: an auction that does not sell
+    -- comes back, so listing something must not lower the net worth
+    local val = math.floor(math.max(gold * M.SellChance(id, unit), M.ItemValue(id) * qty))
     if val > 0 then
       auctions[#auctions + 1] = { id = id, qty = qty, value = val, ask = gold }
       auctionsTotal = auctionsTotal + val
