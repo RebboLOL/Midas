@@ -438,7 +438,7 @@ local E = {
     body = "Trades reads the AH mail while your mailbox is open and dates a sale by its mail. The Ledger counts gold when it lands in your bags, so a sale still waiting in the mailbox joins when you take it \226\128\148 the two can differ for a few days.",
     tags = { "missing sale", "not recorded", "trade log", "mail", "ledger wrong", "sale not counted" } },
   { id = "fx_nw", t = "fix", sec = "Trading", title = "Net worth looks too low or too high",
-    body = "Items count at Fair (or the vendor price), active auctions at their ask times the chance they sell, soulbound items not at all. Bank, mail and auctions are read when you open them on each character.",
+    body = "Items count at Fair (or the vendor price), active auctions at their ask times the chance they sell but never less than in your bags, soulbound items not at all. Bank, mail and auctions are read when you open them on each character.",
     tags = { "net worth wrong", "value", "total", "bank", "mail", "soulbound" } },
   { id = "fx_restart", t = "fix", sec = "Window and settings", title = "A tab says " .. LQ .. "Restart the game" .. RQ,
     body = "New addon files load only when the game starts. After an update that adds a file, /reload is not enough \226\128\148 restart the game once.",
@@ -480,7 +480,7 @@ local E = {
 
   -- Glossary --------------------------------------------------------------------
   { id = "g_disc", t = "gloss", sec = "A \226\128\147 Z", kind = "term", title = "Auction discount",
-    body = "Net Worth counts an active auction at its ask times the chance it sells: high for liquid materials, low for slow and expensive gear." },
+    body = "Net Worth counts an active auction at its ask times the chance it sells: high for liquid materials, low for slow and expensive gear. It never counts less than the same item in your bags." },
   { id = "g_avg", t = "gloss", sec = "A \226\128\147 Z", kind = "term", title = "Avg buy / sell", body = "your real average unit prices, from your AH mail." },
   { id = "g_base", t = "gloss", sec = "A \226\128\147 Z", kind = "term", title = "Base",
     body = "the trimmed, recency-weighted average of the daily cheapest prices over 14 days: Fair before the sell odds lift it." },

@@ -200,7 +200,8 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    broken down by asset class (Money, Crafting, Consumables, Gear, Recipes, **Auctions**, Other) and per
    character. **Hover any value** (the big total, an asset-class bar or a character row) for a breakdown into
    the actual characters and items behind it. Active auctions are counted at a discount based on how likely
-   they are to sell (high-volume mats keep most of their value, expensive BoE gear is discounted hard).
+   they are to sell (high-volume mats keep most of their value, expensive BoE gear is discounted hard),
+   but never at less than the same items in your bags.
    A snapshot is stored once a day, so the net-worth line chart grows over time.
    **The whole tab reads ONE timeframe** (the 1D / 1W / 1M / 3M / All switch): the hero line decomposes the
    change into **market** (prices moving under what you hold), **quantity** (what you gained/consumed),
@@ -457,7 +458,9 @@ equipped (now soulbound) – or for any looted BoP item – it no longer counts 
 **Auction discount:** an active auction is not realized gold yet, so it is counted at `ask × sell-chance`.
 The sell-chance is high for liquid mats (Crafting ~0.90, Consumables ~0.86) and low for slow movers (Recipes
 ~0.62, Gear/BoE ~0.45), with an extra haircut the more expensive the listing is (e.g. a 100g+ BoE is cut hard).
-This keeps net worth realistic instead of valuing an overpriced BoE at its full asking price.
+This keeps net worth realistic instead of valuing an overpriced BoE at its full asking price. An auction never
+counts less than the same items would in your bags (Fair, or the vendor price), so listing something does not
+lower your net worth.
 
 ## Ledger (beta: every gold and item flow)
 The ledger books two things and nothing else: every change of the gold you carry, and every change of the
@@ -605,9 +608,9 @@ and keeps them moving with the market: Buy to a share below the item's normal pr
 Fair - or below the sell wall, where that is lower, and Sell from at the first sell wall (where the offers above Buy to add up to 3 % of all
 units listed) or the cheapest regular offer. Settings > Live Snipe
 picks the share and the rules. SELL arms once nobody else stands below Sell from - the cheaper offers in
-front are bought up first. Typing a limit switches Auto off for that item. In a price spike the limits of Auto climb with the market:
-when it stands 25 % or more above Fair, the terminal and a chat line say so, and a BUY that costs 10 % or more
-above Fair turns the button orange and names the percentage. Auto only sets limits:
+front are bought up first. Typing a limit switches Auto off for that item. The normal price is never above Fair, so in a price spike
+Buy to stays below Fair and Auto waits for cheaper offers; when the market stands 25 % or more above Fair, the terminal
+and a chat line say so. Auto only sets limits:
 every purchase and every post is still your press.
 
 A post asks the price of the cheapest other offer, never less than Sell from; gear that does not stack goes one

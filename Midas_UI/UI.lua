@@ -5647,7 +5647,7 @@ function M.BuildWealth(panel)
       end
       if cls == "Auctions" then
         GameTooltip:AddLine(" ")
-        GameTooltip:AddLine("Value still listed on the AH, discounted by how likely each lot is to sell.", C.muted[1], C.muted[2], C.muted[3], true)
+        GameTooltip:AddLine("Value still listed on the AH: your ask, discounted by how likely it is to sell, but never less than the item counts for in your bags.", C.muted[1], C.muted[2], C.muted[3], true)
       end
       GameTooltip:Show()
     end)
@@ -6129,7 +6129,7 @@ function M.BuildWealth(panel)
         btn.fs[5]:SetText(M.MoneyPlain(e.value)); colorize(btn.fs[5], C.text)
         btn.fs[6]:SetText((iv.total > 0) and string.format("%.0f%%", e.value / iv.total * 100) or ""); colorize(btn.fs[6], C.muted)
         -- market effect on this character's CURRENT stack over the window.
-        -- AH rows: e.value is SellChance-discounted, price the units directly.
+        -- AH rows: e.value comes from your ask (CharAssets), price the units directly.
         local dm
         local pR = pmap and pmap[e.id]
         if pR and e.qty and e.qty > 0 then
@@ -6927,8 +6927,8 @@ function M.FillWorthClass()
       r.name:SetText(M.ItemName(key)); r.name:SetTextColor(qc.r, qc.g, qc.b)
       r.qty:SetText("x" .. (e.qty or 0))
       r.val:SetText(M.MoneyPlain(e.value or 0))
-      -- account-wide stock+market effect; the Auctions class is valued with
-      -- the sell-chance discount, a price delta would be misleading there
+      -- account-wide stock+market effect; the Auctions class is valued from
+      -- your ask (CharAssets), a price delta would be misleading there
       local dtot
       local ae = cls ~= "Auctions" and byId[e.id] or nil
       if ae then
