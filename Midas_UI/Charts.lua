@@ -222,13 +222,16 @@ local TRADE_SIDES = {
 local function tradeSide(e)
   return ((e.kind == "bought") and "b" or "s") .. ((M.TradeHouse(e) == "n") and "n" or "")
 end
-local function TradeDot(canvas, x, y, s, col, neutral)
+-- a = opacity (nil = solid). A neutral one stays solid: its ring is a disc under
+-- the dot and would show through.
+local TRADE_ALPHA = 0.6    -- on the big chart: lines, bars and other dots stay visible underneath
+local function TradeDot(canvas, x, y, s, col, neutral, a)
   if neutral then
     local nr, ng, nb = TC("neutral")
     RoundDot(canvas, x, y, s + 5, nr, ng, nb)
   end
   local r, g, b = TC(col)
-  RoundDot(canvas, x, y, s, r, g, b, 1, neutral and 1 or nil)
+  RoundDot(canvas, x, y, s, r, g, b, (not neutral) and a or 1, neutral and 1 or nil)
 end
 -- one day's trades { [side] = { qty, cost } } as hover read-outs
 local function addTradeReads(reads, day, yOf)
@@ -1993,7 +1996,7 @@ function M.RenderAllTime(canvas, key)
           local nr, ng, nb = TC("neutral")
           RoundDot(canvas, mk.x, mk.y, 7, nr, ng, nb)
         else
-          TradeDot(canvas, mk.x, mk.y, sz, mk.buy and "green" or "red", mk.neutral)
+          TradeDot(canvas, mk.x, mk.y, sz, mk.buy and "green" or "red", mk.neutral, TRADE_ALPHA)
         end
       end
       if drew then
