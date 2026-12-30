@@ -1448,7 +1448,7 @@ local function buildTile(h, d)
     end
   end
   local ok, err = M.RegisterTile({ id = d.id .. ".tile", module = d.id, title = title, colorKey = "purple",
-    sizes = t.sizes, size = t.size, tall = t.tall, on = false, safe = true, origin = name, jump = jump,
+    sizes = t.sizes, high = t.high, size = t.size, tall = t.tall, on = false, safe = true, origin = name, jump = jump,
     help = { title, { "A tile of the module " .. name .. ".", d.tab and "Click the title: the module's tab." or nil } },
     build = function(c)
       -- a tile that carries the module's name already does not say it twice

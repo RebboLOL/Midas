@@ -108,9 +108,9 @@ local OPTS = {
     get = function() return M.TilesSig and M.TilesSig() or "" end,
     changed = function() return cfg().homeTiles ~= nil end,
     reset = function() if M.TilesReset then M.TilesReset() end end,
-    desc = "The tiles of the Start page: their order, their width (S, M, L) and which ones show. Arrange tiles unlocks the page for dragging; a right-click on a tile's title does too. The Classic view has no tiles.",
+    desc = "The tiles of the Start page: their order, their size (S, M, L; 2x2 and 2x3 are two rows high) and which ones show. Arrange tiles unlocks the page for dragging; a right-click on a tile's title does too. The Classic view has no tiles.",
     tags = { "start page", "dashboard", "tiles", "cards", "home", "widgets", "arrange", "layout", "reorder",
-      "hide card", "card width", "customize start", "last chart", "best crafts", "ledger",
+      "hide card", "card width", "tile size", "2x2", "two rows", "customize start", "last chart", "best crafts", "ledger",
       "tips", "quick settings", "live snipe", "shopping" },
     cmd = "/midas tiles" },
   -- noReset: a fresh install starts with the shortcuts off, older installs kept them on -
@@ -1815,10 +1815,10 @@ end
 
 -- ===== the tiles of the Start page (Home.lua) ================================
 -- Every tile in the order of the page, with where it comes from, two arrows
--- (one place up or down), its widths (only those it allows) and a switch: on
+-- (one place up or down), its sizes (only those it allows) and a switch: on
 -- the page or not. Arrange tiles unlocks the page; Reset (second click within
 -- 5 s) brings the page of a fresh install back.
-local SIZE_KEYS = { "S", "M", "L" }
+local SIZE_KEYS = { "S", "M", "L", "2x2", "2x3" }   -- the codes of Home.lua
 local function buildTiles(s, r)
   r.title = T.Text(r, T.SIZE.body, "text", T.FONT_MED); r.title:SetJustifyH("LEFT")
   r.title:SetText(OPT.homeTiles.title)
@@ -1854,7 +1854,7 @@ local function buildTiles(s, r)
   end)
   if T.HelpTip then
     T.HelpTip(r.arrange, "Arrange tiles", {
-      "Opens the Start page with its tiles unlocked: drag a tile to its new place or onto the tray at the bottom, pick its width in its title row. Done in the window header locks the page again; so does another tab or closing the window." })
+      "Opens the Start page with its tiles unlocked: drag a tile to its new place or onto the tray at the bottom, pick its size in its title row. Done in the window header locks the page again; so does another tab or closing the window." })
     T.HelpTip(r.reset, "Reset", { "Back to the Start page of a fresh install. Asks for a second click." })
   end
   r.lines = {}
@@ -1882,7 +1882,7 @@ local function buildTiles(s, r)
     r.lines[k] = ln
     return ln
   end
-  -- one width choice per set of allowed widths ("12", "23", "123")
+  -- one size choice per set of allowed sizes ("12", "23", "12345")
   local function seg(ln, sizes)
     local key = table.concat(sizes)
     local sg = ln.segs[key]

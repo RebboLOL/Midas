@@ -3951,7 +3951,7 @@ end
 
 if M.RegisterTile then
   M.RegisterTile({ id = "crafting", module = "crafting", title = "BEST CRAFTS", colorKey = "mint",
-    sizes = { 1, 2, 3 }, size = 1, order = 60, tab = "Crafting", go = "crafting",
+    sizes = { 1, 2, 3 }, high = true, size = 1, order = 60, tab = "Crafting", go = "crafting",
     origin = "Crafting",
     help = { "Best crafts", { "The recipes with the most profit per item at today's prices, after the AH cut.",
                               "Click a row: its crafting tree." } },

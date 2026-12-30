@@ -6,7 +6,8 @@
 -- the cards are laid out from the window size and draw from widget pools that
 -- only grow.
 -- The cards are tiles of a registry (M.RegisterTile): a row is three units
--- wide (S 1, M 2, L 3), the tiles flow in their order, and the player may
+-- wide (S 1, M 2, L 3; 2x2 and 2x3 are M and L over two rows), the tiles
+-- flow in their order, and the player may
 -- arrange them (M.TilesUnlock; MidasDB.config.homeTiles). Without a saved
 -- layout the page is the four cards above, exactly where they always were.
 local ADDON, M = ...
@@ -366,11 +367,19 @@ local function latestTrades(realm, n, perDay)
       if g then
         g.count = g.count + (e.count or 1); g.amt = g.amt + amt
       elseif #out < n then
-        g = { kind = e.kind, day = e.day, id = e.id, name = e.name, count = e.count or 1, amt = amt }
+        g = { kind = e.kind, day = e.day, id = e.id, name = e.name, count = e.count or 1, amt = amt, n = #out }
         byKey[gk] = g
         out[#out + 1] = g
       end
     end
+  end
+  -- with their dates shown the days stand in order (the log goes by the mail)
+  if perDay then
+    table.sort(out, function(a, b)
+      local da, db = a.day or 0, b.day or 0
+      if da ~= db then return da > db end
+      return a.n < b.n
+    end)
   end
   return out
 end
@@ -640,7 +649,9 @@ end
 --             module's tile leaves the page (its place is kept)
 --   colorKey  the title dot (theme colour key)
 --   sizes     the widths it allows: a list of 1 (S), 2 (M), 3 (L)
---   size      its width without a saved layout; tall = true: a tall row
+--   high      true: also 2x2 (code 4) and 2x3 (code 5), its widths M and L
+--             over two rows
+--   size      its size without a saved layout; tall = true: a tall row
 --   on        on the page without a saved layout
 --   tab, go   the card opens that tab ("go ›" names it); click = own action
 --   jump      the title row opens it instead (no card-wide button)
@@ -653,8 +664,11 @@ end
 -- The callbacks of a module's tile run through the module (M.ModuleCall).
 local tileDefs, tileSeq = {}, 0
 local CORE_TILES = { "hero", "trading", "map", "moves" }
-local SIZE_LABEL = { "S", "M", "L" }
-local SIZE_WORD = { "small", "medium", "large" }
+-- a size is a code: 1-3 the widths S, M, L; 4 and 5 are M and L two rows high
+local NSIZE = 5
+local SPAN, HIGH = { 1, 2, 3, 2, 3 }, { 1, 1, 1, 2, 2 }
+local SIZE_LABEL = { "S", "M", "L", "2x2", "2x3" }
+local SIZE_WORD = { "small", "medium", "large", "medium, two rows high", "large, two rows high" }
 local relayout   -- marks the page for a new layout and fills it when it shows (below)
 
 function M.RegisterTile(desc)
@@ -673,6 +687,7 @@ function M.RegisterTile(desc)
   end
   for n = 1, 3 do if sizes[n] and not first then first = n end end
   if not first then return nil, "sizes" end
+  if desc.high == true then sizes[4], sizes[5] = sizes[2], sizes[3] end
   local size = desc.size
   if size ~= nil and not sizes[size] then return nil, "size" end
   tileSeq = tileSeq + 1
@@ -697,7 +712,9 @@ local function avail(def)
   return hd ~= nil and not hd.disabled
 end
 
--- the saved layout, cleaned: { order, size, on } or nil (none, or not one we read)
+-- the saved layout, cleaned: { order, size, on } or nil (none, or not one we
+-- read). On disk `size` stays a width and `high` names the tiles over two rows:
+-- a Midas that does not know them reads the width alone.
 local function readStore()
   local c = conf()
   local t = c and c.homeTiles
@@ -713,6 +730,11 @@ local function readStore()
     -- anything else is dropped here and so never written back
     for id, n in pairs(t.size) do
       if type(id) == "string" and type(n) == "number" and (n == 1 or n == 2 or n == 3) then size[id] = n end
+    end
+  end
+  if type(t.high) == "table" then
+    for id, v in pairs(t.high) do
+      if v == true and size[id] and size[id] > 1 then size[id] = size[id] + 2 end
     end
   end
   if type(t.on) == "table" then
@@ -744,6 +766,7 @@ local function arrange()
     if not def or used[id] or not avail(def) then return end
     used[id] = true
     local size = st and st.size[id]
+    if size and size > 3 and not def.sizes[size] then size = SPAN[size] end
     if not (size and def.sizes[size]) then size = def.size end   -- a width it does not allow: its own
     local on = def.on
     if st and st.on[id] ~= nil then on = st.on[id] end
@@ -754,7 +777,7 @@ local function arrange()
   return list, st
 end
 
--- order, switch and width of every tile (a hidden tile keeps its width too)
+-- order, switch and size of every tile (a hidden tile keeps its size too)
 local function sigOf(list)
   local p = {}
   for i, e in ipairs(list) do p[i] = e.id .. "=" .. (e.on and "+" or "-") .. e.size end
@@ -791,7 +814,12 @@ local function save(list)
       if not known[id] then size[id], on[id] = old.size[id], old.on[id] end
     end
   end
-  c.homeTiles = { v = 1, order = order, size = size, on = on }
+  local high
+  for id, n in pairs(size) do
+    if n > 3 then high = high or {}; high[id] = true end
+  end
+  for id in pairs(high or {}) do size[id] = SPAN[size[id]] end
+  c.homeTiles = { v = 1, order = order, size = size, on = on, high = high }
   return true
 end
 
@@ -817,7 +845,7 @@ function M.TileLayout()
   local out = {}
   for i, e in ipairs((arrange())) do
     local sz = {}
-    for n = 1, 3 do if e.def.sizes[n] then sz[#sz + 1] = n end end
+    for n = 1, NSIZE do if e.def.sizes[n] then sz[#sz + 1] = n end end
     out[i] = { id = e.id, title = e.def.title, on = e.on, size = e.size, sizes = sz, tall = e.tall,
                module = e.def.module, origin = originOf(e.def) }
   end
@@ -886,15 +914,34 @@ end
 
 function M.TilesUnlocked() return arranging end
 
--- the shown tiles in rows: { { tall, [k] = { e, u } }, ... } (u = first unit)
+-- the shown tiles in rows: { { tall, high, [k] = { e, u } }, ... } (u = first
+-- unit). Each tile takes the first free place behind the one before it; a tile
+-- over two rows stands in its upper row and marks both as high, so the tiles
+-- after it fill the room beside it row by row.
 local function flow(list)
-  local rows, row, used = {}, nil, 3
+  local rows, taken, r, u = {}, {}, 1, 0
+  local function free(n, hi)
+    for k = r, r + hi - 1 do
+      for x = u, u + n - 1 do if taken[k] and taken[k][x] then return false end end
+    end
+    return true
+  end
   for _, e in ipairs(list) do
     if e.on then
-      if not row or used + e.size > 3 then row = { tall = false }; rows[#rows + 1] = row; used = 0 end
-      row[#row + 1] = { e = e, u = used }
-      used = used + e.size
-      if e.tall then row.tall = true end
+      local n, hi = SPAN[e.size], HIGH[e.size]
+      while u + n > 3 or not free(n, hi) do
+        u = u + 1
+        if u + n > 3 then r, u = r + 1, 0 end
+      end
+      for k = r, r + hi - 1 do
+        rows[k] = rows[k] or { tall = false, high = false }
+        taken[k] = taken[k] or {}
+        for x = u, u + n - 1 do taken[k][x] = true end
+        if hi > 1 then rows[k].high = true end
+      end
+      rows[r][#rows[r] + 1] = { e = e, u = u }
+      if e.tall and hi == 1 then rows[r].tall = true end
+      u = u + n
     end
   end
   return rows
@@ -905,9 +952,9 @@ function M.TileMenu(id)
   local _, e = find((arrange()), id)
   local rows = { { label = "Arrange tiles", on = arranging, fn = function() M.TilesUnlock(not arranging) end } }
   if e then
-    for n = 1, 3 do
+    for n = 1, NSIZE do
       if e.def.sizes[n] then
-        rows[#rows + 1] = { label = "Width " .. SIZE_LABEL[n] .. " (" .. SIZE_WORD[n] .. ")", on = e.on and e.size == n,
+        rows[#rows + 1] = { label = (n > 3 and "Size " or "Width ") .. SIZE_LABEL[n] .. " (" .. SIZE_WORD[n] .. ")", on = e.on and e.size == n,
           fn = function() M.TileSetSize(id, n) end }
       end
     end
@@ -1746,7 +1793,7 @@ local function placeAll(h)
   for _, row in ipairs(h.rows or {}) do
     for _, cell in ipairs(row) do
       local c = h.cards[cell.id]
-      if c then place(c, cell.x, row.y - off, cell.w, row.h) end
+      if c then place(c, cell.x, cell.y - off, cell.w, cell.h) end
     end
   end
   local sb = h.sb
@@ -1798,7 +1845,8 @@ end
 -- The rows of the page: a row is 3 units of 4 grid columns; a low row has the
 -- height of the top row of the four cards (r1), the tall rows share what is
 -- left of the panel, each at least as tall as the bottom row at the window's
--- minimum size. More than that (a third row): every row gives up height, the
+-- minimum size. Without a tall row the rows of a tile over two rows share it.
+-- More than that (a third row): every row gives up height, the
 -- tall ones stay 1.4 times a low one, down to ROW_FIT; only a page that is too
 -- high even then gets a scroll bar (mouse wheel). Unlocked, the tray of hidden
 -- tiles takes the bottom of the panel.
@@ -1813,9 +1861,10 @@ layout = function(h)
   local view = Hh - (arranging and (TRAY_H + GUT) or 0)
   local ex = Hh - BASE_H
   local r1 = 150 + floor(ex * 0.25)
-  local nT, nL, lastTall = 0, 0, nil
+  local nT, nL, nH, lastTall, lastHigh = 0, 0, 0, nil, nil
   for k, row in ipairs(rows) do
     if row.tall then nT = nT + 1; lastTall = k else nL = nL + 1 end
+    if row.high then nH = nH + 1; lastHigh = k end
   end
   local gaps = GUT * max(0, #rows - 1)
   local tallMin = R2_MIN - (arranging and (TRAY_H + GUT) or 0)
@@ -1825,12 +1874,18 @@ layout = function(h)
     tallH = max(tallMin, floor(free / nT))
     if tallH * nT < free then rest = free - tallH * nT end   -- the last tall row takes the odd pixels
   end
-  local pageH = nL * r1 + nT * tallH + rest + gaps
+  local highH, highRest = r1, 0                       -- no tall row: the high ones grow
+  if nT == 0 and nH > 0 then
+    local free = view - (nL - nH) * r1 - gaps
+    if free > nH * r1 then highH = floor(free / nH); highRest = free - highH * nH end
+  end
+  local pageH = nL * r1 + nT * tallH + rest + nH * (highH - r1) + highRest + gaps
   local avail = view - gaps
   -- larger text needs its lines: then a row keeps up to its usual 150
   local fit = max(ROW_FIT, min(150, floor(ROW_FIT * (M.Theme.fontScale or 1))))
   if pageH > view and avail >= #rows * fit then
     r1 = min(r1, max(fit, floor(avail / (nL + nT * 1.4))))
+    highH, highRest = r1, 0
     if nT > 0 then
       tallH = floor((avail - nL * r1) / nT)
       rest = avail - nL * r1 - nT * tallH
@@ -1843,20 +1898,25 @@ layout = function(h)
   local function cx(i) return floor(i * (col + GUT) + 0.5) end
   local function cw(i, n) return floor((i + n) * (col + GUT) - GUT + 0.5) - cx(i) end
   local out, shown, geo, y = {}, {}, {}, 0
+  local hs = {}
   for k, row in ipairs(rows) do
-    local rh = row.tall and (tallH + ((k == lastTall) and rest or 0)) or r1
-    local cells = { y = y, h = rh }
+    hs[k] = row.tall and (tallH + ((k == lastTall) and rest or 0))
+      or row.high and (highH + ((k == lastHigh) and highRest or 0)) or r1
+  end
+  for k, row in ipairs(rows) do
+    local cells = { y = y, h = hs[k] }
     for i, cell in ipairs(row) do
       local e = cell.e
+      local rh = hs[k] + ((HIGH[e.size] > 1) and GUT + hs[k + 1] or 0)
       if not h.cards[e.id] then makeTile(h, e.def) end
-      local x, w = cx(cell.u * 4), cw(cell.u * 4, e.size * 4)
-      cells[i] = { id = e.id, x = x, w = w }
+      local x, w = cx(cell.u * 4), cw(cell.u * 4, SPAN[e.size] * 4)
+      cells[i] = { id = e.id, x = x, w = w, y = y, h = rh }
       shown[e.id] = true
       geo[e.id] = { w = w, h = rh }
       if LAY[e.id] then LAY[e.id](h, w, rh) end
     end
     out[k] = cells
-    y = y + rh + GUT
+    y = y + hs[k] + GUT
   end
   for id, c in pairs(h.cards) do
     local want = shown[id] == true
@@ -2636,19 +2696,19 @@ core("hero", { title = "NET WORTH", colorKey = "accent", sizes = { 2, 3 }, size 
   tab = "Net Worth", go = "net worth", help = HELP.hero, helpFn = heroHelp,
   build = function(c, h) buildHeroTile(c, h) end,
   refresh = function(c, w, hgt, mo) refreshHero(M.home, mo) end })
-core("trading", { title = "TRADING", colorKey = "accent", sizes = { 1, 2 }, size = 1, on = true, order = 20,
+core("trading", { title = "TRADING", colorKey = "accent", sizes = { 1, 2 }, high = true, size = 1, on = true, order = 20,
   tab = "Trades", help = HELP.trading,
   build = function(c, h) buildTradingTile(c, h) end,
   refresh = function(c, w, hgt, mo) refreshTrading(M.home, mo, w, hgt) end })
-core("map", { title = "WATCHLIST", colorKey = "accent", sizes = { 1, 2, 3 }, size = 2, tall = true, on = true,
+core("map", { title = "WATCHLIST", colorKey = "accent", sizes = { 1, 2, 3 }, high = true, size = 2, tall = true, on = true,
   order = 30, tab = "Watchlist", help = HELP.map,
   build = function(c, h) buildMapTile(c, h) end,
   refresh = function(c, w, hgt, mo) refreshMap(M.home, mo, w, hgt) end })
-core("moves", { title = "NEXT MOVES", colorKey = "accent", sizes = { 1, 2, 3 }, size = 1, tall = true, on = true,
+core("moves", { title = "NEXT MOVES", colorKey = "accent", sizes = { 1, 2, 3 }, high = true, size = 1, tall = true, on = true,
   order = 40, help = HELP.moves,
   build = function(c, h) buildMovesTile(c, h) end,
   refresh = function(c, w, hgt, mo) refreshMoves(M.home, mo, w) end })
-core("charts", { title = "CHART", colorKey = "blue", sizes = { 1, 2, 3 }, size = 1, order = 50,
+core("charts", { title = "CHART", colorKey = "blue", sizes = { 1, 2, 3 }, high = true, size = 1, order = 50,
   tab = "Charts", go = "chart",
   click = function()
     local key = lastChart()
@@ -2732,7 +2792,7 @@ do
     { help = "tab_arrange", title = "Your own tab order",
       text = "Right-click a tab and pick Arrange tabs: move the ones you use to the front and hide the rest." },
     { help = "tile_arrange", title = "Your own Start page",
-      text = "Right-click a card title and pick Arrange tiles: drag them around, change their width or take them off." },
+      text = "Right-click a card title and pick Arrange tiles: drag them around, change their size or take them off." },
     { set = "tooltipMode", title = "Tooltips the way you like",
       text = "Full, reduced or only the lines you pick, always there or only while you hold a key." },
     { help = "g_timer", title = "Gold per hour",
@@ -2747,6 +2807,8 @@ do
       text = "Put items on a shopping list with the most you want to pay: what falls to your limit moves to the top." },
     { help = "shop.deals", need = "shop", title = "Worth more in pieces",
       text = "Disenchant deals lists gear of your last full scan that costs less than its materials bring." },
+    { help = "marketmap.about", need = "marketmap", title = "The market at a glance",
+      text = "The Market map draws every item as a tile: green got cheaper, red got dearer. Click one for its chart." },
   }
   M.HOME_TIPS = TIPS
   local REASON = { noscan = "to get going", nowatch = "your watchlist is empty", undercut = "you were undercut",
@@ -2998,7 +3060,7 @@ function M.RefreshHome()
     for _, cell in ipairs(row) do
       local c = h.cards[cell.id]
       local def = c and c.def
-      if def and def.refresh then runTile(def, def.refresh, c, cell.w, row.h, mo) end
+      if def and def.refresh then runTile(def, def.refresh, c, cell.w, cell.h, mo) end
     end
   end
   if M.HomeLoadingSet then
@@ -3011,7 +3073,7 @@ end
 
 -- ===== the unlocked page ========================================================
 -- Unlocked (M.TilesUnlock(true); /midas tiles; Settings; a title row's menu):
--- every tile gets a grip, a dashed frame, its widths and x in its title row,
+-- every tile gets a grip, a dashed frame, its sizes and x in its title row,
 -- the tiles it hides wait in a tray at the bottom; a tile dragged onto another
 -- goes in front of it, into a gap in front of the gap's right neighbour, past
 -- the end of a row behind the row's last tile, onto the tray off the page.
@@ -3034,35 +3096,48 @@ local function cursorIn(h)
   return x / (s or 1) - l, t - y / (s or 1) + (h.scroll or 0)
 end
 
+-- a drop in front of this tile
+local function before(cell)
+  return { before = cell.id, mx = cell.x - GUT / 2, y = cell.y, h = cell.h }
+end
+
 -- where a drop lands: { off = true } (the tray), { before = id | nil (behind
--- the last tile), mx, row } or nil (nowhere)
+-- the last tile), mx, y, h } or nil (nowhere); mx, y, h = the landing mark
 local function dropTarget(h)
   if ui.tray and ui.tray:IsShown() and ui.tray:IsMouseOver() then return { off = true } end
   if not h.root:IsMouseOver() then return nil end
   local rows = h.rows or {}
   local px, py = cursorIn(h)
   if px then
+    local edge, last = 0, nil
     for k, row in ipairs(rows) do
       if py < row.y + row.h + GUT then
-        for _, cell in ipairs(row) do
-          if px < cell.x + cell.w then return { before = cell.id, mx = cell.x - GUT / 2, row = row } end
+        -- a tile that reaches down into this row
+        for _, cell in ipairs(k > 1 and rows[k - 1] or {}) do
+          if cell.y + cell.h > row.y then
+            if px >= cell.x - GUT and px < cell.x + cell.w then return before(cell) end
+            edge = max(edge, cell.x + cell.w)
+          end
         end
-        -- behind the row's last tile: in front of the next row's first
-        local nxt = rows[k + 1]
-        local last = row[#row]
-        return { before = nxt and nxt[1].id or nil, mx = last.x + last.w + GUT / 2, row = row }
+        for _, cell in ipairs(row) do
+          if px < cell.x + cell.w then return before(cell) end
+          edge = max(edge, cell.x + cell.w)
+        end
+        -- behind the row's last tile: in front of the first tile further down
+        local nxt
+        for j = k + 1, #rows do nxt = nxt or rows[j][1] end
+        return { before = nxt and nxt.id or nil, mx = edge + GUT / 2, y = row.y, h = row.h }
       end
+      last = row[#row] or last
     end
-    local row = rows[#rows]
-    if not row then return { before = nil } end
-    local last = row[#row]
-    return { before = nil, mx = last.x + last.w + GUT / 2, row = row }
+    if not last then return { before = nil } end
+    return { before = nil, mx = last.x + last.w + GUT / 2, y = last.y, h = last.h }
   end
   -- no geometry: the tile under the pointer
   for _, row in ipairs(rows) do
     for _, cell in ipairs(row) do
       local c = h.cards[cell.id]
-      if c and c:IsMouseOver() then return { before = cell.id, mx = cell.x - GUT / 2, row = row } end
+      if c and c:IsMouseOver() then return before(cell) end
     end
   end
   return nil
@@ -3072,10 +3147,10 @@ local function showMark(h, t)
   if ui.tray then ui.tray.lit:SetShown(t ~= nil and t.off == true) end
   local mk = ui.mark
   if not mk then return end
-  if not (t and t.row and t.mx) then mk:Hide(); return end
+  if not (t and t.y and t.mx) then mk:Hide(); return end
   mk:ClearAllPoints()
-  mk:SetPoint("TOPLEFT", h.root, "TOPLEFT", floor(t.mx - 1 + 0.5), -floor(t.row.y - (h.scroll or 0) + 0.5))
-  mk:SetSize(2, t.row.h)
+  mk:SetPoint("TOPLEFT", h.root, "TOPLEFT", floor(t.mx - 1 + 0.5), -floor(t.y - (h.scroll or 0) + 0.5))
+  mk:SetSize(2, t.h)
   mk:Show()
 end
 
@@ -3232,7 +3307,7 @@ local function dashes(cv, w, hgt)
   for k = n + 1, #cv.dash do cv.dash[k]:Hide() end
 end
 
-local SB_W, SB_GAP = 18, 2               -- a width button, the room between two
+local SB_W, SB_GAP = 18, 2               -- a size button, the room between two
 local function sizeButton(cv, n)
   local b = CreateFrame("Button", nil, cv)
   b:SetFrameLevel(cv:GetFrameLevel() + 2)
@@ -3242,7 +3317,7 @@ local function sizeButton(cv, n)
   b.fs:SetText(SIZE_LABEL[n])
   b:SetScript("OnClick", function() if cv.tileId then M.TileSetSize(cv.tileId, n) end end)
   b:SetScript("OnEnter", function(self)
-    tipOpen(self, "Width: " .. SIZE_WORD[n], C.accent)
+    tipOpen(self, (n > 3 and "Size: " or "Width: ") .. SIZE_WORD[n], C.accent)
     GameTooltip:Show()
   end)
   b:SetScript("OnLeave", tipClose)
@@ -3276,7 +3351,7 @@ local function cover(c)
   cv.origin = T.Text(cv, SZ_LABEL, "muted")
   cv.origin:SetJustifyH("LEFT"); cv.origin:SetWordWrap(false)
   cv.sz = {}
-  for n = 1, 3 do cv.sz[n] = sizeButton(cv, n) end
+  for n = 1, NSIZE do cv.sz[n] = sizeButton(cv, n) end
   cv.x = CreateFrame("Button", nil, cv)
   cv.x:SetFrameLevel(cv:GetFrameLevel() + 2)
   cv.x:SetSize(16, 16)
@@ -3293,7 +3368,7 @@ local function cover(c)
   return cv
 end
 
--- the cover's title row: x and the widths at the right, grip, dot, title and
+-- the cover's title row: x and the sizes at the right, grip, dot, title and
 -- origin at the left; a narrow tile drops the grip first, then the origin,
 -- and the controls never lie over the title
 local function dressCover(cv, e, w, hgt)
@@ -3302,14 +3377,16 @@ local function dressCover(cv, e, w, hgt)
   local x = w - PAD + 2
   cv.x:ClearAllPoints(); cv.x:SetPoint("TOPRIGHT", cv, "TOPRIGHT", -(PAD - 2), -7)
   x = x - 16 - 6
-  for n = 3, 1, -1 do
+  local nAllowed = 0
+  for k = 1, NSIZE do if def.sizes[k] then nAllowed = nAllowed + 1 end end
+  for n = NSIZE, 1, -1 do
     local b = cv.sz[n]
     local allowed = def.sizes[n] == true
-    local nAllowed = 0
-    for k = 1, 3 do if def.sizes[k] then nAllowed = nAllowed + 1 end end
     b:SetShown(allowed and nAllowed > 1)
     if allowed and nAllowed > 1 then
-      x = x - SB_W
+      local bw = (n > 3) and max(26, min(34, textW(b.fs) + 6)) or SB_W
+      b:SetWidth(bw)
+      x = x - bw
       b:ClearAllPoints(); b:SetPoint("TOPLEFT", cv, "TOPLEFT", x, -7)
       x = x - SB_GAP
       local on = e.size == n
@@ -3355,7 +3432,7 @@ paintTiles = function(h)
   local list = arrange()
   local on = {}
   for _, row in ipairs(h.rows or {}) do
-    for _, cell in ipairs(row) do on[cell.id] = { cell = cell, row = row } end
+    for _, cell in ipairs(row) do on[cell.id] = cell end
   end
   local byId = {}
   for _, e in ipairs(list) do byId[e.id] = e end
@@ -3363,7 +3440,7 @@ paintTiles = function(h)
     local at = arranging and on[id] and byId[id]
     if at then
       local cv = cover(c)
-      dressCover(cv, byId[id], on[id].cell.w, on[id].row.h)
+      dressCover(cv, byId[id], on[id].w, on[id].h)
       cv:Show()
       for _, r in pairs(headParts(h, c)) do r:Hide() end
     elseif c.cov and c.cov:IsShown() then
@@ -3454,7 +3531,7 @@ M.RegisterSlash("tiles", function(rest)
   else
     M.TilesUnlock(not arranging)
   end
-end, "/midas tiles  -  arrange the Start page: drag its tiles, change their width; /midas tiles reset puts it back",
+end, "/midas tiles  -  arrange the Start page: drag its tiles, change their size; /midas tiles reset puts it back",
   { owner = "ui", order = 33 })
 
 -- ===== Pop-ups: an auction sold, an auction undercut (Settings > Auction house) =====

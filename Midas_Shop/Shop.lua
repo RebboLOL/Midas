@@ -896,7 +896,7 @@ local desc = {
 
   -- the tile on the Start page (Midas from 1.4.0 on)
   tile = has("tiles") and {
-    title = "SHOPPING LISTS", sizes = { 1, 2, 3 }, size = 1,
+    title = "SHOPPING LISTS", sizes = { 1, 2, 3 }, high = true, size = 1,
     Build = function(frame, ui) S.Page.TileBuild(frame, ui) end,
     Refresh = function(frame, w, h) S.Page.TileRefresh(frame, w, h) end,
   } or nil,

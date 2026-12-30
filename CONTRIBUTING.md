@@ -3,8 +3,8 @@
 This repository is where Midas is developed. Bug reports, ideas and pull requests are welcome.
 
 ## Try your change
-Copy (or link) the six folders `Midas`, `Midas_UI`, `Midas_Ledger`, `Midas_Crafting`, `Midas_Snipe` and
-`Midas_Shop` into `Interface\AddOns` of your game. Midas works without the last four.
+Copy (or link) the seven folders `Midas`, `Midas_UI`, `Midas_Ledger`, `Midas_Crafting`, `Midas_Snipe`,
+`Midas_Shop` and `Midas_Map` into `Interface\AddOns` of your game. Midas works without the last five.
 
 ## Who is working on what
 - `main` is always the newest checked state of Midas, ahead of the version on CurseForge. Start every

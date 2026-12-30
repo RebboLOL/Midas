@@ -17,7 +17,7 @@ Questions, bug reports and feature ideas: **[Midas Discord](https://discord.gg/C
 Midas detects the client by its auction-house API, so the same download runs on both.
 
 ## Installation
-Midas comes in one download with six folders that belong together:
+Midas comes in one download with seven folders that belong together:
 - `Midas` – scans and prices: the Midas Scan button at the auction house, the slash commands,
   the price recording, the community sync, the Datalink and `MidasAPI`.
 - `Midas_UI` – the window: its tabs, charts, Settings and Help, plus the item tooltip lines,
@@ -28,8 +28,9 @@ Midas comes in one download with six folders that belong together:
   (see "Live Snipe" below).
 - `Midas_Shop` – the Shopping Lists module: lists with a price limit per item and Disenchant deals
   (see "Shopping Lists" below).
+- `Midas_Map` – the Market map module: the auction house as one picture (see "Market map" below).
 
-The CurseForge app installs all six. By hand, copy all six folders into `Interface\AddOns`
+The CurseForge app installs all seven. By hand, copy all seven folders into `Interface\AddOns`
 (files an older version left in the `Midas` folder can stay – they are not loaded). Enable them on
 the character screen (tick "Load out of date AddOns" if needed). **After an update restart the game
 once** – `/reload` does not load new folders or files.
@@ -40,8 +41,8 @@ Don't want a part? Switch its folder off in the addon list:
   the button for dragging, `/midas scanbtn off` hides it. `Midas_Ledger` and `Midas_Crafting` need
   the window and stay off without it.
 - Without `Midas_Ledger` or `Midas_Crafting` only that tab is missing – the data is still recorded.
-- Without `Midas_Snipe` only Live Snipe is missing, without `Midas_Shop` only the Shopping tab. Both
-  are modules on the public interface (`MidasAPI.RegisterModule`) with saved data of their own.
+- Without `Midas_Snipe` only Live Snipe is missing, without `Midas_Shop` only the Shopping tab,
+  without `Midas_Map` only the Market map. All three are modules on the public interface (`MidasAPI.RegisterModule`) with saved data of their own.
 
 All folders must carry the same version. A folder of another version stays off, and Midas 1.4.0 or
 later says so in chat.
@@ -122,7 +123,7 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
 - `/midas set <word>` – open the Settings tab and search it (`/midas set` alone just opens it)
 - `/midas tabs` – arrange the tabs: unlocks the tab bar so you can drag each tab to its place, into
   More or Hidden (again, or **Done**, locks it); `/midas tabs reset` puts the default order back
-- `/midas tiles` – arrange the Start page: unlocks its tiles so you can drag them, change their width
+- `/midas tiles` – arrange the Start page: unlocks its tiles so you can drag them, change their size
   or take them off (again, or **Done**, locks it); `/midas tiles reset` puts the default page back
 - `/midas scan` – run a full AH scan now (must be at the auction house)
 - `/midas auto` – toggle automatic scan on AH open (off by default; the Midas Scan button is the normal way)
@@ -314,15 +315,15 @@ page, one for every other tab: **CHART** (the item whose chart you opened last, 
 **BEST CRAFTS** (the recipes with the most profit per item right now), **LEDGER** (gold in, gold out
 and the balance of the last seven days), **TIPS** (one tip at a time, first what fits your latest
 steps, then a random one; a click opens the help page or setting behind it), **QUICK SETTINGS**
-(switches of the Settings tab), **LIVE SNIPE** (profit, budget and running snipes) and **SHOPPING
-LISTS** (what is below your limits, and the best disenchant deals). Right-click a card title and pick **Arrange tiles**, or type
-`/midas tiles`: every tile gets a grip, a dashed frame, its widths **S | M | L** and **×** in its title
+(switches of the Settings tab), **LIVE SNIPE** (profit, budget and running snipes), **SHOPPING
+LISTS** (what is below your limits, and the best disenchant deals) and **MARKET MAP** (what got cheaper or dearer). Right-click a card title and pick **Arrange tiles**, or type
+`/midas tiles`: every tile gets a grip, a dashed frame, its sizes **S | M | L** (where more room shows more, also **2x2** and **2x3**: M and L over two rows) and **×** in its title
 row, and a tray at the bottom lists the tiles that are not on the page. Drag a tile in front of another,
 to the end of a row or onto the tray; a row holds three units (S one, M two, L three) and the tiles
-flow in their order, so a tile that does not fit the rest of a row starts the next one. The rows
+flow in their order, so a tile that does not fit the rest of a row starts the next one; beside a 2x2 there is room for two small tiles, one above the other. The rows
 share the height of the window; a page that would get too tight to read scrolls with the mouse wheel. **Done**, another tab or closing the window locks the
 page; while it is unlocked a click on a tile does nothing else. **Settings > Interface > Start page**
-lists every tile with its width and a switch and puts the page of a fresh install back. Without
+lists every tile with its size and a switch and puts the page of a fresh install back. Without
 changes the page stays exactly as before; the **Classic** view has no tiles.
 
 Also: **item tooltips** show current price, the **Fair price** (with its sell odds), sell speed, a
@@ -669,6 +670,24 @@ of all time; a narrow window leaves out some of its columns. The x of the dock h
 shows or hides it, `/midas snipe off` switches the module off again. On Classic Era and Anniversary
 (classic auction house) the module stays inactive.
 
+## Market map
+Market map is a module that ships with Midas in a folder of its own (`Midas_Map`) and adds the **Market map**
+tab: the auction house as one picture. Every item of the last full scan with prices of at least 4 days and at
+least 5 units on offer is a tile, sorted into groups such as Consumables, Enchanting or Herbs.
+- **Color** – how the price moved: green got cheaper, red got dearer, the stronger the color the more (full at
+  20%). Compare with yesterday (**1 day**), a week ago (**7 days**) or Fair (**vs Fair**, full at 40%).
+- **Size** – Fair times the units offered near the market price, softened so that a few expensive items do not
+  fill the picture. Units count up to 15% above Fair, or above the cheapest offer where even that one costs more;
+  overpriced offers do not make a tile larger. **Equal** gives every item the same size. This is supply: the
+  auction house does not tell what was sold.
+- **Items** – materials and consumables, or gear, recipes and the rest as well.
+
+Hover a tile for its tooltip and the numbers behind it, click it for its chart, right-click it for the item menu;
+Shift, Ctrl and Alt clicks do what they do on every item. A click on a group's name shows that group alone. For the
+Start page there is a **MARKET MAP** tile (**Arrange tiles**); it follows the switches of the tab, and a click on a group's name shows that group alone on the tile. The same three
+switches stand in **Settings > Market map**, and `/midas marketmap` opens the tab. The module only reads, and it works
+the map out only after you looked at it in this session.
+
 ## Shopping Lists
 Shopping Lists is a module that ships with Midas in a folder of its own (`Midas_Shop`) and adds the
 **Shopping** tab. Until you open that tab it does nothing: a scan computes nothing for it, and it does
@@ -744,7 +763,8 @@ a full **item link**, or a raw archive key (`gr:...` for suffixed gear).
 - `MidasAPI.GetScore(item)` – the opportunity score (for ranking items against each other).
 - `MidasAPI.GetMarketInfo(item)` – one table with fair/current/quick, odds, opportunity score,
   median/min/max, 7-day floor, liquidity class, avg daily quantity and data depth.
-- `MidasAPI.GetHistory(item, days)` – the daily price series `{day, time, low, qty}`, oldest first.
+- `MidasAPI.GetHistory(item, days)` – the daily price series `{day, time, low, qty, last}`, oldest first (`last` = the
+  price of the day's last scan where it differs from `low`, since Midas 1.4.14).
 - `MidasAPI.GetIntraday(item, hours)` – your own scans of the item `{time, day, low, qty}`, oldest
   first (a short tail of the last days); `GetServerIntraday(item, hours)` – the same from
   midasmarket.app (median of all scanners per time bucket, with `from`/`to`). Plain item ids only.
@@ -792,6 +812,9 @@ a full **item link**, or a raw archive key (`gr:...` for suffixed gear).
   still on its way). `Has("owned")`, since Midas 1.4.11.
 - `MidasAPI.GetDepth(item)` – the offer book (sell-side depth) of the newest scan `{ts, units, auctions, levels}`;
   `GetDepthSnapshot()` returns it for every item plus the market (client, region, realm, faction, ruleset).
+- `MidasAPI.GetSpread(item)` – how the units of the newest full scan spread over the prices
+  `{day, time, p25, p50, p75, p95}`: up to `p25` the cheapest quarter is listed, and so on. Plain item ids only.
+  `Has("spread")`, since Midas 1.4.14.
 - `MidasAPI.GetLastScanRows()` – the rows of the newest price scan `{ts, depth = false, market, items = {[itemID] = {low, qty}}}`;
   nil once a full scan followed (use `GetDepthSnapshot()` then).
 - `MidasAPI.GetTradeStats(item)` – your own record: sold/expired, sell-through, avg buy,
@@ -803,7 +826,7 @@ a full **item link**, or a raw archive key (`gr:...` for suffixed gear).
   `server`, `watchlist`, `alerts`, `craftcost`, `ready`, `server.history`, `scan.state`,
   `scan.request`, `events.scan`, `events.alert`, `events.trade`, `events.ah`, `events.server`,
   `modules` and `modules.ui` (only while the Midas window is loaded), `tiles` (API version 4: a
-  module's tile on the Start page), `search.background` (since Midas 1.4.2, on clients with item
+  module's tile on the Start page), `tiles.high` (since Midas 1.4.14: tiles over two rows), `search.background` (since Midas 1.4.2, on clients with item
   searches), `modules.pages` (API version 5: a module's pages of an item), `disenchant` (since Midas 1.4.7), `watchlist.add` and `clock` (since Midas 1.4.12),
   `tradelog` and `owned` (since Midas 1.4.11);
   unknown names return `false`.
@@ -837,7 +860,7 @@ window (`Midas_UI`) is loaded, `Has("modules.ui")` tells. A module switches the 
 chart only in answer to something the player did (a click, a menu row, a command, a setting it
 changed), never from a callback that only reads or draws; from a timer or frame of its own only
 through the `ui` handed to its `Build`, and only while the player is on that module's tab of the open window. Since API version 4 a module may also bring a **tile** for the Start page
-(`tile = { title, sizes, size, tall, Build(frame, ui), Refresh(frame, width, height) }`, `Has("tiles")`):
+(`tile = { title, sizes, size, tall, high, Build(frame, ui), Refresh(frame, width, height) }`, `Has("tiles")`; `high = true` also offers 2x2 and 2x3, `Has("tiles.high")`):
 it starts off the page, the player puts it on in the tray or in Settings, its title row names the module
 and opens its tab, and an error shows a card inside the tile. Since API version 5 (`Has("modules.pages")`) a module reaches every page of an item and adds its own:
 `ui.OpenItem(item, page)` opens `"chart"`, `"tree"`, `"book"`, `"heat"`, `"trades"` or `"stock"`, `ui.ItemPages(item)` lists the pages Midas has for the item,
