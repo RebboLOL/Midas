@@ -1253,7 +1253,8 @@ local function PlaceSpreadToggle(canvas)
         "Shows how the units on offer spread over the prices, one bar per day behind the price line.",
         "Thin stem = the cheapest 25% of the units. Thick bar = the middle half, with a notch where half of them are listed. Dimmer stem = up to 95%, fading out where it leaves the chart; the dearest 5% are left out.",
         "Gold = below Fair, violet = above it.",
-        "Midas records this at every full scan and keeps 90 days. Days without your own full scan show the price line only. Hover a day for the numbers." })
+        "Midas records this at every full scan and keeps 90 days. Days without your own full scan show the price line only. Hover a day for the numbers.",
+        "Help > Spread bars takes one of your bars apart and shows a whole month of them." })
     end
     M.spreadToggle = spreadToggle
   end
@@ -3080,46 +3081,107 @@ function M.HelpFairExample()
   return lows, cap, base, math.max(11, base), hl
 end
 
+-- four dates below an example chart of n days that ends today, evenly spaced;
+-- with the weekday like the big chart while all four fit with 6 px between
+-- them, else all as "Dec 02"
+local function demoDates(canvas, n, X, y, today)
+  local mr, mg, mb = TC("muted")
+  local dl = {}
+  for k = 0, 3 do
+    local i = 1 + math.floor((n - 1) * k / 3 + 0.5)
+    local anchor = (k == 0) and "LEFT" or ((k == 3) and "RIGHT" or "CENTER")
+    local day = today - (n - i)
+    dl[#dl + 1] = { s = Label(canvas, X(i), y, M.DayLabelW(day), anchor, mr, mg, mb),
+      day = day, x = X(i), anchor = anchor }
+  end
+  local prevR
+  for _, p in ipairs(dl) do
+    local w = p.s:GetStringWidth() or 0
+    local l = (p.anchor == "LEFT") and p.x or ((p.anchor == "RIGHT") and (p.x - w) or (p.x - w / 2))
+    if prevR and l < prevR + 6 then
+      for _, q in ipairs(dl) do q.s:SetText(M.DayLabel(q.day)) end
+      break
+    end
+    prevR = l + w
+  end
+end
+
+-- a stack of labels beside a picture: each as near to its height as the text
+-- leaves room. L = { { y, s, r, g, b }, ... }; lo / hi bound the stack
+local function helpStack(canvas, x, L, lo, hi, x0)
+  local gap = 13 * math.max(1, M.Theme and M.Theme.fontScale or 1)
+  for i, l in ipairs(L) do l.i = i end
+  table.sort(L, function(a, b) if a.y ~= b.y then return a.y < b.y end return a.i < b.i end)
+  for i, l in ipairs(L) do l.ty = math.max(l.y, (i > 1) and L[i - 1].ty + gap or lo) end
+  for i = #L, 1, -1 do L[i].ty = math.min(L[i].ty, hi); hi = L[i].ty - gap end
+  for _, l in ipairs(L) do
+    Seg(canvas, x0 or (x - 14), l.y, x - 4, l.ty, 1, l.r, l.g, l.b, 0.5, true)
+    Label(canvas, x, l.ty, l.s, "LEFT", l.r, l.g, l.b)
+  end
+end
+
 function M.RenderHelpFair(canvas)
   ResetPools(canvas)
   local W, H = canvas:GetWidth(), canvas:GetHeight()
-  if W < 50 then return end
-  local left, right, top, bottom = gut(30), 8, 14, gut(16)
+  if W < 50 or H < 60 then return end
+  local kk = math.max(1, M.Theme and M.Theme.fontScale or 1)
+  local left, right, top, bottom = gut(30), gut(118), gut(22), gut(18)
   local pw, ph = W - left - right, H - top - bottom
-  local lows, cap, base, fair = M.HelpFairExample()
+  local lows, cap, base, fair, hl = M.HelpFairExample()
   local nl = #lows
-  local lo, hi = 9, 13.5                      -- y-scale ignores the spike
+  local lo, hi = 9, 12.6                      -- the scale ignores the spike
+  local today = M.DayOf(time())
   local function X(i) return left + (i - 1) / (nl - 1) * pw end
-  local function Y(g)
-    local y = bottom + (g - lo) / (hi - lo) * ph
-    if y > bottom + ph then y = bottom + ph end
-    return y
-  end
+  local function Y(g) return bottom + math.max(0, math.min(1, (g - lo) / (hi - lo))) * ph end
   local tr, tg, tb = TC("teal")
   local rr, rg, rb = TC("blue")
-  local pts, gap = {}, false
+  local mr, mg, mb = TC("muted")
+  local pr, pg, pb = TC("purple")
+  Label(canvas, left, H - 7 * kk, "Cheapest price per day  \194\183  the larger the dot, the more the day counts", "LEFT", mr, mg, mb)
+  for _, g in ipairs({ 10, 12 }) do
+    Seg(canvas, left, Y(g), left + pw, Y(g), 1, mr, mg, mb, 0.12)
+    Label(canvas, left - 6, Y(g), g .. "g", "RIGHT", mr, mg, mb)
+  end
+  -- what each day weighs in the base
+  local wsum, wt = 0, {}
   for i, g in ipairs(lows) do
+    wt[i] = (g <= cap) and 0.5 ^ ((nl - i) / hl) or 0
+    wsum = wsum + wt[i]
+  end
+  local pts, hp, gap = {}, {}, false
+  for i, g in ipairs(lows) do
+    local head = M.DayLabelW(today - (nl - i))
+    local y = (g <= cap) and Y(g) or (bottom + ph - 4)
     if g <= cap then
-      pts[#pts + 1] = { x = X(i), y = Y(g), dash = gap }
+      pts[#pts + 1] = { x = X(i), y = y, dash = gap }
       gap = false
     else
-      -- a trimmed day: cool blue dot pinned to the top edge (gold = prices, red = sells)
-      RoundDot(canvas, X(i), bottom + ph - 2, 7, rr, rg, rb, 0.9)
-      Label(canvas, X(i) + 6, bottom + ph - 2, "trimmed (no demand)", "LEFT", rr, rg, rb)
+      -- a trimmed day: cool blue, pinned to the top edge (gold = prices, red = sells)
+      RoundDot(canvas, X(i), y, 8, rr, rg, rb, 0.9)
+      Label(canvas, X(i) + 9, y, g .. "g, trimmed: nobody bought", "LEFT", rr, rg, rb)
       gap = true
     end
+    hp[i] = { x = X(i), y = y, reads = { { kind = "price", y = y, l1 = head .. "  \194\183  " .. M.MoneyPlain(g * 10000),
+      l2 = (g <= cap) and string.format("%.0f%% of the base", wt[i] / wsum * 100) or "trimmed, does not count" } } }
   end
-  SmoothLine(canvas, pts, 1.6, tr, tg, tb, 1, bottom, bottom + ph, 0.5)
-  -- base and Fair reference lines
-  local mr, mg, mb = TC("muted")
-  DashSeg(canvas, left, Y(base), left + pw, Y(base), 1, mr, mg, mb, 0.7)
-  Label(canvas, left + 2, Y(base) - 7, "base " .. M.MoneyPlain(base * 10000) .. " (trimmed, recent days weigh more)", "LEFT", mr, mg, mb)
-  local pr, pg, pb = TC("purple")
+  local trace = GlowWanted() and NewTrace() or nil
+  SmoothLine(canvas, pts, 1.6, tr, tg, tb, 1, bottom, bottom + ph, 0.5, trace)
+  PriceGlow(canvas, trace, bottom, ph)
+  for i, g in ipairs(lows) do
+    if g <= cap then RoundDot(canvas, X(i), Y(g), 3 + 6 * wt[i], tr, tg, tb) end
+  end
+  -- base and Fair, named at the right edge
+  DashSeg(canvas, left, Y(base), left + pw, Y(base), 1, mr, mg, mb, 0.8)
   DashSeg(canvas, left, Y(fair), left + pw, Y(fair), 1, pr, pg, pb, 0.9)
-  Label(canvas, left + pw - 2, Y(fair) + 8, "Fair " .. M.MoneyPlain(fair * 10000)
-    .. ((fair > base) and " (lifted, capped by your sales)" or " (no lift)"), "RIGHT", pr, pg, pb)
-  for _, g in ipairs({ 10, 12 }) do Label(canvas, left - 4, Y(g), g .. "g", "RIGHT", mr, mg, mb) end
-  Label(canvas, left, bottom - 9, "14 days of scans", "LEFT", TC("muted"))
+  local sr, sg, sb = TC("sub")
+  helpStack(canvas, left + pw + 18, {
+    { y = Y(base), s = "Base  " .. M.MoneyPlain(base * 10000), r = sr, g = sg, b = sb },
+    { y = Y(fair), s = "Fair  " .. M.MoneyPlain(fair * 10000), r = pr, g = pg, b = pb },
+  }, bottom, H - 7 * kk, left + pw + 2)
+  demoDates(canvas, nl, X, bottom - 12, today)
+  canvas._pts, canvas._plotBot, canvas._plotTop, canvas._plotRight = hp, bottom, bottom + ph, left + pw
+  canvas._readTop = H - 2
+  M.SetupHover(canvas)
 end
 
 -- Live Settings demo for the Fair recency slider (Settings > Fair price): three
@@ -3209,72 +3271,833 @@ function M.RenderFairBiasDemo(canvas, hl)
   sideLabel(bottom + ph, M.MoneyPlain(hi * 10000), mr, mg2, mb)
   sideLabel(bottom, M.MoneyPlain(lo * 10000), mr, mg2, mb)
   sideLabel(bpts[n].y, "Fair", pr, pg, pb, { 0, 6, -6, 11, -11, 16, -16 })
-  -- four dates below, evenly spaced; with the weekday like the big chart while
-  -- all four fit with 6 px between them, else all as "Dec 02"
-  local dl = {}
-  for k = 0, 3 do
-    local i = 1 + math.floor((n - 1) * k / 3 + 0.5)
-    local anchor = (k == 0) and "LEFT" or ((k == 3) and "RIGHT" or "CENTER")
-    local day = today - (n - i)
-    dl[#dl + 1] = { s = Label(canvas, X(i), bottom - 12, M.DayLabelW(day), anchor, mr, mg2, mb),
-      day = day, x = X(i), anchor = anchor }
+  demoDates(canvas, n, X, bottom - 12, today)
+end
+
+-- ===== Help > Spread bars: one bar taken apart, then a month of them ========
+-- The bar of the first picture is a real one: the offer book of your newest full
+-- scan. The item open in the Charts tab goes first, else the item of your
+-- watchlist whose parts are easiest to tell apart; without one, this ladder
+-- (copper, units, auctions - the layout of M.BookFlat).
+local HELP_BOOK = { 74, 8200, 60, 4, 8500, 90, 6, 8800, 110, 7, 9200, 150, 9, 9600, 190, 11, 10000, 210, 12,
+  10500, 120, 8, 11200, 110, 6, 12000, 95, 4, 13500, 20, 3, 15000, 20, 2, 18000, 10, 1, 50000, 5, 1 }
+local HELP_Q, HELP_UNITS, HELP_FAIR = { 9200, 9600, 10500, 12000 }, 1190, 9900
+local HELP_CLEAR = 0.09     -- least share of the height the stem and each half of the bar need
+local HELP_ROWS = { 12, 16 }  -- a short book first; a longer one than that only for the item of the Charts tab
+
+-- the price at the upper edge: a dear 95 % does not squeeze the bar below it
+local function helpTop(q, low) return math.min(q[4], q[3] + (q[3] - low) * 0.7) end
+-- how easy the parts are to tell apart: the smallest share of the drawn height
+local function helpClear(q, flat, units)
+  local low = flat[2]
+  local span = helpTop(q, low) - low
+  if span <= 0 or units < 40 or #flat < 16 then return 0 end
+  return math.min(q[1] - low, q[2] - q[1], q[3] - q[2]) / span
+end
+
+-- the rows of the offer book that hold the cheapest 95 % (M.BookLadder), the
+-- last row of each part { 25 %, 75 %, 95 % } and whether dearer ones follow
+local function helpBook(e)
+  local lv, cum = {}, 0
+  for i = 1, math.floor((#e.flat - 1) / 3) do
+    cum = cum + e.flat[i * 3]
+    lv[i] = { price = e.flat[i * 3 - 1], qty = e.flat[i * 3], cum = cum }
   end
-  local prevR
-  for _, p in ipairs(dl) do
-    local w = p.s:GetStringWidth() or 0
-    local l = (p.anchor == "LEFT") and p.x or ((p.anchor == "RIGHT") and (p.x - w) or (p.x - w / 2))
-    if prevR and l < prevR + 6 then
-      for _, q in ipairs(dl) do q.s:SetText(M.DayLabel(q.day)) end
-      break
+  local gl = M.BookLadder(nil, { levels = lv })
+  local out, ends = {}, {}
+  for i, r in ipairs(gl) do
+    out[i] = r
+    for k, at in ipairs({ 0.25, 0.75, 0.95 }) do
+      if not ends[k] and r.cum >= at * e.units - 1e-6 then ends[k] = i end
     end
-    prevR = l + w
+    if ends[3] then break end
   end
+  return out, ends, e.units > out[#out].cum
+end
+
+local helpBar, helpBarKey
+-- { id, name, ts, low, q = { p25, p50, p75, p95 }, flat, units, fair }; id and ts
+-- are nil for the built-in example. Looked up once per scan and chart item.
+function M.HelpSpreadExample()
+  local book = M.BookOf and M.db and M.BookOf()
+  local ts = book and tonumber(book.ts)
+  local key = (ts and M.RealmKey() or "") .. "/" .. (ts or 0) .. "/" .. tostring(M.chartKey)
+  if helpBarKey ~= key then
+    local best, bestClear
+    local function try(k, most)
+      local id = tonumber(k)
+      if not id then return end
+      local q, flat, units = M.BookSpread(id)
+      local clear = q and helpClear(q, flat, units) or 0
+      if clear >= HELP_CLEAR and (not best or clear > bestClear or (clear == bestClear and id < best.id)) then
+        local e = { id = id, ts = ts, low = flat[2], q = q, flat = flat, units = units }
+        if not (most and M.BookLadder and #helpBook(e) > most) then best, bestClear = e, clear end
+      end
+    end
+    if ts and M.BookSpread then
+      try(M.chartKey)
+      for _, most in ipairs(HELP_ROWS) do
+        if best then break end
+        for k, on in pairs(M.db.watch or {}) do if on == true then try(k, most) end end
+      end
+    end
+    helpBar = best or { low = HELP_BOOK[2], q = HELP_Q, flat = HELP_BOOK, units = HELP_UNITS }
+    helpBarKey = key
+  end
+  local e = helpBar
+  -- the name may arrive from the game later, Fair moves with the settings
+  if e.id then
+    e.name = M.ItemName(tostring(e.id))
+    local series = M.GetSeries(tostring(e.id)) or M.GetSeries(e.id)
+    local m = series and M.Metrics(series, tostring(e.id))
+    e.fair = m and m.fair and m.fair > 0 and m.fair or nil
+  else
+    e.name, e.fair = "Example item", HELP_FAIR
+  end
+  return e
+end
+
+-- the offer book beside the bar, in the look of the docked one (UI.lua
+-- M.BookRowNew / M.BookRowPaint): cheapest on top, 18 px a row
+local HB_ROW, HB_HEAD, HB_FOOT = 18, 20, 16
+function M.HelpSpreadHeight()       -- at 100 % text size
+  if not M.BookLadder then return 176 end
+  return HB_HEAD + #helpBook(M.HelpSpreadExample()) * HB_ROW + HB_FOOT
+end
+
+-- plain = the book alone, without the parts of the bar. -> its rows
+local function HelpBook(canvas, e, w, H, kk, plain)
+  local T = M.Theme
+  local gl, ends, more = helpBook(e)
+  local rowH, head = HB_ROW * kk, HB_HEAD * kk
+  local b = canvas._book
+  if not b then
+    b = CreateFrame("Frame", nil, canvas)
+    b.rows = {}
+    b.hPrice = T.Text(b, T.SIZE.tiny, "muted", T.FONT_MED); b.hPrice:SetPoint("TOPLEFT", 0, 0)
+    b.hPrice:SetWidth(64); b.hPrice:SetJustifyH("RIGHT"); b.hPrice:SetText("PRICE")
+    b.hSup = T.Text(b, T.SIZE.tiny, "muted", T.FONT_MED); b.hSup:SetPoint("TOPLEFT", 82, 0)
+    b.hTot = T.Text(b, T.SIZE.tiny, "muted", T.FONT_MED); b.hTot:SetPoint("TOPRIGHT", 0, 0); b.hTot:SetText("TOTAL")
+    b.rule = b:CreateTexture(nil, "ARTWORK"); b.rule:SetHeight(1)
+    b.rule:SetColorTexture(T.C.border[1], T.C.border[2], T.C.border[3], 0.8)
+    local pu = T.C.purple or T.C.accent
+    b.fair = b:CreateTexture(nil, "OVERLAY"); b.fair:SetHeight(1); b.fair:SetColorTexture(pu[1], pu[2], pu[3], 0.9)
+    b.foot = T.Text(b, T.SIZE.tiny, "muted"); b.foot:SetPoint("BOTTOMLEFT", 82, 0)
+    b.foot:SetText("the dearest 5% are not shown")
+    canvas._book = b
+  end
+  b:ClearAllPoints(); b:SetPoint("TOPLEFT", canvas, "TOPLEFT", 0, 0); b:SetSize(w, H)
+  b.hSup:SetText("SUPPLY   grey = cheaper, bar = at this price")
+  if (b.hSup:GetStringWidth() or 0) > w - 82 - 44 * kk then b.hSup:SetText("SUPPLY") end
+  b.rule:ClearAllPoints(); b.rule:SetPoint("TOPLEFT", 0, -(head - 4)); b.rule:SetPoint("TOPRIGHT", 0, -(head - 4))
+  b.foot:SetShown(more)
+  for _, row in ipairs(b.rows) do row:Hide() end
+  b.fair:Hide()
+  local over
+  for i, r in ipairs(gl) do
+    local row = b.rows[i]
+    if not row then row = M.BookRowNew(CreateFrame("Frame", nil, b)); b.rows[i] = row end
+    row:ClearAllPoints()
+    row:SetPoint("TOPLEFT", 0, -head - (i - 1) * rowH); row:SetPoint("TOPRIGHT", 0, -head - (i - 1) * rowH)
+    row:SetHeight(rowH); row:Show()
+    M.BookRowPaint(row, r, math.max(40, w - 82 - 34 - 40), gl[#gl].cum, e.fair, 0)
+    if e.fair and not over and r.price >= e.fair then over = i end
+  end
+  if over and over > 1 then
+    local y = -head - (over - 1) * rowH
+    b.fair:ClearAllPoints(); b.fair:SetPoint("TOPLEFT", 0, y); b.fair:SetPoint("TOPRIGHT", 0, y); b.fair:Show()
+  end
+  if plain then return gl end
+  -- a bracket per part of the bar, with the piece it becomes
+  local first = 1
+  local br, bg, bb = TC("sub")
+  for k, p in ipairs({ { "cheapest 25%", "the thin stem" }, { "middle 50%", "the thick bar" }, { "next 20%", "the dim stem" } }) do
+    local last = ends[k]
+    if last and last >= first then
+      local y1, y0 = H - head - (first - 1) * rowH - 2, H - head - last * rowH + 2
+      local x, ym = w + 10, (y0 + y1) / 2
+      Seg(canvas, x, y0, x, y1, 1, br, bg, bb, 0.6)
+      Seg(canvas, x - 4, y0, x, y0, 1, br, bg, bb, 0.6); Seg(canvas, x - 4, y1, x, y1, 1, br, bg, bb, 0.6)
+      local two = last > first
+      Label(canvas, x + 7, ym + (two and 7 * kk or 0), p[1], "LEFT", TC("text"))
+      if two then Label(canvas, x + 7, ym - 7 * kk, p[2], "LEFT", br, bg, bb) end
+      first = last + 1
+    end
+  end
+end
+
+function M.RenderHelpSpread(canvas)
+  ResetPools(canvas)
+  local W, H = canvas:GetWidth(), canvas:GetHeight()
+  if W < 50 or H < 60 then return end
+  local e = M.HelpSpreadExample()
+  local q, low = e.q, e.low
+  local kk = math.max(1, M.Theme and M.Theme.fontScale or 1)
+  local topc = helpTop(q, low)
+  local bottom, top = 10, HB_HEAD * kk + 4
+  local ph = H - top - bottom
+  local function Y(c) return bottom + math.max(0, math.min(1, (c - low) / (topc - low))) * ph end
+  local gr, gg, gb = TC("teal")
+  local pr, pg, pb = TC("purple")
+  local mr, mg, mb = TC("muted")
+  -- offer book | the names of its parts | the bar | its prices
+  local bookW = math.floor(math.max(220, math.min(360, W - 80 - 270 * kk)))
+  local barX = bookW + 17 + 85 * kk + 26
+  local txtX = barX + 38
+  local fair = e.fair
+  local fairIn = fair and fair >= low and fair <= topc
+  if M.BookRowNew and M.BookLadder then HelpBook(canvas, e, bookW, H, kk) end
+  Label(canvas, barX, H - 6 * kk, "THE BAR", "CENTER", mr, mg, mb)
+  if fairIn then DashSeg(canvas, barX - 18, Y(fair), txtX - 14, Y(fair), 1, pr, pg, pb, 0.9) end
+  SpreadBar(canvas, q, barX, 24, low, fair, Y, topc)
+
+  -- the prices, each at its height as far as the text leaves room
+  local tr, tg, tb = TC("text")
+  local L = {
+    { y = Y(low), s = "Lowest  " .. M.MoneyPlain(low) .. "  \194\183  the price line", r = gr, g = gg, b = gb },
+    { y = Y(q[1]), s = "25% up to  " .. M.MoneyPlain(q[1]), r = tr, g = tg, b = tb },
+    { y = Y(q[2]), s = "50%, the notch  " .. M.MoneyPlain(q[2]), r = tr, g = tg, b = tb },
+    { y = Y(q[3]), s = "75% up to  " .. M.MoneyPlain(q[3]), r = tr, g = tg, b = tb },
+    { y = bottom + ph, s = "95% up to  " .. M.MoneyPlain(q[4]) .. ((q[4] > topc) and "  \194\183  off scale" or ""), r = tr, g = tg, b = tb },
+  }
+  if fairIn then L[#L + 1] = { y = Y(fair), s = "Fair  " .. M.MoneyPlain(fair), r = pr, g = pg, b = pb } end
+  helpStack(canvas, txtX, L, bottom, H - 7 * kk)
+end
+
+-- A month of bars (invented numbers, silver): lowest, the prices of 25, 50, 75
+-- and 95 % of the units, units on offer. Four stretches, named in the Help text:
+-- calm, flooded, thin floor, the line follows.
+local MONTH = {
+  { 98, 101, 104, 109, 122, 420 }, { 101, 104, 107, 112, 126, 400 }, { 97, 100, 104, 108, 121, 440 },
+  { 99, 102, 105, 110, 124, 430 }, { 103, 105, 108, 113, 127, 390 }, { 100, 103, 106, 111, 125, 410 },
+  { 98, 101, 105, 110, 123, 450 }, { 101, 103, 107, 112, 126, 420 }, { 99, 102, 105, 111, 124, 460 },
+  { 94, 96, 99, 106, 122, 620 }, { 88, 90, 93, 101, 118, 780 }, { 83, 85, 88, 96, 115, 900 },
+  { 79, 81, 84, 91, 111, 980 }, { 77, 79, 82, 88, 108, 1010 }, { 76, 78, 81, 87, 106, 960 },
+  { 78, 80, 84, 90, 109, 870 },
+  { 79, 88, 97, 108, 124, 520 }, { 80, 96, 107, 117, 131, 380 }, { 82, 103, 113, 122, 136, 300 },
+  { 81, 107, 117, 126, 140, 270 }, { 84, 110, 119, 129, 144, 260 }, { 88, 111, 121, 131, 146, 250 },
+  { 99, 113, 122, 132, 147, 240 }, { 108, 116, 123, 133, 148, 250 }, { 114, 119, 125, 135, 150, 270 },
+  { 117, 121, 127, 136, 151, 300 }, { 116, 120, 126, 135, 149, 330 }, { 119, 122, 127, 136, 150, 340 },
+  { 117, 121, 126, 134, 148, 360 }, { 118, 122, 127, 135, 149, 370 },
+}
+local MONTH_PARTS = { { 1, "1  Calm" }, { 10, "2  Flooded" }, { 17, "3  Thin floor" }, { 23, "4  The line follows" } }
+function M.RenderHelpSpreadMonth(canvas)
+  ResetPools(canvas)
+  local W, H = canvas:GetWidth(), canvas:GetHeight()
+  if W < 50 or H < 60 then return end
+  local n = #MONTH
+  local kk = math.max(1, M.Theme and M.Theme.fontScale or 1)
+  local left, right, top, bottom = 10, gut(56), gut(22), gut(18)
+  local pw, ph = W - left - right, H - top - bottom
+  local lo, hi = 60, 152                               -- silver
+  local today = M.DayOf(time())
+  local step = pw / n                        -- half a step of air on both sides
+  local function X(i) return left + (i - 0.5) * step end
+  local function Yc(cu) return bottom + math.max(0, math.min(1, (cu / 100 - lo) / (hi - lo))) * ph end
+  -- the four stretches
+  local mr, mg, mb = TC("muted")
+  for k, p in ipairs(MONTH_PARTS) do
+    local x = left + (p[1] - 1) * step
+    if k > 1 then DashSeg(canvas, x, bottom, x, H - 4, 1, mr, mg, mb, 0.45) end
+    Label(canvas, x + 5, H - 7 * kk, p[2], "LEFT", TC("sub"))
+  end
+  -- Fair per day: the weighted base of its last 14 days, as in the real chart
+  local hl = M.FairHalflife and M.FairHalflife() or 7
+  local bars, price, fairPts, fair, qmax = {}, {}, {}, {}, 0
+  for i, d in ipairs(MONTH) do
+    local wsum, vsum = 0, 0
+    for j = math.max(1, i - 13), i do
+      local w = 0.5 ^ ((i - j) / hl)
+      wsum = wsum + w; vsum = vsum + w * MONTH[j][1]
+    end
+    fair[i] = vsum / wsum * 100
+    price[i], fairPts[i] = { x = X(i), y = Yc(d[1] * 100) }, { x = X(i), y = Yc(fair[i]) }
+    bars[i] = { x = X(i), q = d[6] }
+    qmax = math.max(qmax, d[6])
+  end
+  VolumeBars(canvas, bars, bottom, ph * 0.6, math.max(1.5, math.min(10, step)), qmax)
+  local bw = math.max(1, math.floor(math.min(12, step * 0.56) + 0.5))
+  local hp = {}
+  for i, d in ipairs(MONTH) do
+    local q = { d[2] * 100, d[3] * 100, d[4] * 100, d[5] * 100 }
+    SpreadBar(canvas, q, X(i), bw, d[1] * 100, fair[i], Yc, hi * 100)
+    local head = M.DayLabelW(today - (n - i))
+    hp[i] = { x = X(i), y = price[i].y, reads = {
+      { kind = "price", y = price[i].y, l1 = head .. "  \194\183  " .. M.MoneyPlain(d[1] * 100), head = head, val = M.MoneyPlain(d[1] * 100) },
+      { kind = "fair", y = fairPts[i].y, l1 = "Fair  " .. M.MoneyPlain(fair[i]) },
+      spreadRead(q, Yc(q[2])),
+      { kind = "qty", y = bottom + ph * 0.6 * 0.40 * d[6] / qmax, l1 = "Qty  " .. d[6] } } }
+  end
+  local tr, tg, tb = TC("teal")
+  local pr, pg, pb = TC("purple")
+  local trace = GlowWanted() and NewTrace() or nil
+  SmoothLine(canvas, price, 1.6, tr, tg, tb, 1, bottom, bottom + ph, 0.5, trace)
+  PriceGlow(canvas, trace, bottom, ph)
+  SmoothLine(canvas, fairPts, 1.3, pr, pg, pb, 0.6, bottom, bottom + ph, 0.6)
+  -- right edge: today's price and Fair
+  Dot(canvas, price[n].x, price[n].y, 4, tr, tg, tb)
+  local yp, yf = price[n].y, fairPts[n].y
+  if math.abs(yp - yf) < 12 * kk then yf = yp + ((yf < yp) and -12 or 12) * kk end
+  Label(canvas, left + pw + 8, yp, M.MoneyPlain(MONTH[n][1] * 100), "LEFT", tr, tg, tb)
+  Label(canvas, left + pw + 8, yf, "Fair", "LEFT", pr, pg, pb)
+  demoDates(canvas, n, X, bottom - 12, today)
+  canvas._pts, canvas._plotBot, canvas._plotTop, canvas._plotRight = hp, bottom, bottom + ph, left + pw
+  canvas._readTop = H - 2
+  M.SetupHover(canvas)
 end
 
 function M.RenderHelpOdds(canvas)
   ResetPools(canvas)
   local W, H = canvas:GetWidth(), canvas:GetHeight()
-  if W < 50 then return end
-  local left, right, top, bottom = gut(34), 8, 10, gut(30)
+  if W < 50 or H < 60 then return end
+  local kk = math.max(1, M.Theme and M.Theme.fontScale or 1)
+  local left, right, top, bottom = gut(38), 10, gut(22), gut(18)
   local pw, ph = W - left - right, H - top - bottom
   -- NOT a price-over-time chart: x is YOUR ASKING PRICE for an item whose
   -- floor is 10g (same numbers as the Fair example above); y answers "how
   -- likely does ONE 48h auction sell at that ask?". The marker percentages
   -- are read off the drawn curve, so text and picture cannot disagree.
-  local FLOOR = 10
-  local function X(g) return left + (g - 9) / 11 * pw end        -- 9g .. 20g
+  local FLOOR, G0, G1 = 10, 9, 16
+  local function X(g) return left + (g - G0) / (G1 - G0) * pw end
   local function Y(o) return bottom + o * ph end
   local function odds(g) return 1 / (1 + math.exp((g / FLOOR - 1.1) * 8)) end
   local tr, tg, tb = TC("teal")
-  local pts = {}
-  for i = 0, 36 do
-    local g = 9 + i * (11 / 36)
-    pts[#pts + 1] = { x = X(g), y = Y(odds(g)) }
-  end
-  SmoothLine(canvas, pts, 1.6, tr, tg, tb, 1, bottom, bottom + ph, 0.5)
   local mr, mg, mb = TC("muted")
-  DashSeg(canvas, left, Y(0.5), left + pw, Y(0.5), 1, mr, mg, mb, 0.6)
-  Label(canvas, left - 4, Y(1), "100%", "RIGHT", mr, mg, mb)
-  Label(canvas, left - 4, Y(0.5), "50%", "RIGHT", mr, mg, mb)
-  Label(canvas, left - 4, Y(0), "0%", "RIGHT", mr, mg, mb)
+  Label(canvas, 0, H - 7 * kk, "Chance that one auction sells", "LEFT", mr, mg, mb)
+  Label(canvas, W, H - 7 * kk, "by your asking price, floor 10g", "RIGHT", mr, mg, mb)
+  for _, o in ipairs({ 0, 0.5, 1 }) do
+    if o == 0.5 then DashSeg(canvas, left, Y(o), left + pw, Y(o), 1, mr, mg, mb, 0.5)
+    else Seg(canvas, left, Y(o), left + pw, Y(o), 1, mr, mg, mb, 0.12) end
+    Label(canvas, left - 6, Y(o), string.format("%d%%", o * 100), "RIGHT", mr, mg, mb)
+  end
+  local pts, hp = {}, {}
+  for i = 0, 28 do
+    local g = G0 + i * (G1 - G0) / 28
+    local o = odds(g)
+    pts[#pts + 1] = { x = X(g), y = Y(o) }
+    hp[#hp + 1] = { x = X(g), y = Y(o), reads = { { kind = "price", y = Y(o),
+      l1 = "Ask " .. M.MoneyPlain(g * 10000), l2 = string.format("about %.0f%% sell", o * 100) } } }
+  end
+  local trace = GlowWanted() and NewTrace() or nil
+  SmoothLine(canvas, pts, 1.6, tr, tg, tb, 1, bottom, bottom + ph, 0.5, trace)
+  PriceGlow(canvas, trace, bottom, ph)
+  -- three asks: from the axis up to the curve, named to the right of the dot
+  for _, a in ipairs({ { 10, "ask 10g, the floor", "teal" }, { 11, "ask 11g, Fair", "purple" }, { 13, "ask 13g, 30% more", "red" } }) do
+    local g, r2, g2, b2 = a[1], TC(a[3])
+    local x, y = X(g), Y(odds(g))
+    DashSeg(canvas, x, bottom, x, y - 5, 1, r2, g2, b2, 0.55)
+    RoundDot(canvas, x, y, 8, r2, g2, b2)
+    Seg(canvas, x + 6, y + 3, x + 16, y + 9 * kk, 1, r2, g2, b2, 0.5, true)
+    Label(canvas, x + 19, y + 10 * kk, string.format("%s:  ~%.0f%%", a[2], odds(g) * 100), "LEFT", r2, g2, b2)
+  end
+  for g = 10, 15 do Label(canvas, X(g), bottom - 9 * kk, g .. "g", "CENTER", mr, mg, mb) end
+  canvas._pts, canvas._plotBot, canvas._plotTop, canvas._plotRight = hp, bottom, bottom + ph, left + pw
+  canvas._readTop = H - 2
+  M.SetupHover(canvas)
+end
+
+-- ===== Help: the pictures of the other topics ================================
+-- Your own items wherever there are enough of them, else built-in examples; the
+-- Help text reads the same tables, so text and picture name the same numbers.
+do
+local function big() return math.max(1, M.Theme and M.Theme.fontScale or 1) end
+local function Box(canvas, x, y, w, h, r, g, b, a, sub)      -- x, y = lower left corner
+  local t = GetTex(canvas, "BORDER")
+  t:SetDrawLayer("BORDER", sub or 0)
+  t:SetTexture(WHITE); t:SetVertexColor(r, g, b, a)
+  t:SetSize(math.max(1, w), math.max(1, h)); t:ClearAllPoints()
+  t:SetPoint("BOTTOMLEFT", canvas, "BOTTOMLEFT", x, y)
+end
+local function Frame4(canvas, x, y, w, h, r, g, b, a)
+  Box(canvas, x, y, w, 1, r, g, b, a, 2); Box(canvas, x, y + h - 1, w, 1, r, g, b, a, 2)
+  Box(canvas, x, y, 1, h, r, g, b, a, 2); Box(canvas, x + w - 1, y, 1, h, r, g, b, a, 2)
+end
+-- a long name cut at a whole character
+local function short(s, n)
+  if #s <= n then return s end
+  s = s:sub(1, n)
+  while #s > 0 and s:byte(-1) >= 128 and s:byte(-1) < 192 do s = s:sub(1, -2) end
+  if #s > 0 and s:byte(-1) >= 192 then s = s:sub(1, -2) end
+  return s .. "\226\128\166"
+end
+
+-- --- three scales with your items on them: vs Fair, liquidity, sell-through ---
+-- zones = { from, to, name, colour }; ticks = { value, text, colour }
+local SCALES = {
+  signal = { lo = -0.4, hi = 0.4, unit = "%+.0f%%",
+    zones = { { -0.4, -0.15, "BUY", "green" }, { -0.15, 0.15, "NEUTRAL", "sub" }, { 0.15, 0.4, "SELL", "red" } },
+    ticks = { { -0.15, "-15%" }, { 0, "Fair", "purple" }, { 0.15, "+15%" } },
+    example = { { "Runecloth", -0.27 }, { "Mageweave Cloth", -0.08 }, { "Black Lotus", 0.05 }, { "Thorium Bar", 0.21 }, { "Dreamfoil", 0.34 } } },
+  speed = { lo = 5, hi = 3000, log = true,
+    zones = { { 5, 20, "Illiquid", "red" }, { 20, 100, "Slow", "sub" }, { 100, 300, "Steady", "teal" }, { 300, 3000, "Fast", "green" } },
+    ticks = { { 20, "20 listed" }, { 100, "100" }, { 300, "300" } },
+    example = { { "Arcanite Reaper", 6 }, { "Black Lotus", 38 }, { "Thorium Bar", 170 }, { "Mageweave Cloth", 640 }, { "Runecloth", 1900 } } },
+  rating = { lo = 0, hi = 1,
+    zones = { { 0, 0.34, "Overpriced", "red" }, { 0.34, 0.85, "Well priced", "green" }, { 0.85, 1, "Underpriced", "accent" } },
+    ticks = { { 0, "0%" }, { 0.34, "34% sold" }, { 0.85, "85%" }, { 1, "100%" } },
+    example = { { "Arcanite Reaper", 0.2 }, { "Dreamfoil", 0.55 }, { "Thorium Bar", 0.74 }, { "Runecloth", 0.93 } } },
+}
+local function markText(kind, v)
+  if kind == "signal" then return string.format("%+.0f%%", v * 100) end
+  if kind == "speed" then return string.format("%.0f", v) end
+  return string.format("%.0f%%", v * 100)
+end
+local MOST = 6
+local markCache = {}
+-- -> { own = true | nil, sig, { name, v, txt }, ... } from low to high
+function M.HelpMarks(kind)
+  local gen = (M.db and M.RealmKey() or "") .. "/" .. (M._analysisGen or 0) .. "/" .. (M.GetScanDay and M.GetScanDay() or 0)
+  local hit = markCache[kind]
+  if hit and hit.gen == gen and not hit.waiting then return hit end
+  local all, waiting = {}, nil
+  local function add(name, v)
+    if not name or name:sub(1, 1) == "#" then waiting = true; return end
+    all[#all + 1] = { name = name, v = v }
+  end
+  if M.db and kind == "rating" then
+    for k, s in pairs(M.TradeStats and M.TradeStats() or {}) do
+      local r = M.Sellability(k)
+      if r.rate then add(s.name or (s.id and M.ItemName(tostring(s.id))), r.rate) end
+    end
+  elseif M.db then
+    for k, on in pairs(M.db.watch or {}) do
+      local key = tostring(k)
+      local series = on == true and M.GetSeries(key)
+      local m = series and M.Metrics(series, key)
+      if m and kind == "speed" and (m.avgQty or 0) > 0 then add(M.ItemName(key), m.avgQty)
+      elseif m and kind == "signal" and m.fair and m.fair > 0 and m.delta and not M.NotListed(m) then add(M.ItemName(key), m.delta) end
+    end
+  end
+  local out = { gen = gen, waiting = waiting }
+  if #all >= 3 then
+    out.own = true
+    table.sort(all, function(a, b) if a.v ~= b.v then return a.v < b.v end return a.name < b.name end)
+    -- both ends and an even pick between them
+    local n = math.min(MOST, #all)
+    for i = 1, n do out[i] = all[1 + math.floor((i - 1) * (#all - 1) / (n - 1) + 0.5)] end
+  else
+    for i, e in ipairs(SCALES[kind].example) do out[i] = { name = e[1], v = e[2] } end
+  end
+  local sig = {}
+  for i, e in ipairs(out) do e.txt = markText(kind, e.v); sig[i] = e.name .. e.txt end
+  out.sig = table.concat(sig, "/")
+  markCache[kind] = out
+  return out
+end
+
+local function renderScale(canvas, kind)
+  ResetPools(canvas)
+  local W, H = canvas:GetWidth(), canvas:GetHeight()
+  if W < 50 or H < 60 then return end
+  local sc, kk = SCALES[kind], big()
+  local left, right = 14, gut(116)                     -- the names hang to the right of their dots
+  local pw = W - left - right
+  if pw < 60 then return end
+  local barY, barH = H - 41 * kk, 9
+  local a, b = sc.lo, sc.hi
+  if sc.log then a, b = math.log(a), math.log(b) end
+  local function X(v)
+    v = math.max(sc.lo, math.min(sc.hi, v))
+    if sc.log then v = math.log(v) end
+    return left + (v - a) / (b - a) * pw
+  end
+  for i, z in ipairs(sc.zones) do
+    local x0, x1 = X(z[1]), X(z[2])
+    local r, g, bl = TC(z[4])
+    Box(canvas, x0 + (i > 1 and 1 or 0), barY, x1 - x0 - 1, barH, r, g, bl, 0.42)
+    local s = Label(canvas, (x0 + x1) / 2, H - 7 * kk, z[3], "CENTER", r, g, bl)
+    if (s:GetStringWidth() or 0) > x1 - x0 + 24 then s:Hide() end
+  end
+  for _, t in ipairs(sc.ticks) do
+    local r, g, bl = TC(t[3] or "muted")
+    local x = X(t[1])
+    Seg(canvas, x, barY - 3, x, barY + barH + 4, 1, r, g, bl, 0.9)
+    Label(canvas, x, barY + barH + 11 * kk, t[2], "CENTER", r, g, bl)
+  end
+  -- the items: a dot on the scale, the name on a flag below. From right to left
+  -- each goes one lane below every name it would run into, so no line crosses one
+  local marks = M.HelpMarks(kind)
+  local laneY, laneH = barY - 14 * kk, 14 * kk
+  local done, hp = {}, {}
+  for i = #marks, 1, -1 do
+    local e = marks[i]
+    local x = X(e.v)
+    local col = sc.zones[1][4]
+    for _, z in ipairs(sc.zones) do if e.v >= z[1] then col = z[4] end end
+    if kind == "signal" then col = M.DeltaColor(e.v) end
+    local r, g, bl = TC(col)
+    local s = Label(canvas, 0, 0, short(e.name, 22) .. "  " .. e.txt, "LEFT", TC("text"))
+    local w, lane = s:GetStringWidth() or 0, 1
+    for _, d in ipairs(done) do if d.x < x + w + 14 then lane = math.max(lane, d.lane + 1) end end
+    local y = laneY - (lane - 1) * laneH
+    s:ClearAllPoints()
+    if y >= 5 then
+      s:SetPoint("LEFT", canvas, "BOTTOMLEFT", x + 9, y)
+      Seg(canvas, x, barY, x, y, 1, r, g, bl, 0.55)
+      Seg(canvas, x, y, x + 6, y, 1, r, g, bl, 0.55)
+      done[#done + 1] = { x = x, lane = lane }
+    else s:Hide() end
+    RoundDot(canvas, x, barY + barH / 2, 13, TC("bg0"))
+    RoundDot(canvas, x, barY + barH / 2, 9, r, g, bl, 1, 1)
+  end
+end
+function M.RenderHelpSignal(canvas) renderScale(canvas, "signal") end
+function M.RenderHelpSpeed(canvas) renderScale(canvas, "speed") end
+function M.RenderHelpRating(canvas) renderScale(canvas, "rating") end
+
+-- --- the offer book: where would your auction stand ---------------------------
+-- the example of the spread bars; units cheaper than an ask, counted level by level
+local function ahead(flat, ask)
+  local n = 0
+  for i = 1, math.floor((#flat - 1) / 3) do
+    if flat[i * 3 - 1] < ask then n = n + flat[i * 3] end
+  end
+  return n
+end
+-- -> example, { { ask, units ahead }, ... }: at Fair (when it is in the picture)
+-- and at the price three quarters of the units stay under
+function M.HelpBookExample()
+  local e = M.HelpSpreadExample()
+  local top = helpTop(e.q, e.low)
+  local asks = {}
+  if e.fair and e.fair > e.low and e.fair <= top then asks[1] = { ask = e.fair, n = ahead(e.flat, e.fair), fair = true } end
+  local far = e.q[3]
+  if not asks[1] or far > asks[1].ask * 1.02 then asks[#asks + 1] = { ask = far, n = ahead(e.flat, far) } end
+  return e, asks
+end
+function M.RenderHelpBook(canvas)
+  ResetPools(canvas)
+  local W, H = canvas:GetWidth(), canvas:GetHeight()
+  if W < 50 or H < 60 then return end
+  local e, asks = M.HelpBookExample()
+  if not (M.BookRowNew and M.BookLadder) then return end
+  local kk = big()
+  local rowH, head = HB_ROW * kk, HB_HEAD * kk
+  local w = math.floor(math.max(220, math.min(360, W - 80 - 270 * kk)))
+  local gl = HelpBook(canvas, e, w, H, kk, true)
+  local mr, mg, mb = TC("muted")
+  local tx = w + 38
+  Label(canvas, tx, H - 6 * kk, "YOUR AUCTION", "LEFT", mr, mg, mb)
+  -- the height between the rows an ask falls between
+  local function edge(ask)
+    local k = 0
+    for _, r in ipairs(gl) do if r.price < ask then k = k + 1 end end
+    return H - head - k * rowH
+  end
   local gr, gg, gb = TC("green")
-  local rr, rg, rb = TC("red")
-  RoundDot(canvas, X(10), Y(odds(10)), 7, tr, tg, tb)
-  Label(canvas, X(10) + 6, Y(odds(10)) + 4,
-    string.format("ask 10g (floor) \194\183 ~%.0f%%", odds(10) * 100), "LEFT", TC("sub"))
-  RoundDot(canvas, X(11), Y(odds(11)), 8, gr, gg, gb)
-  Label(canvas, X(11) + 6, Y(odds(11)) - 9,
-    string.format("ask 11g = Fair \194\183 ~%.0f%%", odds(11) * 100), "LEFT", gr, gg, gb)
-  RoundDot(canvas, X(13), Y(odds(13)), 8, rr, rg, rb)
-  Label(canvas, X(13) + 4, Y(odds(13)) + 10,
-    string.format("ask 13g (+30%%) \194\183 ~%.0f%%", odds(13) * 100), "LEFT", rr, rg, rb)
-  -- tick row and axis title move apart with the text size
-  local kk = math.max(1, M.Theme and M.Theme.fontScale or 1)
-  local tickY, titleY = bottom - 9 * kk, bottom - 20 * kk - (kk > 1 and 2 or 0)
-  Label(canvas, X(10), tickY, "10g", "CENTER", mr, mg, mb)
-  Label(canvas, X(15), tickY, "15g", "CENTER", mr, mg, mb)
-  Label(canvas, X(20) - 4, tickY, "20g", "CENTER", mr, mg, mb)
-  Label(canvas, left + pw / 2, titleY, "your asking price", "CENTER", mr, mg, mb)
+  local L = { { y = H - head, s = "1 copper under " .. M.MoneyPlain(e.low) .. ":  nobody is cheaper", r = gr, g = gg, b = gb } }
+  for _, a in ipairs(asks) do
+    local r, g, b = TC(a.fair and "purple" or "text")
+    L[#L + 1] = { y = edge(a.ask), s = (a.fair and "At Fair " or "At ") .. M.MoneyPlain(a.ask) .. ":  " .. a.n .. " units are cheaper", r = r, g = g, b = b }
+  end
+  for _, l in ipairs(L) do Seg(canvas, w + 6, l.y, tx - 14, l.y, 1, l.r, l.g, l.b, 0.6) end
+  helpStack(canvas, tx, L, 8, H - head - 4, tx - 14)
+end
+
+-- --- a chart with everything on it, every line and dot named -------------------
+-- lowest price per day (silver, false = no scan), units on offer
+local LEGEND = { { 96, 420 }, { 99, 400 }, { 95, 460 }, { 92, 520 }, { 94, 480 }, { 90, 560 }, { 93, 500 }, { false, 0 }, { false, 0 },
+  { 99, 430 }, { 103, 390 }, { 101, 410 }, { 106, 360 }, { 110, 330 }, { 107, 350 }, { 112, 310 }, { 116, 280 }, { 113, 300 },
+  { 109, 340 }, { 111, 330 }, { 106, 390 }, { 104, 420 }, { 108, 370 }, { 112, 320 }, { 110, 340 }, { 114, 300 } }
+local LEGEND_TRADES = { { 6, 90, "green", "Bought x40" }, { 17, 116, "red", "Sold x40" }, { 22, 119, "red", "Sold x20", true } }
+function M.RenderHelpLegend(canvas)
+  ResetPools(canvas)
+  local W, H = canvas:GetWidth(), canvas:GetHeight()
+  if W < 50 or H < 60 then return end
+  local kk, n = big(), #LEGEND
+  local left, right, top, bottom = 10, gut(150), gut(12), gut(18)
+  local pw, ph = W - left - right, H - top - bottom
+  local lo, hi = 62, 124
+  local today = M.DayOf(time())
+  local function X(i) return left + (i - 1) / (n - 1) * pw end
+  local function Y(s) return bottom + (s - lo) / (hi - lo) * ph end
+  local hl = M.FairHalflife and M.FairHalflife() or 7
+  local bars, price, fairPts, ma, craft, hp, qmax, gap = {}, {}, {}, {}, {}, {}, 0, false
+  local seen = {}
+  for i, d in ipairs(LEGEND) do
+    if d[1] then
+      seen[#seen + 1] = d[1]
+      local ws, vs = 0, 0
+      for j = math.max(1, i - 13), i do
+        if LEGEND[j][1] then local w = 0.5 ^ ((i - j) / hl); ws = ws + w; vs = vs + w * LEGEND[j][1] end
+      end
+      local f, s, c = vs / ws, 0, 73 + 3 * math.sin(i / 5)
+      local from = math.max(1, #seen - 7)
+      for j = from, #seen do s = s + seen[j] end
+      s = s / (#seen - from + 1)
+      price[#price + 1] = { x = X(i), y = Y(d[1]), dash = gap }
+      fairPts[#fairPts + 1] = { x = X(i), y = Y(f), dash = gap }
+      if #seen >= 4 then ma[#ma + 1] = { x = X(i), y = Y(s), dash = gap } end
+      craft[#craft + 1] = { x = X(i), y = Y(c), dash = gap }
+      bars[#bars + 1] = { x = X(i), q = d[2] }
+      qmax = math.max(qmax, d[2]); gap = false
+      local reads = { { kind = "price", y = Y(d[1]), l1 = M.DayLabelW(today - (n - i)) .. "  \194\183  " .. M.MoneyPlain(d[1] * 100) },
+        { kind = "fair", y = Y(f), l1 = "Fair  " .. M.MoneyPlain(f * 100) }, { kind = "craft", y = Y(c), l1 = "Crafted  " .. M.MoneyPlain(c * 100) } }
+      if #seen >= 4 then reads[#reads + 1] = { kind = "ma", y = Y(s), l1 = "Floor MA  " .. M.MoneyPlain(s * 100) } end
+      hp[#hp + 1] = { x = X(i), y = Y(d[1]), i = i, reads = reads }
+    else gap = true end
+  end
+  for _, b in ipairs(bars) do b.q = b.q / qmax end
+  for _, p in ipairs(hp) do
+    local q = LEGEND[p.i][2]
+    p.reads[#p.reads + 1] = { kind = "qty", y = bottom + ph * 0.24 * q / qmax, l1 = "Qty  " .. q }
+  end
+  VolumeBars(canvas, bars, bottom, ph * 0.6, math.max(1.5, math.min(10, pw / n)), 1)
+  local tr, tg, tb = TC("teal")
+  local pr, pg, pb = TC("purple")
+  local br, bg, bb = TC("blue")
+  local cr, cg, cb = TC("mint")
+  local ar, ag, ab = TC("green")
+  local nr, ng, nb = TC("neutral")
+  local mr, mg, mb = TC("muted")
+  DashSeg(canvas, left, Y(80), left + pw, Y(80), 1, ar, ag, ab, 0.8)
+  SmoothLine(canvas, craft, 1.3, cr, cg, cb, 0.6, bottom, bottom + ph, 0.4)
+  local trace = GlowWanted() and NewTrace() or nil
+  SmoothLine(canvas, price, 1.6, tr, tg, tb, 1, bottom, bottom + ph, 0.5, trace)
+  PriceGlow(canvas, trace, bottom, ph)
+  SmoothLine(canvas, ma, 1.3, br, bg, bb, 0.7, bottom, bottom + ph, 0.5)
+  SmoothLine(canvas, fairPts, 1.3, pr, pg, pb, 0.7, bottom, bottom + ph, 0.6)
+  Label(canvas, (X(7) + X(10)) / 2, Y(101) + 9 * kk, "no scan", "CENTER", mr, mg, mb)
+  -- your trades
+  for _, t in ipairs(LEGEND_TRADES) do
+    local x, y = X(t[1]), Y(t[2])
+    TradeDot(canvas, x, y, 9, t[3], t[5], TRADE_ALPHA)
+    for _, p in ipairs(hp) do
+      if p.i == t[1] then
+        p.reads[#p.reads + 1] = { kind = ((t[3] == "green") and "tbuy" or "tsell") .. (t[5] and "n" or ""), y = y,
+          l1 = t[4] .. "  \194\183  " .. M.MoneyPlain(t[2] * 100) .. (t[5] and "  \194\183  Neutral AH" or "") }
+      end
+    end
+  end
+  Label(canvas, X(6), Y(90) - 13 * kk, "you bought", "CENTER", TC("green"))
+  Label(canvas, X(17) - 9, Y(116) + 7 * kk, "you sold", "RIGHT", TC("red"))
+  Label(canvas, X(22) + 10, Y(119) + 2, "neutral AH", "LEFT", nr, ng, nb)
+  -- the lines, named at the right edge
+  local sr, sg, sb = TC("sub")
+  Dot(canvas, price[#price].x, price[#price].y, 4, tr, tg, tb)
+  helpStack(canvas, left + pw + 20, {
+    { y = price[#price].y, s = "Price, the cheapest unit", r = tr, g = tg, b = tb },
+    { y = fairPts[#fairPts].y, s = "Fair", r = pr, g = pg, b = pb },
+    { y = ma[#ma].y, s = "Floor MA, the average", r = br, g = bg, b = bb },
+    { y = Y(80), s = "Your alert limit", r = ar, g = ag, b = ab },
+    { y = craft[#craft].y, s = "Crafted, the cost to make", r = cr, g = cg, b = cb },
+    { y = bottom + ph * 0.24 * bars[#bars].q / 2, s = "Bars: units on offer", r = sr, g = sg, b = sb },
+  }, bottom - 6, H - 7 * kk, left + pw + 3)
+  demoDates(canvas, n, X, bottom - 12, today)
+  canvas._pts, canvas._plotBot, canvas._plotTop, canvas._plotRight = hp, bottom, bottom + ph, left + pw
+  canvas._readTop = H - 2
+  M.SetupHover(canvas)
+end
+
+-- --- the heat map: a week of 3-hour windows ------------------------------------
+-- price in silver per window against a Fair of 1g; n = no scan
+local HEAT_FAIR = 100
+local HEAT = {
+  { 97, 0, 95, 98, 101, 103, 106, 102 }, { 96, 0, 0, 96, 99, 104, 107, 103 }, { 98, 0, 94, 97, 0, 105, 108, 101 },
+  { 95, 0, 93, 96, 100, 103, 105, 0 }, { 97, 0, 95, 0, 101, 102, 107, 104 }, { 99, 0, 94, 95, 98, 104, 109, 103 },
+  { 96, 0, 92, 97, 100, 106, 0, 0 },
+}
+local function silver(v)
+  v = math.floor(v + 0.5)
+  return (v < 100) and (v .. "s") or string.format("%dg %02ds", math.floor(v / 100), v % 100)
+end
+function M.RenderHelpHeat(canvas)
+  ResetPools(canvas)
+  local W, H = canvas:GetWidth(), canvas:GetHeight()
+  if W < 50 or H < 90 or not M.HeatFill then return end
+  local kk = big()
+  local nr, nc = #HEAT, #HEAT[1]
+  local x0, x1 = gut(52), math.floor(W * 0.60)
+  local cw = (x1 - x0) / nc
+  local top, gapY = gut(20), 6
+  local rh = (H - top - gapY - 2) / (nr + 1)
+  local mr, mg, mb = TC("muted")
+  local sr, sg, sb = TC("sub")
+  local tr, tg, tb = TC("text")
+  local br, bg, bb = TC("borderlt")
+  local function cell(x, y, w, h, kind, s)
+    if kind == "price" then
+      local r, g, b = M.HeatFill(math.max(-1, math.min(1, s / 0.08)))
+      Box(canvas, x + 1, y + 1, w - 2, h - 2, r, g, b, 1)
+    elseif kind == "hatch" then
+      local k = h - 4
+      for d = 3, w - k - 3, 7 do Seg(canvas, x + d, y + 2, x + d + k, y + 2 + k, 1, br, bg, bb, 0.7, true) end
+    else Frame4(canvas, x + 2, y + 2, w - 4, h - 4, br, bg, bb, 0.9) end
+  end
+  local today = M.DayOf(time())
+  local sum, cnt = {}, {}
+  for c = 1, nc do
+    local s = Label(canvas, x0 + (c - 0.5) * cw, H - 7 * kk, string.format("%02d\226\128\147%02d", (c - 1) * 3, c * 3), "CENTER", mr, mg, mb)
+    if (s:GetStringWidth() or 0) > cw - 2 then s:SetText(string.format("%02d", (c - 1) * 3)) end
+    for r = 1, nr do
+      local v = HEAT[r][c]
+      if v > 0 then sum[c] = (sum[c] or 0) + v; cnt[c] = (cnt[c] or 0) + 1 end
+    end
+  end
+  local best, worst
+  for c = 1, nc do
+    if cnt[c] and cnt[c] >= 3 then
+      if not best or sum[c] / cnt[c] < sum[best] / cnt[best] then best = c end
+      if not worst or sum[c] / cnt[c] > sum[worst] / cnt[worst] then worst = c end
+    end
+  end
+  for r = 1, nr + 1 do
+    local avg = r > nr
+    local y = H - top - r * rh - (avg and gapY or 0)
+    Label(canvas, x0 - 8, y + rh / 2, avg and "7 days" or ((r == nr) and "Today" or M.DayLabel(today - (nr - r))), "RIGHT",
+      TC(avg and "text" or "muted"))
+    for c = 1, nc do
+      local v = avg and (cnt[c] and sum[c] / cnt[c] or 0) or HEAT[r][c]
+      local x = x0 + (c - 1) * cw
+      if v > 0 then
+        cell(x, y, cw, rh, "price", v / HEAT_FAIR - 1)
+        local word = avg and ((c == best) and "buy" or ((c == worst) and "sell")) or nil
+        local s = Label(canvas, x + cw / 2, y + rh / 2, word or silver(v), "CENTER", tr, tg, tb)
+        if word then s:SetTextColor(TC((c == best) and "green" or "red")) end
+        if not word and ((s:GetStringWidth() or 0) > cw - 4 or rh < 11 * kk) then s:Hide() end
+      else cell(x, y, cw, rh, cnt[c] and "hatch" or "never") end
+    end
+  end
+  -- how to read a cell
+  local kx, ky, sw = x1 + 26, H - top - rh / 2, 26
+  local step = math.max(16 * kk, math.min(24, (H - top - rh) / 6))
+  local keys = {
+    { "price", -0.08, "cheaper than Fair, full green from 8%" }, { "price", 0.08, "dearer than Fair, full red from 8%" },
+    { "price", 0, "close to Fair" }, { "hatch", nil, "no scan in these three hours" }, { "never", nil, "never scanned at this time" } }
+  Label(canvas, kx, H - 7 * kk, "One cell: three hours of one day", "LEFT", mr, mg, mb)
+  for i, k in ipairs(keys) do
+    local y = ky - (i - 1) * step
+    if y > 14 then
+      cell(kx, y - 7, sw, 14, k[1], k[2])
+      Label(canvas, kx + sw + 8, y, k[3], "LEFT", sr, sg, sb)
+    end
+  end
+  Seg(canvas, x1 + 4, rh / 2 + 2, kx - 4, rh / 2 + 2, 1, sr, sg, sb, 0.5)
+  Label(canvas, kx, rh / 2 + 2, "on average: best time to buy and to sell", "LEFT", tr, tg, tb)
+end
+
+-- --- what one item adds to your net worth ---------------------------------------
+-- a trade good with a Fair of 10g; chance = Wealth.lua AUCTION_FACTOR.Crafting,
+-- from 5g a unit on x 0.85
+local WORTH_FAIR, WORTH_CHANCE = 10, 0.90 * 0.85
+function M.HelpWorthRows()
+  local function listed(ask) return math.max(ask * WORTH_CHANCE, WORTH_FAIR) end
+  return {
+    { "In bags, bank or mail", WORTH_FAIR, "Fair", "teal" },
+    { "Listed for 10g", listed(10), "never less than in the bags", "purple", 10 },
+    { "Listed for 16g", listed(16), string.format("the ask x its chance to sell, %.0f%%", WORTH_CHANCE * 100), "purple", 16 },
+    { "Sold for 10g, mail closed", 9.5, "the price after the 5% cut", "green" },
+    { "Also sold by a vendor", 1.2, "what a vendor pays you", "sub" },
+    { "Soulbound", 0, "not at all", "sub" },
+  }, WORTH_CHANCE
+end
+function M.RenderHelpWorth(canvas)
+  ResetPools(canvas)
+  local W, H = canvas:GetWidth(), canvas:GetHeight()
+  if W < 50 or H < 60 then return end
+  local kk = big()
+  local rows = M.HelpWorthRows()
+  local top = gut(22)
+  local rh = (H - top - 2) / #rows
+  local x0 = gut(158)
+  local x1 = x0 + math.max(40, math.floor((W - x0) * 0.40))
+  local tx = x1 + gut(62)
+  local mr, mg, mb = TC("muted")
+  local sr, sg, sb = TC("sub")
+  local function X(g) return x0 + g / 16 * (x1 - x0) end
+  Label(canvas, 0, H - 7 * kk, "The same item", "LEFT", mr, mg, mb)
+  local pr, pg, pb = TC("purple")
+  Label(canvas, X(WORTH_FAIR), H - 7 * kk, "Fair 10g", "CENTER", pr, pg, pb)
+  Label(canvas, tx, H - 7 * kk, "It counts at", "LEFT", mr, mg, mb)
+  for i, r in ipairs(rows) do
+    local y = H - top - (i - 0.5) * rh
+    local h = math.min(10, rh - 4)
+    local cr, cg, cb = TC(r[4])
+    Label(canvas, 0, y, r[1], "LEFT", TC("text"))
+    if r[5] then Box(canvas, x0, y - h / 2, X(r[5]) - x0, h, sr, sg, sb, 0.14) end       -- the ask, faint
+    if r[2] > 0 then Box(canvas, x0, y - h / 2, X(r[2]) - x0, h, cr, cg, cb, 0.7, 1) end
+    Label(canvas, tx - 10, y, (r[2] > 0) and M.MoneyPlain(r[2] * 10000) or "0", "RIGHT", TC("text"))
+    Label(canvas, tx, y, r[3], "LEFT", sr, sg, sb)
+  end
+  DashSeg(canvas, X(WORTH_FAIR), 2, X(WORTH_FAIR), H - top + 2, 1, pr, pg, pb, 0.6)
+end
+
+-- --- the item tooltip, line by line ----------------------------------------------
+-- the item of the Charts tab or the first of the scale above; else an example
+function M.HelpTipExample()
+  local key = M.db and M.chartKey and tostring(M.chartKey) or nil
+  local function read(k)
+    local series = k and M.GetSeries(k)
+    local m = series and M.Metrics(series, k)
+    local name = m and M.ItemName(k)
+    if m and m.fair and m.fair > 0 and m.odds and not M.NotListed(m) and name:sub(1, 1) ~= "#" then
+      return { own = true, key = k, name = name, cur = m.cur, fair = m.fair, delta = m.delta, odds = m.odds, atFair = m.oddsAtFair,
+        quick = m.quick, liq = m.liqLabel, speed = m.speed, avg = m.avgQty, qty = m.liveQty or (series[m.lastDay] and series[m.lastDay].qty) or 0 }
+    end
+  end
+  local e = read(key)
+  if not e and M.db then
+    local ks = {}
+    for k, on in pairs(M.db.watch or {}) do if on == true then ks[#ks + 1] = tostring(k) end end
+    table.sort(ks)
+    for _, k in ipairs(ks) do e = read(k); if e then break end end
+  end
+  return e or { name = "Example item", cur = 8200, fair = 9900, delta = 8200 / 9900 - 1, odds = 0.71, atFair = 0.5,
+    quick = 8036, liq = "Fast", speed = 24, avg = 1040, qty = 1190 }
+end
+function M.RenderHelpTip(canvas)
+  ResetPools(canvas)
+  local W, H = canvas:GetWidth(), canvas:GetHeight()
+  if W < 50 or H < 60 then return end
+  local e, kk = M.HelpTipExample(), big()
+  local pick = M.C.PICK_DELTA or 0.15
+  local side = (e.delta >= pick) and "above fair" or ((e.delta <= -pick) and "below fair" or "~ fair")
+  local col = M.DeltaColor(e.delta)
+  local oc = (e.odds >= 0.60) and "green" or ((e.odds < 0.35) and "red" or "sub")
+  local rows = {
+    { short(e.name, 34), nil, nil, "text" },
+    { "Midas", string.format("%+.0f%% %s", e.delta * 100, side), "the signal: Current against Fair", "accent", col },
+    { "Current  " .. M.MoneyPlain(e.cur), string.format("Fair (~%.0f%%)  %s", (e.atFair or 0.5) * 100, M.MoneyPlain(e.fair)),
+      "cheapest unit, and Fair with its sell odds", col, "sub" },
+    { "Sells  " .. (e.speed and (M.PerDay(e.speed) .. " \194\183 ") or "") .. (e.liq or ""), "Quick-sell  " .. M.MoneyPlain(e.quick),
+      e.speed and "what you sold a day, and how busy the market is" or "how busy the market is, and the price for gold now", "sub", "sub" },
+    { "In AH now:  " .. math.floor(e.qty), "Avg in AH:  " .. math.floor(e.avg + 0.5), "units on offer, today and on average", "sub", "sub" },
+    { string.format("Sell odds at current price  ~%.0f%%", e.odds * 100), nil, "the chance that one 48-hour auction sells", oc },
+  }
+  local w = math.min(math.floor(W * 0.52), gut(330))
+  local pad = 9
+  local rh = (H - 2 - 2 * pad) / #rows
+  local r0, g0, b0 = TC("bg0")
+  local br, bg, bb = TC("borderlt")
+  Box(canvas, 0, 1, w, H - 2, r0, g0, b0, 1, -1)
+  Frame4(canvas, 0, 1, w, H - 2, br, bg, bb, 0.9)
+  local mr, mg, mb = TC("muted")
+  for i, r in ipairs(rows) do
+    local y = H - 1 - pad - (i - 0.5) * rh
+    Label(canvas, pad, y, r[1], "LEFT", TC(r[4]))
+    if r[2] then Label(canvas, w - pad, y, r[2], "RIGHT", TC(r[5])) end
+    if r[3] then
+      Seg(canvas, w + 4, y, w + 18, y, 1, mr, mg, mb, 0.6)
+      Label(canvas, w + 23, y, r[3], "LEFT", TC("sub"))
+    end
+  end
+end
+
+-- what a picture depends on besides its size and the text size (Help.lua s.renderDemo)
+local KEYS = {
+  signal = function() return M.HelpMarks("signal").sig end,
+  speed = function() return M.HelpMarks("speed").sig end,
+  rating = function() return M.HelpMarks("rating").sig end,
+  tip = function()
+    local e = M.HelpTipExample()
+    return table.concat({ e.name, e.cur, e.fair, e.odds, e.qty, e.avg, e.speed or "", e.quick }, "/")
+  end,
+}
+local function barKey() local e = M.HelpSpreadExample(); return (e.id or 0) .. "/" .. (e.ts or 0) .. "/" .. (e.fair or 0) end
+local function dayKey() return M.DayOf(time()) end
+KEYS.spread, KEYS.book = barKey, barKey
+KEYS.month, KEYS.fair, KEYS.legend, KEYS.heat = dayKey, dayKey, dayKey, dayKey
+function M.HelpDemoKey(demo) return KEYS[demo] and KEYS[demo]() or "" end
 end
 
 -- ===== "Why these numbers?" charts: the Help examples with REAL item data ===

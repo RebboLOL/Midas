@@ -1612,6 +1612,21 @@ function M.StoreSpread(rk, now, segs)
   M.SpreadDrop()
 end
 
+-- The offer book of the newest full scan as a spread: its four prices, the book
+-- itself (flat, see M.BookFlat) and all units on offer. nil when the item was
+-- not listed or the stored prices end below 95 % of the units.
+function M.BookSpread(itemID)
+  local flat, listed = M.BookFlat(itemID, M.RealmKey())
+  local n = flat and math.floor((#flat - 1) / 3) or 0
+  local units = 0
+  for i = 1, n do units = units + flat[i * 3] end
+  -- a ladder of all DEPTH_LEVELS prices may be cut: measured on all units then
+  if n >= DEPTH_LEVELS then units = math.max(units, listed or 0) end
+  local q = spreadOf(n, units, function(i) return flat[i * 3 - 1], flat[i * 3] end)
+  if not q then return nil end
+  return q, flat, units
+end
+
 -- { [day] = { p25, p50, p75, p95 } } of one item on this realm (copper), nil
 -- without any. A day whose scan came before this store existed reads the offer
 -- book, as long as that is still the newest scan. Read only, kept per item.
@@ -1637,15 +1652,7 @@ function M.SpreadDays(itemID)
   end
   local bday = bts and M.DayOf(bts)
   if bday and not days[bday] and not (type(store) == "table" and store[bday]) then
-    local flat, listed = M.BookFlat(id, rk)
-    local n = flat and math.floor((#flat - 1) / 3) or 0
-    if n > 0 then
-      local units = 0
-      for i = 1, n do units = units + flat[i * 3] end
-      -- a ladder of all DEPTH_LEVELS prices may be cut: measured on all units then
-      if n >= DEPTH_LEVELS then units = math.max(units, listed or 0) end
-      days[bday] = spreadOf(n, units, function(i) return flat[i * 3 - 1], flat[i * 3] end)
-    end
+    days[bday] = (M.BookSpread(id))
   end
   if next(days) == nil then days = nil end
   if spreadCacheN >= 200 then spreadCache, spreadCacheN = {}, 0 end
