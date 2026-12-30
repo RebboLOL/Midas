@@ -2688,7 +2688,140 @@ function P.Shown(on)
   if S.core and S.core.syncWheel then S.core.syncWheel() end
 end
 
+-- ===== the tile on Midas' Start page =========================================
+-- Reads only: the profit of today and of the week, what a BUY may still spend,
+-- then the running snipes with their state and the items that earned the most.
+-- A purchase stays a press of the action button on the tab or the dock.
+do
+  local TROW = 20
+  local tile, tileW, tileH, queued
+
+  local function tcol(fs, key)
+    local c = tile.ui.Colors()[key]
+    fs:SetTextColor(c[1], c[2], c[3])
+  end
+
+  local function text(parent, size, color, weight)
+    local fs = tile.ui.Text(parent, size, color, weight)
+    fs:SetWordWrap(false); fs:SetJustifyH("LEFT")
+    return fs
+  end
+
+  -- a sum for a small place: from 1g on without the copper
+  local function brief(c)
+    local a = math.abs(c)
+    if a >= 10000 then a = floor(a / 100 + 0.5) * 100 end
+    return L.Money(a)
+  end
+  local function gainText(c) return (c < 0 and "-" or "+") .. brief(c) end
+
+  local function row(i)
+    local b = tile.rows[i]
+    if b then return b end
+    b = CreateFrame("Button", nil, tile)
+    b:SetHeight(TROW - 1)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetSize(16, 16); b.icon:SetPoint("LEFT", 0, 0); b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    b.val = text(b, "body", "text", "medium"); b.val:SetPoint("RIGHT", 0, 0); b.val:SetJustifyH("RIGHT")
+    b.name = text(b, "body", "text"); b.name:SetPoint("LEFT", 22, 0); b.name:SetPoint("RIGHT", b.val, "LEFT", -8, 0)
+    b:SetScript("OnEnter", function(self) if self.item then tile.ui.ShowItemTip(self, self.item) end end)
+    b:SetScript("OnLeave", function() tile.ui.HideTip() end)
+    b:SetScript("OnClick", function(self, mouse) if self.item then S.core.itemClick(self.item, mouse) end end)
+    tile.rows[i] = b
+    return b
+  end
+
+  function P.TileBuild(frame, kit)
+    tile = frame
+    tile.ui, tile.rows, tile.cols = kit, {}, {}
+    for i = 1, 3 do
+      local c = { head = text(tile, "small", "muted", "medium"), big = text(tile, 15, "text", "semi") }
+      tile.cols[i] = c
+    end
+    tile.note = text(tile, "body", "sub")
+    tile.note:SetWordWrap(true); tile.note:SetJustifyV("TOP"); tile.note:SetSpacing(3)
+    tile.note:SetPoint("TOPLEFT", 0, -4)
+  end
+
+  -- a state in a few letters, its color
+  local FACE = { buy = "green", dear = "red", sell = "accent", busy = "sub", wait = "muted", off = "muted" }
+
+  function P.TileRefresh(frame, w, h)
+    tileW, tileH = w, h
+    local core = S.core
+    local on = core.enabled()
+    for _, c in ipairs(tile.cols) do c.head:SetShown(on); c.big:SetShown(on) end
+    tile.note:SetWidth(w)
+    local n = 0
+    if on then
+      local d1 = core.profit("1")
+      local d7, per = core.profit("7")
+      local _, budget, _, left = core.purse()
+      local function put(i, head, str, key)
+        local c, x = tile.cols[i], floor((i - 1) * w / 3)
+        c.head:ClearAllPoints(); c.head:SetPoint("TOPLEFT", x, -2); c.head:SetWidth(floor(w / 3) - 6); c.head:SetText(head)
+        c.big:ClearAllPoints(); c.big:SetPoint("TOPLEFT", x, -16); c.big:SetWidth(floor(w / 3) - 6); c.big:SetText(str)
+        tcol(c.big, key)
+      end
+      local function gain(i, head, a)
+        if a and a.bq > 0 then put(i, head, gainText(a.profit), a.profit >= 0 and "green" or "red")
+        else put(i, head, "-", "muted") end
+      end
+      gain(1, "PROFIT TODAY", d1)
+      gain(2, "7 DAYS", d7)
+      put(3, budget > 0 and "BUDGET LEFT" or "TO SPEND", brief(left), "text")
+      local fit = max(0, floor((h - 38) / TROW))
+      local function put2(id, str, key)
+        if n >= fit then return end
+        n = n + 1
+        local b = row(n)
+        b.item = tostring(id)
+        b:ClearAllPoints(); b:SetPoint("TOPLEFT", 0, -(38 + (n - 1) * TROW)); b:SetWidth(w)
+        b.icon:SetTexture(core.itemIcon(id)); b.name:SetText(core.itemName(id))
+        b.val:SetText(str); tcol(b.val, key)
+        b:Show()
+      end
+      local runs = {}
+      for _, r in ipairs(core.runs()) do
+        runs[r.id] = true
+        local mode, big = core.face(r.id)
+        put2(r.id, big, FACE[mode] or "sub")
+      end
+      local best = {}
+      for id, g in pairs(per or {}) do if not runs[id] then best[#best + 1] = { id = id, p = g.profit } end end
+      table.sort(best, function(a, b)
+        if a.p ~= b.p then return a.p > b.p end
+        return a.id < b.id
+      end)
+      for _, g in ipairs(best) do put2(g.id, gainText(g.p), g.p >= 0 and "green" or "red") end
+      tile.note:SetShown(n == 0)
+      tile.note:ClearAllPoints(); tile.note:SetPoint("TOPLEFT", 0, -40); tile.note:SetHeight(max(14, h - 40))
+      tile.note:SetText(#core.slots() > 0 and "No snipe runs. Open the auction house and press Start on the Live Snipe tab."
+        or "Put an item on a terminal of the Live Snipe tab and set your limits.")
+    else
+      tile.note:ClearAllPoints(); tile.note:SetPoint("TOPLEFT", 0, -4); tile.note:SetHeight(max(14, h - 4))
+      tile.note:SetText("Live Snipe is off. Click the title and switch it on: it watches items at the auction house against your limits, and you press for every purchase.")
+      tile.note:Show()
+    end
+    for i = n + 1, #tile.rows do tile.rows[i]:Hide(); tile.rows[i].item = nil end
+  end
+
+  -- A snipe changes several times a second: the tile alone is drawn again, at
+  -- most twice a second and only while it is seen.
+  function P.TileChanged()
+    if queued or not (tile and tileW and tile:IsVisible()) then return end
+    if not (C_Timer and C_Timer.After) then return end
+    queued = true
+    C_Timer.After(0.5, function()
+      queued = nil
+      if tile:IsVisible() then pcall(P.TileRefresh, tile, tileW, tileH) end
+    end)
+  end
+end
+
 -- something the tab shows has changed
 function P.Changed()
   if shown and ui then pcall(ui.RequestRefresh) end
+  P.TileChanged()
 end

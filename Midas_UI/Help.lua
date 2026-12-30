@@ -370,7 +370,7 @@ local E = {
     cmd = "/midas tabs", go = { { "Tab order", openSetting("tabLayout") } },
     tags = { "reorder tabs", "move tab", "hide tab", "tab order", "more menu", "customize", "layout", "drag tabs", "start tab" } },
   { id = "tile_arrange", t = "tabs", sec = "The window", title = "Arrange the Start page",
-    body = "Right-click a card title on Start and pick Arrange tiles, or type /midas tiles: drag a tile to its new place, pick its width S, M or L in its title row, or drop it onto the tray at the bottom to take it off the page; press Done when it fits. Three more tiles wait in the tray: the last chart you opened, your best crafts and the ledger of the last seven days. Modules may bring a tile of their own. Settings > Interface lists every tile with its width and a switch and puts the page of a fresh install back.",
+    body = "Right-click a card title on Start and pick Arrange tiles, or type /midas tiles: drag a tile to its new place, pick its width S, M or L in its title row, or drop it onto the tray at the bottom to take it off the page; press Done when it fits. More tiles wait in the tray: the last chart you opened, your best crafts, the ledger of the last seven days, tips, quick settings, Live Snipe and Shopping Lists. Other modules may bring a tile of their own. Settings > Interface lists every tile with its width and a switch and puts the page of a fresh install back.",
     cmd = "/midas tiles", go = { { "Start tiles", openSetting("homeTiles") }, { "Open Start", openTab("Start") } },
     tags = { "start page", "dashboard", "tiles", "cards", "card width", "hide card", "move card", "home", "widgets", "customize", "layout" } },
 

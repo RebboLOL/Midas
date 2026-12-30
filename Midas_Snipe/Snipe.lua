@@ -3385,6 +3385,13 @@ local ok, err, field = MidasAPI.RegisterModule({
     Hint = "Every purchase and post is one press of yours on the action button. The finder only searches.",
   },
 
+  -- the tile on the Start page (Midas from 1.4.0 on)
+  tile = MidasAPI.Has and MidasAPI.Has("tiles") and {
+    title = "LIVE SNIPE", sizes = { 1, 2, 3 }, size = 1,
+    Build = function(frame, ui) S.Page.TileBuild(frame, ui) end,
+    Refresh = function(frame, w, h) S.Page.TileRefresh(frame, w, h) end,
+  } or nil,
+
   settings = {
     group = { name = "Live Snipe",
       blurb = "Watches items at the auction house against your limits, several at a time. You press for every purchase and every post." },

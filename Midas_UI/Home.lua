@@ -29,6 +29,7 @@ local CUT = 0.95                          -- the AH keeps 5% of a sale
 local HIT_FRESH = 24 * 3600               -- a fired alert counts as news this long
 local SZ_HERO, SZ_VALUE, SZ_ROW, SZ_LABEL = 28, 17, 12, 11
 local R2_MIN = BASE_H - 150 - GUT         -- a tall row at the 980x560 minimum
+local ROW_FIT = 136                       -- no row gets lower than this to spare the scroll bar (at 100 % text)
 local TRAY_H = 32                         -- the tray of hidden tiles while the tiles are unlocked
 local arranging = false                   -- the tiles are unlocked (never saved)
 -- TRADING card geometry by text size (Settings > Text size); 100 %: the
@@ -1702,7 +1703,11 @@ local function layHero(h, w, hgt)
   -- number, pills, why-line and composition on the left, chart right
   local lw = max(268, floor(w * 0.42))
   h.compW = lw - PAD
-  h.compBg:ClearAllPoints(); h.compBg:SetPoint("TOPLEFT", PAD, -118); h.compBg:SetSize(h.compW, 6)
+  -- a row below its usual height: the lower lines move up, the legend stays inside
+  local up = max(0, min(14, 150 - hgt))
+  h.compBg:ClearAllPoints(); h.compBg:SetPoint("TOPLEFT", PAD, -(118 - up)); h.compBg:SetSize(h.compW, 6)
+  h.attr:ClearAllPoints(); h.attr:SetPoint("TOPLEFT", PAD, -(96 - floor(up * 0.4)))
+  h.nwPill1:ClearAllPoints(); h.nwPill1:SetPoint("TOPLEFT", PAD, -(70 - floor(up / 4)))
   h.attr:SetWidth(h.compW)
   h.attr:SetJustifyH("LEFT")
   local chartX = lw + PAD + 8
@@ -1793,12 +1798,14 @@ end
 -- The rows of the page: a row is 3 units of 4 grid columns; a low row has the
 -- height of the top row of the four cards (r1), the tall rows share what is
 -- left of the panel, each at least as tall as the bottom row at the window's
--- minimum size. More than fits: a scroll bar (mouse wheel). Unlocked, the
--- tray of hidden tiles takes the bottom of the panel.
+-- minimum size. More than that (a third row): every row gives up height, the
+-- tall ones stay 1.4 times a low one, down to ROW_FIT; only a page that is too
+-- high even then gets a scroll bar (mouse wheel). Unlocked, the tray of hidden
+-- tiles takes the bottom of the panel.
 layout = function(h)
   local W, Hh = dims()
   local list = arrange()
-  local sig = W .. "x" .. Hh .. (arranging and "u" or "") .. ":" .. sigOf(list)
+  local sig = W .. "x" .. Hh .. (arranging and "u" or "") .. "@" .. (M.Theme.fontScale or 1) .. ":" .. sigOf(list)
   if h._lsig == sig then return end
   h._lsig, h.geoSig = sig, sig
   h._lw, h._lh = W, Hh
@@ -1819,6 +1826,17 @@ layout = function(h)
     if tallH * nT < free then rest = free - tallH * nT end   -- the last tall row takes the odd pixels
   end
   local pageH = nL * r1 + nT * tallH + rest + gaps
+  local avail = view - gaps
+  -- larger text needs its lines: then a row keeps up to its usual 150
+  local fit = max(ROW_FIT, min(150, floor(ROW_FIT * (M.Theme.fontScale or 1))))
+  if pageH > view and avail >= #rows * fit then
+    r1 = min(r1, max(fit, floor(avail / (nL + nT * 1.4))))
+    if nT > 0 then
+      tallH = floor((avail - nL * r1) / nT)
+      rest = avail - nL * r1 - nT * tallH
+    end
+    pageH = nL * r1 + nT * tallH + rest + gaps
+  end
   local scroll = pageH > view
   local Wc = scroll and (W - SCROLL_W) or W
   local col = (Wc - 11 * GUT) / 12
@@ -2640,6 +2658,315 @@ core("charts", { title = "CHART", colorKey = "blue", sizes = { 1, 2, 3 }, size =
                            "Click: its full chart." } },
   build = function(c) buildChartTile(c) end,
   refresh = function(c, w, hgt) refreshChartTile(c, w, hgt) end })
+
+-- ===== the TIPS tile ==========================================================
+-- One tip at a time: first what fits the player's latest steps of this session
+-- (a sale, a scan, an opened chart ...) or the state of the page (no scan yet),
+-- else a random one; none comes twice before all have been shown. It turns by
+-- itself while the tile is seen and the pointer is elsewhere; the arrows leaf,
+-- a click opens the Help page or the setting behind the tip. Nothing is saved.
+do
+  -- help / set = where a click leads (Help.lua M.HELP_ENTRIES, Settings.lua OPT);
+  -- on = the steps it fits; need = the module it is about
+  local TIPS = {
+    { help = "s_scan", on = "noscan", title = "Start with a scan",
+      text = "Open the auction house and click Midas Scan at its top right. Every scan is kept and makes Fair, the odds and the charts sharper." },
+    { help = "d_import", on = "noscan", title = "Already using Auctionator or aux?",
+      text = "Midas takes over their price history when you log in, so your charts do not start empty." },
+    { help = "s_watch", on = "nowatch", title = "Watch what you trade",
+      text = "Right-click any item in Midas to watch it. The Watchlist ranks your items by how far they are from Fair." },
+    { help = "sellthrough", on = "sold", title = "How much of it sells?",
+      text = "Sell-through is the share of your own auctions that sold in the last 60 days. Trades > By Item shows it for every item." },
+    { help = "tab_trades", on = "sold", title = "What did you earn on it?",
+      text = "Hover a sale in Trades to see the purchases behind it, the oldest units first, and what is left as profit." },
+    { set = "popSold", on = "sold", title = "Hear about a sale at once",
+      text = "Midas can show a small pop-up the moment one of your auctions sells. It is off until you switch it on." },
+    { help = "fx_missing", on = "sold", title = "Sales come by mail",
+      text = "Trades reads your auction mail while the mailbox is open. The Ledger counts the gold once you take it." },
+    { help = "fair", on = "bought", title = "What is it worth?",
+      text = "Fair is the price an item really clears at on your realm. Below it you buy well, above it you sell well." },
+    { help = "s_alert", on = "bought", title = "Let an alert tell you when to sell",
+      text = "Set an ALERT above under the item's chart: Midas rings when a scan sees the price cross your limit." },
+    { help = "oversupply", on = "returned", title = "It came back: post fewer, not cheaper",
+      text = "Most auctions that return were not too dear, there were too many of them. List no more than the market takes in a day." },
+    { help = "odds", on = "returned", title = "Check the sell odds first",
+      text = "The tooltip shows how likely one auction sells at the current price. Low odds even at Fair mean too much is listed." },
+    { help = "quick", on = "returned", title = "Need the gold now?",
+      text = "Quick-sell is 2% under the lower of Current and Fair: it sells faster and costs you a little margin." },
+    { help = "s_book", on = "scan", title = "Look at the offer book before you price",
+      text = "It lists every price an item is offered at, with the supply up to each one: the wall you would sit behind." },
+    { help = "sp_bar", on = "scan", title = "Your scan drew a new bar",
+      text = "With Spread on, the chart shows one bar per day: how the units on offer were spread over the prices." },
+    { set = "autoScan", on = "scan", title = "Let the scan start itself",
+      text = "With Auto-scan on, Midas scans when you open the auction house, as often as the server allows." },
+    { help = "p_heat", on = "scan", title = "When is it cheapest?",
+      text = "The heat map of an item shows the days and hours at which your scans saw it cheap or dear." },
+    { help = "alerts", on = "alert", title = "Alerts on the chart",
+      text = "Every price alert is a line on the item's chart. Change or clear it in the ALERT fields below the chart." },
+    { help = "lines", on = "chart", title = "What the lines mean",
+      text = "Gold is the cheapest price of each day, purple is Fair, blue the Floor MA. The dots are your own buys and sales." },
+    { help = "chips", on = "chart", title = "One click to the other pages",
+      text = "The chips next to an item's name open its craft tree, offer book, heat map, your trades and your stock." },
+    { help = "ranges", on = "chart", title = "Zoom the chart",
+      text = "1D, 1W, 1M, 3M and All zoom every big chart at once, Net Worth included." },
+    { help = "selldock", on = "undercut", title = "Undercut? Post the best sale first",
+      text = "Under the sell tab, the Sell helper lists the items in your bags, the best sale first." },
+    { set = "popUndercut", on = "undercut", title = "Know when you are undercut",
+      text = "Midas can show a small pop-up when it sees a price below yours. It is off until you switch it on." },
+    { help = "signal", title = "BUY and SELL",
+      text = "BUY shows from 15% under Fair, SELL from 15% over it. In between an item is neutral, in every table, chart and tooltip." },
+    { help = "score", title = "What the score says",
+      text = "Score is margin x liquidity x confidence: a wide spread counts little when hardly anything is listed." },
+    { help = "speed", title = "Fast, Steady, Slow",
+      text = "Sell speed comes from how many units the market lists on average. For items you trade, ~N/day says how many you sold." },
+    { help = "menu", title = "Right-click any item",
+      text = "The item menu leads to all its pages, watches it, posts its price to chat and searches it at the auction house." },
+    { help = "pricecard", title = "Somebody asks for a price?",
+      text = "With click shortcuts on, Alt-click an item to post its price card to chat." },
+    { help = "back", title = "Back to where you were",
+      text = "After a jump to another tab, the Back pill at the top returns to exactly the place you came from." },
+    { help = "tab_nw", title = "Who holds what?",
+      text = "\"All items\" on the Net Worth tab lists what each of your characters holds, by bags, bank and mail." },
+    { help = "dockmove", title = "Move the helpers at the auction house",
+      text = "Offer book, price chart and sell helper can be unlocked, dragged anywhere and resized." },
+    { help = "tab_arrange", title = "Your own tab order",
+      text = "Right-click a tab and pick Arrange tabs: move the ones you use to the front and hide the rest." },
+    { help = "tile_arrange", title = "Your own Start page",
+      text = "Right-click a card title and pick Arrange tiles: drag them around, change their width or take them off." },
+    { set = "tooltipMode", title = "Tooltips the way you like",
+      text = "Full, reduced or only the lines you pick, always there or only while you hold a key." },
+    { help = "g_timer", title = "Gold per hour",
+      text = "Right-click the coin at the minimap to start the gold timer: gold and loot per hour from that moment on." },
+    { help = "tab_craft", need = "Crafting", title = "What is worth crafting?",
+      text = "Top crafts ranks your recipes by profit. Click one to see its materials and whether to make or buy each." },
+    { help = "tab_ledger", need = "Ledger", title = "Where did the gold go?",
+      text = "The Ledger draws every gold flow as a band. Hover one for its amount, click it for its items." },
+    { help = "snipe.about", need = "snipe", title = "Watch several items live",
+      text = "Live Snipe watches items against your limits and gets the button ready. Every purchase is one press of yours." },
+    { help = "shop.about", need = "shop", title = "A list with price limits",
+      text = "Put items on a shopping list with the most you want to pay: what falls to your limit moves to the top." },
+    { help = "shop.deals", need = "shop", title = "Worth more in pieces",
+      text = "Disenchant deals lists gear of your last full scan that costs less than its materials bring." },
+  }
+  M.HOME_TIPS = TIPS
+  local REASON = { noscan = "to get going", nowatch = "your watchlist is empty", undercut = "you were undercut",
+                   sold = "after a sale", bought = "after a purchase", returned = "after a return",
+                   scan = "after your scan", alert = "an alert fired", chart = "after a chart" }
+  local STAY, FRESH = 15, 1800     -- seconds a tip stays; how long a step counts as recent
+  local steps = {}                 -- [step] = GetTime() of the last one
+  local seen, trail, at = {}, {}, 0
+  local chart0
+  local function clock() return GetTime and GetTime() or time() end
+
+  M.On("TRADE_RECORDED", function(e)
+    local k = type(e) == "table" and e.kind
+    if k == "sold" or k == "bought" or k == "returned" then steps[k] = clock() end
+  end)
+  M.On("SCAN_COMMITTED", function() steps.scan = clock() end)
+  M.On("PRICE_ALERT", function() steps.alert = clock() end)
+
+  local function usable(t)
+    if t.need and not ((M.TAB and M.TAB[t.need]) or (M.Module and M.Module(t.need))) then return false end
+    local hd = t.need and M.Module and M.Module(t.need)
+    if hd and hd.disabled then return false end
+    -- a page the Help tab does not have (a module without it) gets no tip
+    if t.help then
+      for _, e in ipairs(M.HELP_ENTRIES or {}) do if e.id == t.help then return true end end
+      return false
+    end
+    return true
+  end
+
+  -- the steps and states that hold now, the most pressing first
+  local function reasons(mo)
+    local out = {}
+    if mo and mo.moves and mo.moves.noScan then out[#out + 1] = "noscan" end
+    local key = lastChart()
+    if chart0 == nil then chart0 = key or false
+    elseif key and key ~= chart0 then chart0 = key; steps.chart = clock() end
+    local rec, t = {}, clock()
+    for k, v in pairs(steps) do if t - v <= FRESH then rec[#rec + 1] = k end end
+    table.sort(rec, function(a, b)
+      if steps[a] ~= steps[b] then return steps[a] > steps[b] end
+      return a < b
+    end)
+    for _, k in ipairs(rec) do out[#out + 1] = k end
+    for _, m in ipairs(mo and mo.moves and mo.moves.list or {}) do
+      if m.kind == "undercut" then out[#out + 1] = "undercut"; break end
+    end
+    if mo and mo.map and #mo.map.items == 0 then out[#out + 1] = "nowatch" end
+    return out
+  end
+
+  -- -> tip, why (nil = by chance)
+  local function pick(mo)
+    for _, why in ipairs(reasons(mo)) do
+      for _, t in ipairs(TIPS) do
+        if t.on == why and not seen[t] and usable(t) then return t, why end
+      end
+    end
+    local last = trail[#trail] and trail[#trail].tip
+    for round = 1, 2 do
+      local pool = {}
+      for _, t in ipairs(TIPS) do
+        if not seen[t] and t ~= last and t.on ~= "noscan" and usable(t) then pool[#pool + 1] = t end
+      end
+      if #pool > 0 then return pool[math.random(#pool)] end
+      if round == 1 then for k in pairs(seen) do seen[k] = nil end end
+    end
+    return last or TIPS[1]
+  end
+
+  local function step(c, d)
+    if d < 0 then at = max(1, at - 1)
+    elseif at < #trail then at = at + 1
+    else
+      local t, why = pick(M.home and M.home.model)
+      seen[t] = true
+      trail[#trail + 1] = { tip = t, why = why }
+      if #trail > 60 then table.remove(trail, 1) end
+      at = #trail
+    end
+    c.age = 0
+  end
+
+  local function draw(c, w, hgt)
+    local e = trail[at]
+    if not e then return end
+    local inner = w - 2 * PAD
+    c.head:SetWidth(inner - 44); c.head:SetText(e.tip.title)
+    local top = HEAD + 6 + math.ceil(c.head:GetStringHeight() or 14)
+    c.text:ClearAllPoints(); c.text:SetPoint("TOPLEFT", PAD, -top)
+    c.text:SetWidth(inner); c.text:SetHeight(max(14, hgt - top - 8))
+    c.text:SetText(e.tip.text)
+    c.go:SetText((e.tip.set and "setting" or "read more") .. ARROW)
+    c.ctx:SetWidth(max(20, w - 2 * PAD - 22 - (c.title:GetStringWidth() or 0) - (c.go:GetStringWidth() or 0) - 10))
+    c.ctx:SetText(e.why and REASON[e.why] or "")
+    c.prev:SetAlpha(at > 1 and 1 or 0.35)
+  end
+
+  local function turn(c, d)
+    if arranging then return end
+    step(c, d)
+    if c.tw then draw(c, c.tw, c.th) end
+  end
+  M.HomeTipStep = function(d)
+    local c = M.home and M.home.cards.tips
+    if c then turn(c, d or 1) end
+  end
+  M.HomeTipNow = function() local e = trail[at]; return e and e.tip, e and e.why end
+
+  core("tips", { title = "TIPS", colorKey = "green", sizes = { 1, 2, 3 }, size = 1, order = 80,
+    tab = "Help", go = "read more",
+    click = function()
+      local e = trail[at]
+      if not e then return end
+      if e.tip.set then M.OpenSettings(e.tip.set) else M.OpenHelp(e.tip.help) end
+    end,
+    help = { "Tips", { "What Midas can do, one tip at a time: first what fits your latest steps, then a random one.",
+                       "It turns every " .. STAY .. " seconds and waits while the pointer is on it. Click: the page or setting behind it." } },
+    build = function(c)
+      c.ctx:SetJustifyH("LEFT"); c.ctx:SetWordWrap(false)
+      c.head = T.Text(c, SZ_ROW, "text", T.FONT_SEMI)
+      c.head:SetPoint("TOPLEFT", PAD, -(HEAD + 2)); c.head:SetJustifyH("LEFT"); c.head:SetWordWrap(false)
+      c.text = T.Text(c, SZ_ROW, "sub")
+      c.text:SetJustifyH("LEFT"); c.text:SetJustifyV("TOP"); c.text:SetWordWrap(true); c.text:SetSpacing(3)
+      local function arrow(x, str, d)
+        local b = CreateFrame("Button", nil, c)
+        b:SetFrameLevel(c:GetFrameLevel() + 5)
+        b:SetSize(20, 20); b:SetPoint("TOPRIGHT", x, -(HEAD - 2))
+        b.fs = T.Text(b, 14, "sub", T.FONT_SEMI); b.fs:SetPoint("CENTER", 0, 0); b.fs:SetText(str)
+        b:SetScript("OnEnter", function() colorize(b.fs, C.accent) end)
+        b:SetScript("OnLeave", function() colorize(b.fs, C.sub) end)
+        b:SetScript("OnClick", function() turn(c, d) end)
+        return b
+      end
+      c.nxt = arrow(-(PAD - 6), "\226\128\186", 1)
+      c.prev = arrow(-(PAD + 14), "\226\128\185", -1)
+      c.age = 0
+      -- the clock runs with the tile only: a hidden frame gets no OnUpdate
+      local tick = CreateFrame("Frame", nil, c)
+      tick:SetScript("OnUpdate", function(_, dt)
+        if arranging or c:IsMouseOver() then return end
+        c.age = c.age + (dt or 0)
+        if c.age >= STAY then turn(c, 1) end
+      end)
+      c.tick = tick
+    end,
+    -- a refresh of the page keeps the tip that is being read
+    refresh = function(c, w, hgt)
+      c.tw, c.th = w, hgt
+      if at == 0 then step(c, 1) else reasons(M.home and M.home.model) end
+      draw(c, w, hgt)
+    end })
+end
+
+-- ===== the QUICK SETTINGS tile ================================================
+-- the switches players flip most, right on the page; the name opens the setting
+do
+  local LIST = { "popSold", "popUndercut", "autoScan", "openWithAH", "ahBook", "ahChart", "sellDock", "vendorLine",
+                 "chartSpread", "chartNeutral", "craftLines", "quickScan", "scanBtn", "minimap", "ledger" }
+  M.HOME_SWITCHES = LIST
+  local ROW = 23
+  local function usable(o) return o and o.kind == "switch" and o.get and o.set and not (o.hidden and o.hidden()) end
+
+  local function rowOf(c, i)
+    local r = c.rows[i]
+    if r then return r end
+    r = CreateFrame("Button", nil, c)
+    r:SetFrameLevel(c:GetFrameLevel() + 4)
+    r:SetHeight(ROW - 1)
+    r.sw = M.SettingsSwitch(r, function(on)
+      local o = r.opt
+      if arranging or not o then r.sw:SetChecked(not on); return end
+      o.set(on)
+      if M.RefreshSettings then M.RefreshSettings() end
+      M.RefreshHome()
+    end)
+    r.sw:SetPoint("LEFT", 0, 0)
+    r.sw:SetFrameLevel(r:GetFrameLevel() + 1)
+    r.fs = T.Text(r, SZ_ROW, "text"); r.fs:SetPoint("LEFT", 42, 0); r.fs:SetPoint("RIGHT", -4, 0)
+    r.fs:SetJustifyH("LEFT"); r.fs:SetWordWrap(false)
+    r:SetScript("OnEnter", function(self)
+      if not self.opt then return end
+      colorize(self.fs, C.accent)
+      tipOpen(self, self.opt.title, C.accent)
+      if type(self.opt.desc) == "string" then tipLine(self.opt.desc, C.sub, true) end
+      tipLine("Click the name: this setting", C.muted)
+      GameTooltip:Show()
+    end)
+    r:SetScript("OnLeave", function(self) colorize(self.fs, C.text); tipClose() end)
+    r:SetScript("OnClick", function(self) if self.opt and not arranging then M.OpenSettings(self.opt.id) end end)
+    c.rows[i] = r
+    return r
+  end
+
+  core("settings", { title = "QUICK SETTINGS", colorKey = "sub", sizes = { 1, 2, 3 }, size = 1, order = 90,
+    tab = "Settings", go = "settings",
+    help = { "Quick settings", { "The switches players use most. They work right here; a wider or taller tile shows more of them.",
+                                 "Click a name: the setting with its explanation." } },
+    build = function(c) c.rows = {} end,
+    refresh = function(c, w, hgt)
+      local by, n = {}, 0
+      for _, o in ipairs(M.SETTINGS_OPTS or {}) do by[o.id] = o end
+      local cols = max(1, floor((w - 2 * PAD) / 260))
+      local colW = floor((w - 2 * PAD) / cols)
+      local cap = cols * max(1, floor((hgt - HEAD - 8) / ROW))
+      for _, id in ipairs(M.SettingsSwitch and LIST or {}) do
+        local o = by[id]
+        if n < cap and usable(o) then
+          n = n + 1
+          local r = rowOf(c, n)
+          r.opt = o
+          r.fs:SetText(o.title)
+          r.sw:SetChecked(o.get() == true)
+          place(r, PAD + ((n - 1) % cols) * colW, HEAD + 2 + floor((n - 1) / cols) * ROW, colW - 8, ROW - 1)
+          r:Show()
+        end
+      end
+      for i = n + 1, #c.rows do c.rows[i]:Hide(); c.rows[i].opt = nil end
+    end })
+end
 
 -- ===== refresh ================================================================
 local paintTiles   -- the unlocked page (below)

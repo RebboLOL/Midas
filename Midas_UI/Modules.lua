@@ -1451,7 +1451,8 @@ local function buildTile(h, d)
     sizes = t.sizes, size = t.size, tall = t.tall, on = false, safe = true, origin = name, jump = jump,
     help = { title, { "A tile of the module " .. name .. ".", d.tab and "Click the title: the module's tab." or nil } },
     build = function(c)
-      c.ctx:SetText(name)
+      -- a tile that carries the module's name already does not say it twice
+      c.ctx:SetText(title:lower() ~= name:lower() and name or "")
       c.ctx:SetWordWrap(false); c.ctx:SetJustifyH("LEFT")
       local body = CreateFrame("Frame", nil, c)
       body:SetPoint("TOPLEFT", c, "TOPLEFT", TILE_PAD, -TILE_HEAD)
