@@ -86,6 +86,10 @@ local A = {
   PACE_HOT = 98,    -- the most with an item in focus
   PACE_FIND = 70,   -- the finder leaves room for the snipes ...
   FIND_SHARE = 6,   -- ... but gets a question every so many seconds next to many of them
+  CHECK = 60,       -- the most units a price check asks for
+  BATCH = 10,       -- it reckons with so many cheap ones
+  KNOWN = 5,        -- seconds the offers above the limit are good for that
+  LEFT = 2.5,       -- seconds the rest named by a refused price stays on the button
   CALM = 0.5,       -- an armed button keeps the line free this much longer: the press comes now
   TROUBLE = 0.8,    -- seconds a price may still come after the game dropped a request
   GLANCE = 0.2,     -- the button's rest when it turns from watching to another item's BUY
@@ -634,6 +638,9 @@ local function leadRun()
     if A.armed(r) and (not best or A.ahead(r, best)) then best = r end
   end
   if best then return best end
+  -- with price checks the button stays with the item in focus
+  local f = db().probe == true and A.focused() or nil
+  if f then return f end
   -- an item just opened is shown, running or not; one the player stopped does
   -- not hide the snipes that still run
   if cand and not (cand.left and not runOf(cand.id)) then return runOf(cand.id) end
@@ -700,6 +707,7 @@ function A.missed(r)
   if focus and focus.r == r then focus.till = t - 1; focusRun(t) end
 end
 function A.fresh(r) r.misses, r.restAt = nil, nil end
+A.focused = focusRun
 
 -- take: a press or a purchase moves the focus to this item; a trigger alone
 -- leaves it with the item that has it
@@ -856,21 +864,38 @@ local function funds()
   return f
 end
 
+-- The guard: a typed buy limit at or above the item's normal price is a slip
+-- (4g for 4s) and buys nothing - no plan is made, so no button arms for it.
+-- Limits on Auto stay below the market and below Fair and need none.
+function A.guarded(r, rows)
+  if (r.buyMax or 0) <= 0 or r.auto or db().guard == false then return nil end
+  return L.BuyGuard(L.Levels(rows, r.commodity), r.buyMax, fairOf(r.id), A.MIN_UNITS)
+end
+-- a rest on the button (A.rest) has no list behind it: does it still fit what
+-- the player set, and the gold?
+function A.still(r)
+  local p, k = r.plan, r.known
+  local most = A.most(r.id)
+  return k ~= nil and p.limit == r.buyMax and not A.guarded(r, k.rows) and p.qty >= (A.least(r.id) or 1)
+    and (not most or p.qty <= most - (r.got or 0)) and p.total <= funds()
+end
+
 -- answer: called with the item's fresh list (in focus only its own tile is drawn)
 local function evaluate(r, answer)
-  if not r or not r.live or not r.rows then return end
+  if not r or not r.live then return end
+  if not r.rows then
+    if r.phase == "ready" and r.plan and r.plan.left and not A.still(r) then
+      r.phase, r.plan = "scan", nil
+      redraw()
+    end
+    return
+  end
   if r.phase ~= "scan" and r.phase ~= "ready" then return end
   local have, loc = bagStock(r.id)
   local kind = have > 0 and sellKind(r.id, loc) or nil
   local fair = fairOf(r.id)
-  -- The guard: a typed buy limit at or above the item's normal price is a slip
-  -- (4g for 4s) and buys nothing - no plan is made, so no button arms for it.
-  -- Limits on Auto stay below the market and below Fair and need none.
-  local buyMax, over = r.buyMax, nil
-  if buyMax > 0 and not r.auto and db().guard ~= false then
-    over = L.BuyGuard(L.Levels(r.rows, r.commodity), buyMax, fair, A.MIN_UNITS)
-    if over then buyMax = 0 end
-  end
+  local buyMax, over = r.buyMax, A.guarded(r, r.rows)
+  if over then buyMax = 0 end
   r.over = over
   if not over then
     r.overSaid = nil
@@ -895,6 +920,7 @@ local function evaluate(r, answer)
   end
   local was = r.plan and r.plan.kind or "wait"
   local units = was == "buy" and (r.plan.qty or 0) or 0
+  local rest = was == "buy" and r.plan.left and not r.plan.check   -- its miss was counted with the purchase before
   r.plan = plan
   r.phase = (plan.kind == "wait") and "scan" or "ready"
   r.have = have
@@ -905,7 +931,7 @@ local function evaluate(r, answer)
   if plan.kind ~= "wait" then r.missed = nil end   -- the next chance is here
   -- the offers went before the player pressed: others bought them (an empty
   -- answer proves nothing yet)
-  if answer and was == "buy" and plan.kind ~= "buy" and not r.bareAt then
+  if answer and was == "buy" and not rest and plan.kind ~= "buy" and not r.bareAt then
     A.note({ id = r.id, q = units, r = "gone", a = A.ms(r.hitAt) })
     A.missed(r)
   end
@@ -919,6 +945,7 @@ local function evaluate(r, answer)
     alert()
   end
   -- the price triggered, or more came at it: the line is this item's now
+  if plan.kind == "buy" and plan.commodity then r.cheap = plan.total / plan.qty end
   if plan.kind == "buy" and (was ~= "buy" or (plan.qty or 0) > units) then
     r.hitAt = now()
     focusOn(r)
@@ -950,14 +977,20 @@ function A.tried(r, how)
   local y = r.try
   r.try = nil
   if not y then return end
-  A.note({ id = r.id, q = y.q, r = how, a = y.a, w = y.w, b = A.ms(y.paidAt) })
+  -- a price check that found nothing is no attempt: they are counted, no more
+  if y.p == 1 and how == "fast" and not y.k then A.empty = (A.empty or 0) + 1; return end
+  -- s, g: what the button showed and what the game asked; k: units still within
+  -- the limit; l: the press was for such a rest; x, z: when the two calls left
+  A.note({ id = r.id, q = y.q, r = how, a = y.a, w = y.w, b = A.ms(y.paidAt),
+    s = y.s, g = y.g, k = y.k, l = y.l, p = y.p, x = y.x, z = y.z, e = A.empty })
+  A.empty = nil
 end
 function A.stats()
   local list = type(db().tries) == "table" and db().tries or {}
   local any = false
   for _, x in ipairs({ { "last hour", 3600 }, { "last 24 hours", 86400 }, { "last 7 days", 604800 } }) do
     local st = L.TryStats(list, time() - x[2])
-    if st.n + st.gone > 0 then
+    if st.n + st.gone + st.checks > 0 then
       any = true
       local function sec(v) return v and string.format("%.1f s", v / 1000) or "-" end
       say(string.format("%s: %d presses on BUY, %d bought (%d %%). Someone was faster %d, no answer %d, failed %d, not confirmed %d. %d offers were gone before a press.",
@@ -966,6 +999,9 @@ function A.stats()
       if st.n > 0 then
         say(string.format("  typical times: your press %s after BUY, the price %s later, the purchase %s after that; ping %s ms.",
           sec(st.ms_a), sec(st.ms_w), sec(st.ms_b), st.ms_n and tostring(st.ms_n) or "-"))
+      end
+      if st.checks > 0 then
+        say(string.format("  price checks: %d, cheap offers found %d times, %d purchases.", st.checks, st.found, st.got))
       end
     end
   end
@@ -981,20 +1017,28 @@ end
 local function rescan(r, why, through)
   if not r or not r.live then return end
   local bought = r.plan ~= nil and r.plan.kind == "buy"
+  -- a price check without a find is no missed purchase: no note, and the focus
+  -- runs out as it would have
+  local empty = bought and r.plan.probe and why == "fast"
+  -- the rest of an offer went as well: that is one miss, not two
+  -- (an empty price check was not counted, so its rest is)
+  local again = bought and r.plan.left and not r.plan.check and why == "fast"
   A.tried(r, through and "won" or why or "failed")
   r.trouble, r.again, r.sent = nil, nil, nil
   r.phase, r.phaseAt, r.plan, r.due = "scan", now(), nil, 0
-  r.missed = why and { at = now(), why = why } or nil
+  r.missed = why and not empty and { at = now(), why = why } or nil
   -- the tile keeps showing the last answer, greyed, until the next one is in;
   -- decisions never read it
   r.seenRows = r.rows or r.seenRows
   r.rows, r.rowsAt, r.pending = nil, nil, false
   r.bare, r.bareAt, r.asked = nil, nil, nil
   -- a purchase, made or missed: what comes next at this price is due first
-  if bought then
-    if through then A.fresh(r) elseif why ~= "lapsed" then A.missed(r) end
+  if bought and not empty then
+    if through then A.fresh(r) elseif why ~= "lapsed" and not again then A.missed(r) end
     focusOn(r, true)
   end
+  -- the next press is a price check: no search in front of it
+  if bought and A.checkQty(r) then A.hold = now() + A.CALM end
   redraw()
 end
 
@@ -1207,6 +1251,53 @@ function A.lateEnd(cur, won)
 end
 
 -- one press buys; the game may refuse that (A.denied) or the player not want it
+-- What a refused price left within the limit goes on the button at once, without
+-- a search in between. It is bought like anything else: by a press, and for no
+-- more than the button says.
+function A.rest(r, qty, total, from)
+  local t = now()
+  if not r.live or r.phase ~= "scan" then return end
+  r.plan = { kind = "buy", commodity = true, qty = qty, total = total, top = math.ceil(total / qty),
+    left = true, limit = r.buyMax, check = from.probe or from.check }
+  if not A.still(r) then r.plan = nil; return end
+  r.phase, r.missed = "ready", nil
+  r.armedAt, r.hitAt, r.rowsAt = t, t, t
+  focusOn(r)
+  redraw()
+end
+
+-- Price checks (Settings, off by default). While the item has the focus and
+-- nothing is armed, a press asks for the price of a batch right away instead of
+-- waiting for a search to show it: one message less until the purchase. nil: a
+-- press is a look at the market as usual.
+function A.checkQty(r)
+  local t, k = now(), r.known
+  if db().probe ~= true or not A.onePress() or not r.live or r.phase ~= "scan" or not r.commodity then return nil end
+  -- Min qty leaves small bait alone, and an average cannot tell bait from an offer
+  if A.least(r.id) then return nil end
+  if (r.buyMax or 0) <= 0 or not k or t - k.at > A.KNOWN or t < quietUntil then return nil end
+  if #runs > 1 and focusRun(t) ~= r then return nil end
+  -- the answer names no item: with an older question open it could not be told apart
+  if A.doubts()[1] or A.hung[1] or A.scans() then return nil end
+  local most = min(A.CHECK, floor(funds() / r.buyMax))
+  local cap = A.most(r.id)
+  if cap then most = min(most, cap - (r.got or 0)) end
+  if most < 1 or A.guarded(r, k.rows) then return nil end
+  return L.CheckQty(k.rows, r.buyMax, r.cheap, A.BATCH, most)
+end
+function A.check(r)
+  -- only what the button says, and never more units
+  local n = r.check and A.checkQty(r)
+  if not n then return false end
+  n = min(n, r.check)
+  r.plan = { kind = "buy", commodity = true, qty = n, total = n * r.buyMax, top = r.buyMax, probe = true }
+  r.try = { q = n, p = 1 }
+  r.phase, r.phaseAt = "quote", now()
+  r.one, r.sent, r.trouble = true, nil, nil
+  if not A.send("StartCommoditiesPurchase", r) then rescan(r) end
+  return true
+end
+
 function A.onePress() return not A.refused and db().confirm ~= true end
 
 -- Also while CONFIRM is offered: a second answer may be the one that counts.
@@ -1219,11 +1310,25 @@ function A.quoted(r, unit, total)
   if step == "late" then table.remove(A.asks, sure); return end
   -- it may have been another question's: then the own one is still open
   if asked and not sure then A.doubt(p.qty, true) end
-  if r.try and asked then r.try.w = A.ms(r.phaseAt) end
+  if r.try and asked then r.try.w, r.try.s, r.try.g = A.ms(r.phaseAt), p.total, total end
   if step == "over" or step == "short" then
     -- The market moved since the list. Nothing was agreed on, so there is nothing
     -- to cancel: that would only be one more message ahead of the next question.
+    local left, sum
+    if step == "over" and asked and sure and not p.left and p.commodity and type(total) == "number" and total > 0
+        and r.known and now() - r.known.at <= A.KNOWN then
+      if p.probe then
+        left = L.CheapLeft(r.known.rows, r.buyMax, p.qty, total, r.cheap or r.buyMax * 0.9)
+        sum = left and left * r.buyMax
+      else
+        left, sum = L.RestOf(r.known.rows, r.buyMax, p.qty, total)
+      end
+    end
+    -- the rest was gone as well: what is known of the offers is out of date
+    if p.left then r.known = nil end
+    if r.try then r.try.k = left end
     rescan(r, step == "over" and "fast" or "short")
+    if left then A.rest(r, left, sum, p) end
     return
   end
   p.quote = total
@@ -1261,6 +1366,10 @@ function A.line(what)
   if ph == "quote" or ph == "buying" then
     if what == "sent" and not own then      -- own: a search of the module is just going out
       r.sent, r.again = true, nil
+      if r.try then
+        local k = ph == "quote" and "x" or "z"
+        r.try[k] = r.try[k] or A.ms(r.phaseAt)
+      end
     elseif what == "dropped" and not r.sent and not A.calling then
       if ph == "quote" then
         r.trouble = r.trouble or now()
@@ -1309,6 +1418,7 @@ local function midasScans()
   local ok, st = pcall(MidasAPI.GetScanState)
   return ok and type(st) == "table" and st.active == true
 end
+A.scans = midasScans
 
 -- One clock for all snipes, one question per look at it. Speed comes first:
 --   * a purchase or a post under way has the line to itself,
@@ -1347,6 +1457,11 @@ tick = function()
       if r == fr or A.lurks(r, t) then wait = (r.asked or 0) > 1 and FOCUS_WAIT or A.RETRY end
       if t - r.sentAt > wait then r.pending = false end
     end
+    -- what a refused price left is a guess about right now
+    if ph == "ready" and r.plan and r.plan.left and t - (r.hitAt or 0) > A.LEFT then
+      r.phase, r.plan, ph = "scan", nil, "scan"
+      dirty = true
+    end
     -- an armed button rests on a fresh answer only
     if ph == "ready" and r.rowsAt and t - r.rowsAt > max(every, r.lap or 0) * 2 + 3 then
       r.phase, r.plan = "scan", nil
@@ -1357,8 +1472,16 @@ tick = function()
   fr = focusRun(t)            -- a purchase that timed out above has moved it
   -- the focus ran out: everything is drawn once, the others take their turns again
   if focusEnded then focusEnded = false; dirty = true end
+  -- the button says what a press does now
+  if lead and lead.live and (A.checkQty(lead) ~= nil) ~= (lead.check ~= nil) then dirty = true end
   if dirty then redraw() end
   if busy or t < quietUntil or not throttleReady() or midasScans() then return end
+  -- a press is about to come: no question of the module in its way, whichever
+  -- item has the focus
+  if t < (A.hold or 0) then return end
+  for _, r in ipairs(runs) do
+    if armedBuy(r) and r.hitAt and t - r.hitAt < A.CALM - 0.001 then return end
+  end
   if fr then
     -- asked again as soon as its answer is in; an armed button gets more room
     local gap = (fr.phase == "ready") and FOCUS_ARMED or FOCUS_GAP
@@ -1633,7 +1756,14 @@ function A.setLeast(id, n)
   e.least = n >= 2 and n or nil
   items[id] = (e.buy or e.sell or e.auto or e.lot or e.most or e.least) and e or nil
   local r = runOf(id)
-  if r then r.baitTill = nil; evaluate(r) end
+  if r then
+    r.baitTill = nil
+    if r.phase == "quote" or r.phase == "confirm" then
+      cancelQuote(r)
+      r.phase, r.plan, r.try = "scan", nil, nil
+    end
+    evaluate(r)
+  end
   redraw()
 end
 
@@ -1669,6 +1799,13 @@ end
 
 -- the settings of Auto changed: every item on Auto is weighed anew
 function A.again()
+  -- a rest or a price check goes by the limit of before: without a list there is no new one
+  for _, r in ipairs(runs) do
+    if r.auto and not r.rows then
+      r.known = nil
+      if r.phase == "ready" then evaluate(r) end
+    end
+  end
   for _, r in ipairs(runs) do
     if r.auto and (r.phase == "scan" or r.phase == "ready") then
       r.autoRef, r.autoAt = nil, nil
@@ -1875,7 +2012,7 @@ local function findTick()
   if t - (f.sentAt or 0) < FIND_GAP or t < quietUntil or not throttleReady() then return end
   local share = t - (f.sentAt or 0) >= A.FIND_SHARE and L.MayAsk(A.asked, t, A.PACE, A.PACE)
   if not share and not L.MayAsk(A.asked, t, A.PACE_FIND, A.FREE) then return end
-  if busyRun() or midasScans() or focusRun(t) then return end
+  if busyRun() or midasScans() or focusRun(t) or t < (A.hold or 0) then return end
   for _, r in ipairs(runs) do
     if r.pending or armedBuy(r) or (t >= r.due and not share) then return end
   end
@@ -2047,13 +2184,13 @@ local function act(r)
   local p, t = r.plan, now()
   if r.phase == "ready" and p and p.kind == "buy" then
     -- the plan is as old as its answer: gold and budget are asked again now
-    if (p.total or 0) > funds() then evaluate(r); return end
+    if (p.total or 0) > funds() or (p.left and not A.still(r)) then evaluate(r); return end
     focusOn(r, true)          -- the press names the item that counts now
-    r.try = { q = p.qty, a = A.ms(r.hitAt) }
+    r.try = { q = p.qty, a = A.ms(r.hitAt), l = p.left and 1 or nil, p = p.check and 2 or nil }
     if p.commodity then
       r.phase, r.phaseAt = "quote", t
       r.one, r.sent, r.trouble = A.onePress(), nil, nil
-      p.cap = db().drift == true and r.buyMax or nil
+      p.cap = db().drift == true and not p.left and r.buyMax or nil
       if not A.send("StartCommoditiesPurchase", r) then rescan(r) end
     else
       r.phase, r.phaseAt = "buying", t
@@ -2084,6 +2221,8 @@ local function act(r)
       ok = pcall(AH.PostItem, loc, dur, 1, nil, p.price)
     end
     if not ok then rescan(r) end
+  elseif r.phase == "scan" and not b and A.check(r) then
+    -- the price of a batch is asked for
   elseif r.phase == "scan" and not b then
     -- Nothing to buy or post: the press is a look at the market, now. The item
     -- shown is asked for at once - one question per press, never while an
@@ -3091,6 +3230,9 @@ local function face(r, id)
         over .. " % above Fair - " .. L.Money(p.total) .. " in all"
         .. (p.commodity and "\nup to " .. L.Money(p.top) .. " each" or "")
     end
+    if p.left then
+      return "buy", "BUY " .. p.qty, L.Money(p.total) .. " in all, " .. L.Money(p.top) .. " each on average"
+    end
     if p.commodity then
       return "buy", "BUY " .. p.qty, L.Money(p.total) .. " in all, up to " .. L.Money(p.top) .. " each"
     end
@@ -3111,6 +3253,10 @@ local function face(r, id)
   elseif ph == "ready" and p and p.kind == "sell" then
     local loss = A.loss(r, p.price)
     return "sell", "SELL " .. p.qty, L.Money(p.price) .. " each" .. (loss and (", a loss of " .. L.Money(loss)) or "")
+  end
+  local n = r == lead and r.phase == "scan" and r.check
+  if n then
+    return "wait", "CHECK " .. n, "buys if all average " .. L.Money(r.buyMax) .. " or less\n" .. limitsLine(r)
   end
   local small = waitLine(r)
   -- the guard holds a typed buy limit back: the big line says so
@@ -3209,6 +3355,7 @@ redraw = function(only)
   end
   lead, leadId = r, id
   A.leadIdle = r ~= nil and r.phase == "scan"
+  if r then r.check = A.checkQty(r) end
   if panel then drawDock() end
   if S.Page and S.Page.Paint then S.Page.Paint(only) end
   booksSoon(only)
@@ -3689,6 +3836,7 @@ local function gotRows(r, commodity, rows)
     r.lap = min(30, t - r.rowsAt)
   end
   r.commodity, r.rows, r.rowsAt, r.pending, r.asked = commodity, rows, t, false, nil
+  r.known = { rows = rows, at = t }
   r.seenRows = nil
   -- An empty answer is not an empty market yet: after a post or on a slow
   -- server the list can come back without rows, and SELL would then ask Fair
@@ -3960,12 +4108,24 @@ local ok, err, field = MidasAPI.RegisterModule({
         tags = { "price moved", "average", "faster", "missed", "success", "tolerance" },
         get = function() return db().drift == true end,
         set = function(v) db().drift = v and true or false end },
+      { id = "probe", kind = "switch", title = "Price checks after a hit", def = false,
+        desc = "On: for six seconds after an item triggered - with a single snipe all the time - the button shows CHECK instead of WATCHING. A press then asks for the price of a batch right away and buys it if all units together cost no more than Buy to on average; single units can cost more. That saves the search, so new cheap offers are bought about a second sooner. If only some are cheap, the button shows BUY with that number. Keep pressing, best with the mouse wheel. Off: a press while watching only looks at the market. Not together with Confirm before buying, and not for an item with a Min qty.",
+        tags = { "price check", "probe", "faster", "success", "wheel", "spam", "check" },
+        get = function() return db().probe == true end,
+        set = function(v) db().probe = v and true or false; redraw() end },
       { id = "guard", kind = "switch", title = "Buy limit guard", def = true,
         desc = "A typed buy limit at or above the item's normal price buys nothing: the button shows CHECK LIMIT instead of BUY until the limit is lowered. So a slip - 4g typed for 4s - cannot buy the whole market. The normal price is the market level, the price half of the units listed are at or below (with only a few units listed: the dearest of them); a limit up to the Fair price of Midas always counts. Limits set by Auto are not checked. Off: every typed limit counts as it stands.",
         tags = { "guard", "safety", "typo", "buy limit", "too high", "protect" },
         get = function() return db().guard ~= false end,
         set = function(v)
           db().guard = v and true or false
+          -- a price asked for under the old rule falls
+          for _, r in ipairs(runs) do
+            if v and (r.phase == "quote" or r.phase == "confirm") then
+              cancelQuote(r)
+              r.phase, r.plan, r.try = "scan", nil, nil
+            end
+          end
           reweigh()
           redraw()
         end },

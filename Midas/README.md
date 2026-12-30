@@ -603,7 +603,10 @@ by itself. One press buys a stack of goods, too: the module asks for the price o
 no higher than what the button showed. **Confirm before buying** (Settings > Live Snipe, off by default) brings the
 second press back; the button also asks for it when an item on Auto is clearly above Fair, or when it cannot tell
 which question a price belongs to. **Buy when the price moved** (off by default) also accepts a dearer answer, as
-long as the average stays within your buy limit. `/midas snipe stats` shows how many presses became a purchase, and
+long as the average stays within your buy limit. If the answer is dearer because someone took a part, the button
+turns to BUY with the number that is left. With **Price checks after a hit** (off by default) it shows **CHECK**
+while an item has the focus: a press asks for the price of a batch at once and buys it if it averages within your
+buy limit. `/midas snipe stats` shows how many presses became a purchase, and
 why the others did not. A snipe stops
 when you stop it or close the auction house; a search of your own only makes it wait a moment. A typed
 buy limit at or above the item's normal price buys nothing – the button shows **CHECK LIMIT** until you

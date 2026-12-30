@@ -137,6 +137,7 @@ local SHORT = {
   { "^cheapest other offer ", "low " },
   { "^no other offers now", "no other offers" },
   { "^no other offers in the list.*", "list empty, looking again" },
+  { "^buys if all average (.-) or less.*", "if %1 or less each" },
   { "^waiting for the auction house.*", "asking ..." },
   { "^asking the auction house again.*", "asking ..." },
   { "^waiting %- your own search goes first", "your search goes first" },
@@ -1372,7 +1373,7 @@ local function shapeDeck(dh, bw, sw)
 end
 
 -- what a press does now, and what else presses the button
-local function deckHint(mode, waiting)
+local function deckHint(mode, waiting, big)
   local core = S.core
   local key, by = core.key(), nil
   if key and #key > 12 then key = "Hotkey" end
@@ -1380,6 +1381,7 @@ local function deckHint(mode, waiting)
   if by then by = by .. ": one step on the button" end
   local what
   if waiting > 0 then what = deck.tall and "Click an item to put it on the button first" or "Click one to take it first"
+  elseif mode == "wait" and big and big:find("^CHECK %d") then what = deck.tall and "A press buys the batch if it is cheap enough" or "Press: buy if cheap enough"
   elseif mode == "wait" then what = deck.tall and "A press while watching looks at the market at once" or "Press: look again now" end
   if by and what and deck.tall then return by .. DOT .. what end
   return by or what or ""
@@ -1441,7 +1443,7 @@ local function paintDeck()
   deck.head:SetText("NEXT IN LINE" .. (#q > 0 and (DOT .. #q) or ""))
   deck.none:SetShown(#q == 0)
   deck.none:SetText(deck.tall and "Nothing waits. The button turns to the next item by itself." or "No other item is armed")
-  deck.hint:SetText(deckHint(mode, #q))
+  deck.hint:SetText(deckHint(mode, #q, big))
 end
 
 -- the size the terminals have: the tab, or the whole screen

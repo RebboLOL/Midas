@@ -171,6 +171,91 @@ end
 -- the price the answer to a commodity purchase may cost at most: what the list
 -- showed. cap (an option): the buy limit per unit - then a dearer answer counts
 -- as well, as long as the units cost no more than that on average.
+-- A refused price still tells something: the auction house fills a question with
+-- the cheapest units first, so what it asks for qty units shows how many of them
+-- are within the limit. price: what one of those costs, about; the rest comes
+-- from the offers above the limit as last seen. A price guessed too low only
+-- makes the number smaller. nil: none, or no telling.
+function L.CheapLeft(rows, limit, qty, total, price)
+  if not (rows and limit and limit > 0 and qty and qty > 1 and type(total) == "number" and price and price > 0) then return nil end
+  local c = min(price, limit)
+  local cost, dear = qty * c, 0
+  if total <= cost then return nil end
+  for _, r in ipairs(rows) do
+    local p, n = r.price, (r.qty or 0) - (r.own or 0)
+    if type(p) == "number" and p > limit and n > 0 then
+      local need = math.ceil((total - cost) / (p - c) - 0.000001)
+      if need <= n then
+        dear = dear + need
+        return dear < qty and qty - dear or nil
+      end
+      dear, cost = dear + n, cost + n * (p - c)
+      if dear >= qty then return nil end
+    end
+  end
+  return nil
+end
+
+-- What is left of the offers seen last, when qty units now cost total: others
+-- took the cheapest units first, so the list is cut from the front until the rest
+-- costs that much. Back come the units still within the limit, what they cost by
+-- the list, and the dearest of them. nil: none, or the list does not tell.
+function L.RestOf(rows, limit, qty, total)
+  if not (rows and limit and limit > 0 and qty and qty >= 1 and type(total) == "number") then return nil end
+  local list, all, cheap = {}, 0, 0
+  for _, r in ipairs(rows) do
+    local p, n = r.price, (r.qty or 0) - (r.own or 0)
+    if type(p) == "number" and p > 0 and n > 0 then
+      list[#list + 1] = { price = p, qty = n }
+      all = all + n
+      if p <= limit then cheap = cheap + n end
+    end
+  end
+  table.sort(list, function(a, b) return a.price < b.price end)
+  local function cost(skip, want)
+    local sum, top = 0, nil
+    for _, l in ipairs(list) do
+      local n = l.qty
+      local cut = min(skip, n)
+      skip, n = skip - cut, n - cut
+      n = min(n, want)
+      if n > 0 then sum, want, top = sum + n * l.price, want - n, l.price end
+      if want <= 0 then break end
+    end
+    return sum, top
+  end
+  local lo, hi = 0, min(all - qty, cheap - 1)
+  if hi < lo or cost(hi, qty) < total then return nil end
+  while lo < hi do
+    local mid = floor((lo + hi) / 2)
+    if cost(mid, qty) >= total then hi = mid else lo = mid + 1 end
+  end
+  local left = min(qty, cheap - lo)
+  local sum, top = cost(lo, left)
+  return left, sum, top
+end
+
+-- How many units a price check asks for before anything cheap was seen: as many
+-- as still average within the limit when a small batch (batch units at about
+-- price) is there and the rest comes from the offers above the limit.
+function L.CheckQty(rows, limit, price, batch, most)
+  if not (rows and limit and limit > 0 and most and most >= 1) then return nil end
+  local n = batch
+  local spare = batch * (limit - min(price or limit, limit))
+  local others = 0
+  for _, r in ipairs(rows) do
+    local p, q = r.price, (r.qty or 0) - (r.own or 0)
+    if type(p) == "number" and p > limit and q > 0 then
+      others = others + q
+      local take = min(q, floor(spare / (p - limit)))
+      n, spare = n + take, spare - take * (p - limit)
+      if take < q then break end
+    end
+  end
+  if others <= 0 then return nil end
+  return min(n, most)
+end
+
 function L.QuoteOk(plan, total, cap)
   if type(plan) ~= "table" or type(total) ~= "number" or total <= 0 then return false end
   if total <= plan.total then return true end
@@ -233,10 +318,18 @@ end
 -- a = press after the button armed, w = the price came, b = the purchase was
 -- answered, n = ping } - all in ms. "gone": the offers went before any press.
 function L.TryStats(list, from)
-  local out = { n = 0, won = 0, gone = 0, fast = 0, silent = 0, failed = 0, lapsed = 0, short = 0 }
+  local out = { n = 0, won = 0, gone = 0, fast = 0, silent = 0, failed = 0, lapsed = 0, short = 0,
+    checks = 0, found = 0, got = 0 }
   local ms = { a = {}, w = {}, b = {}, n = {} }
   for _, e in ipairs(list) do
-    if (e.t or 0) >= from and out[e.r] then
+    -- the price checks that came back empty stand with the next attempt
+    if (e.t or 0) >= from then out.checks = out.checks + (tonumber(e.e) or 0) end
+    if (e.t or 0) >= from and out[e.r] and e.p then
+      -- a price check, or the press on what it found
+      if e.p == 1 then out.checks = out.checks + 1 end
+      if e.k or e.r == "won" or e.r == "failed" then out.found = out.found + (e.p == 1 and 1 or 0) end
+      if e.r == "won" then out.got = out.got + 1 end
+    elseif (e.t or 0) >= from and out[e.r] then
       out[e.r] = out[e.r] + 1
       if e.r ~= "gone" then
         out.n = out.n + 1
