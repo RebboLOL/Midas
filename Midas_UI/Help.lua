@@ -1,8 +1,10 @@
--- Midas – Help tab. Ten topics on the left, each a few short articles in
--- cards: how the prices are made (with the two example charts), what every tab
--- and item page is for, where the data comes from, every slash command (a
--- click puts it into the chat box), answers to common problems, a glossary of
--- every figure and the community. The search box finds an article by its
+-- Midas – Help tab. Twelve topics on the left, each a few short articles in
+-- cards: how the prices are made, how to read the bars of Charts > Spread, what
+-- every tab and item page is for, where the data comes from, every slash command
+-- (a click puts it into the chat box), the questions people ask, answers to
+-- common problems, a glossary of every figure and the community. Many articles
+-- carry a picture (demo = "<key>"; Charts.lua M.RenderHelp...), drawn from your
+-- own items where there are enough of them. The search box finds an article by its
 -- title, its text, its slash command and the words people use for it, says why
 -- it matched and lists the matching Settings options as well. Links open a
 -- tab, a Settings option or another article; the Back pill returns here.
@@ -21,6 +23,10 @@ local PAD, RPAD = 12, 9           -- row padding: sides, top / bottom
 local LPAD = 6                    -- top / bottom of the one-line rows (terms, commands)
 local SB_W = 18                   -- the scroll bar sits right of the cards
 local DEMO_MAXW, DEMO_H = 720, 150   -- the example charts under their text (taller with the text size)
+-- the ones that need another height; the offer book gives its picture as many rows as it has prices
+local function bookTall() return M.HelpSpreadHeight and M.HelpSpreadHeight() or 176 end
+local DEMO_TALL = { spread = bookTall, book = bookTall, month = 230, fair = 176, odds = 176, legend = 214, heat = 206,
+  signal = 134, speed = 134, rating = 134 }
 
 local function hx(c) return string.format("|cff%02x%02x%02x", c[1] * 255, c[2] * 255, c[3] * 255) end
 local HI, WHT = "|cffffe2a3", hx(C.text)
@@ -37,6 +43,7 @@ local function txt(v)
   end
   return v or ""
 end
+local function pct(v) return string.format("%.0f", v * 100) end
 local function plain(s) return (s or ""):gsub("|c%x%x%x%x%x%x%x%x", ""):gsub("|r", "") end
 
 -- ===== where a link goes ======================================================
@@ -78,12 +85,14 @@ M.HelpToChat = toChat
 local TOPICS = {
   { id = "start",     name = "Start here",       blurb = "Midas in six steps, the tour and the release notes." },
   { id = "prices",    name = "Prices & signals", blurb = "How your scans become Current, Fair and a BUY or SELL signal, and what the lines on a chart mean." },
+  { id = "spread",    name = "Spread bars",      blurb = "What the bars behind the price line say about the offers: one bar taken apart, the shapes to look for, and a whole month of them." },
   { id = "selling",   name = "Selling",          blurb = "Will it sell, and how fast? Sell odds, sell speed, your own record and the helpers at the auction house." },
   { id = "tabs",      name = "The tabs",         blurb = "What each tab of the window is for. The links open it; the Back pill in the window header returns here." },
   { id = "items",     name = "Item pages",       blurb = "Every item links to every page Midas has for it, and the item tooltip carries the key numbers." },
   { id = "data",      name = "Scans & data",     blurb = "Where the prices come from: your own scans, other addons, your guild and midasmarket.app." },
   { id = "cmds",      name = "Commands & keys",  blurb = "Every slash command and click shortcut. Click a command to put it into your chat box, then press Enter. /mid works as a short form of /midas." },
-  { id = "fix",       name = "Troubleshooting",  blurb = "Answers to the questions people ask most." },
+  { id = "faq",       name = "Questions",        blurb = "What people ask most on Discord, Reddit and CurseForge." },
+  { id = "fix",       name = "Troubleshooting",  blurb = "Something does not work or looks wrong: what to check first." },
   { id = "gloss",     name = "Glossary",         blurb = "Every figure in the window in one line." },
   { id = "community", name = "Community",        blurb = "Questions, bug reports and ideas: the Midas Discord." },
 }
@@ -127,11 +136,75 @@ local function fairText()
   end
   return t .. " How strongly recent days count is the half-life in Settings > Fair price, now " .. hl .. " days."
 end
+-- the captions and the numbers of the pictures drawn from your own items
+local function marksCap(kind, own, example)
+  return function()
+    local m = M.HelpMarks and M.HelpMarks(kind)
+    return (m and m.own) and ("YOUR ITEMS \194\183 " .. own) or ("EXAMPLE \194\183 " .. example)
+  end
+end
+local function signalText()
+  local t = "vs Fair is Current against Fair. From 15% under Fair it turns green and the signal reads BUY, from 15% over it red and SELL; in between it stays grey and NEUTRAL \226\128\148 the same rule in every table, chart and tooltip."
+  local m = M.HelpMarks and M.HelpMarks("signal")
+  local a, z = m and m[1], m and m[#m]
+  if not a then return t end
+  return t .. " In the picture " .. WHT .. a.name .. "|r stands at " .. WHT .. a.txt .. "|r and " .. WHT .. z.name .. "|r at " .. WHT .. z.txt .. "|r."
+end
+local function bookText()
+  local t = "While you browse or sell, the supply ladder of the picked item docks to the AH window. Buyers take the cheapest units first, so what counts is how many stand before yours. "
+  if M.HelpBookExample then
+    local e, asks = M.HelpBookExample()
+    local a = asks[1]
+    if a then
+      t = t .. "In the picture " .. WHT .. a.n .. "|r of " .. WHT .. e.units .. "|r units are cheaper than an auction at " .. (a.fair and "Fair, " or "")
+        .. WHT .. M.MoneyPlain(a.ask) .. "|r. "
+    end
+  end
+  return t .. "On WoW Forever the ladder follows the list the auction house shows (" .. LQ .. "live" .. RQ .. " in its header); until you open one, it shows your last full scan. Its title opens the full chart."
+end
+local function worthText()
+  local rows, chance = {}, 0.765
+  if M.HelpWorthRows then rows, chance = M.HelpWorthRows() end
+  local g = rows[3] and M.MoneyPlain(rows[3][2] * 10000) or "12g 24s"
+  return "Items count at Fair, or at what a vendor pays when there is no price. An active auction counts at its ask times the chance it sells: a trade good listed for 16g with a Fair of 10g adds "
+    .. WHT .. g .. "|r (" .. string.format("%.0f%%", chance * 100) .. "). Slow and expensive gear counts far less of its ask, but no auction counts less than the same item in your bags. "
+    .. "A sold auction counts at its price after the 5% cut until you take the mail. Goods a vendor also sells below Fair count at what a vendor pays you, until you have sold the item three times yourself."
+end
 -- the percentages are the ones the odds chart draws (Charts.lua M.RenderHelpOdds)
 local ODDS_TEXT = "Every auction ends SOLD or EXPIRED; Midas logs both, with how far above the market floor you asked. "
   .. "Hundreds of outcomes draw the curve below \226\128\148 its x-axis is YOUR ASKING PRICE, not time. For an item whose floor "
   .. "is 10g: ask 10g and about 7 in 10 auctions sell, ask Fair (11g) and half of them, ask 13g (+30%) and only about 1 in 6. "
   .. "\226\128\156~11% odds at this price\226\128\157 next to the signal in the Charts tab simply reads that curve at today's price."
+
+-- Spread bars: the text names the numbers of the bar in the picture
+-- (Charts.lua M.HelpSpreadExample), your own scan as soon as there is one
+local function barText()
+  local e = M.HelpSpreadExample and M.HelpSpreadExample()
+  if not e then return "One bar stands for one full scan: how the units on offer spread over the prices." end
+  local function g(v) return WHT .. M.MoneyPlain(v) .. "|r" end
+  local from = e.id and ("The picture shows " .. WHT .. e.name .. "|r from your full scan of " .. M.DayLabelW(M.DayOf(e.ts)) .. ", " .. M.Clock(e.ts) .. ". ")
+    or "The picture shows an example, until a full scan of yours has an item on your watchlist that shows all parts clearly. "
+  local t = "One bar stands for one full scan. It lines up every unit on offer from cheap to dear and marks the prices on the way. "
+    .. from .. "Of " .. WHT .. e.units .. "|r units, the cheapest quarter costs " .. g(e.low) .. " to " .. g(e.q[1])
+    .. ": the thin stem, which starts at the price line. The middle half reaches up to " .. g(e.q[3])
+    .. ": the thick bar. The notch at " .. g(e.q[2]) .. " is the halfway mark. The dimmer stem runs on to " .. g(e.q[4])
+    .. ", and the dearest 5% are left out, so one absurd auction cannot stretch the bar."
+  if e.fair then t = t .. " In the bar gold is below Fair (" .. g(e.fair) .. ") and violet above it; the offer book shows prices below Fair in green." end
+  return t
+end
+local function spreadCap()
+  local e = M.HelpSpreadExample and M.HelpSpreadExample()
+  if e and e.id then return "YOUR SCAN \194\183 " .. e.name .. " \194\183 " .. M.DayLabelW(M.DayOf(e.ts)) .. ", " .. M.Clock(e.ts) end
+  return "EXAMPLE \194\183 the offer book of one scan and the bar made of it"
+end
+local function spreadDaysText()
+  local days = M.db and type(M.db.spread) == "table" and M.RealmKey and M.db.spread[M.RealmKey()]
+  local n = 0
+  for _ in pairs(type(days) == "table" and days or {}) do n = n + 1 end
+  return "Tick Spread above the big chart. Every full scan records the bars of all items, the last scan of a day counts, and 90 days are kept. "
+    .. "One full scan a day is enough for a chart like the month above. Recorded here so far: " .. WHT .. n .. (n == 1 and " day" or " days") .. "|r. "
+    .. "A day without a full scan of your own shows the price line only, and so does gear with a random suffix. Price scans, quick scans and the neutral auction house record no bars."
+end
 
 local E = {
   -- Start here ----------------------------------------------------------------
@@ -171,8 +244,8 @@ local E = {
   { id = "suffix", t = "prices", sec = "The two prices", title = "Gear with a random suffix",
     body = "A full scan stores a price for every variant of a weapon or armor piece, such as \"of the Eagle\". The game loads these items after the scan: keep the auction house open until the chat says that the suffix prices are stored. Midas keeps the last price of each variant and collects a daily history for those on your watchlist or with a price alert. \"(any suffix)\" behind a name or price means the cheapest auction of all variants.",
     tags = { "suffix", "of the eagle", "of the whale", "of agility", "random enchantment", "any suffix", "variant", "green items", "gear price", "wrong price" } },
-  { id = "signal", t = "prices", sec = "The two prices", title = "vs Fair and the BUY / SELL signal",
-    body = "vs Fair is Current against Fair. From 15% under Fair it turns green and the signal reads BUY, from 15% over it red and SELL; in between it stays grey and NEUTRAL \226\128\148 the same rule in every table, chart and tooltip.",
+  { id = "signal", t = "prices", sec = "The two prices", demo = "signal", title = "vs Fair and the BUY / SELL signal",
+    body = signalText,
     tags = { "buy", "sell", "neutral", "signal", "vs fair", "green", "red", "grey", "cheap", "expensive", "15%" } },
   { id = "notlisted", t = "prices", sec = "The two prices", title = "NOT LISTED",
     body = "The newest scan found no auction of the item. The signal says so and names the day it was last seen; the chart keeps its history.",
@@ -180,10 +253,10 @@ local E = {
   { id = "oversupply", t = "prices", sec = "The two prices", title = "Fair \194\183 oversupplied",
     body = "Even at the trimmed market level one auction is unlikely to sell: more is listed than buyers take. Fair stays at the market level instead of chasing the price down \226\128\148 post fewer, not cheaper.",
     tags = { "oversupplied", "too many", "flooded", "saturated", "low odds" } },
-  { id = "lines", t = "prices", sec = "On the chart", title = "Lines and dots",
-    body = "Gold: the daily cheapest price, with a faint glow under it; a dashed gap is a day without a scan. Purple: Fair. Blue: Floor MA. Dots: your own buys and sells, with a rose ring when made at a neutral auction house; a small rose dot at the edge of the Charts tab is a neutral trade off the scale, hover it for the price. Mint: Crafted, what the item cost to make (Crafting, beta). Rose: your scans at a neutral auction house (Settings > Charts). Faint grey lines with the values at the left edge mark round prices, if you switch them on (Settings > Charts). Spread, above the chart, puts box plots behind the line, one per day, week or month: the thin stem runs from the lowest to the highest price, the box holds the middle half and the line in it is the median; with fewer than five prices only the stem is drawn. Crafted, Fair, My trades and Floor MA switch on and off at the top right of the window.",
-    go = { { "Price spread", openSetting("chartSpread") }, { "Neutral AH line", openSetting("chartNeutral") }, { "Price axis labels", openSetting("chartValueTicks") }, { "Line style", openSetting("lineStyle") } },
-    tags = { "legend", "colors", "spread", "box plot", "median", "range", "purple line", "blue line", "mint line", "rose line", "dots", "dashed", "glow", "chart lines", "price labels", "axis labels", "grid lines" } },
+  { id = "lines", t = "prices", sec = "On the chart", demo = "legend", title = "Lines and dots",
+    body = "Every line and dot of the big chart, named in the picture; hover a day for its numbers. A dashed gap is a day without a scan. A rose ring marks a trade at a neutral auction house, a small rose dot at the edge of the chart one that is off the scale, and a rose line your scans there (Settings > Charts). Spread, above the chart, puts one bar per day behind the line: how the units on offer spread over the prices. Crafted, Fair, My trades and Floor MA switch on and off at the top right of the window; round prices at the left edge come with Settings > Charts.",
+    go = { { "Read the spread bars", "@sp_bar" }, { "Neutral AH line", openSetting("chartNeutral") }, { "Price axis labels", openSetting("chartValueTicks") }, { "Line style", openSetting("lineStyle") } },
+    tags = { "legend", "colors", "spread", "box plot", "quantity", "distribution", "median", "range", "purple line", "blue line", "mint line", "rose line", "dots", "dashed", "glow", "chart lines", "price labels", "axis labels", "grid lines" } },
   { id = "floorma", t = "prices", sec = "On the chart", title = "Floor MA \226\128\148 the blue line",
     body = "The moving average of the daily cheapest prices over 20 days \226\128\148 a third of the history while it is shorter than 60 days, at least 4. It runs over the whole history, so the line stays the same in every timeframe.",
     tags = { "moving average", "ma", "average", "trend", "blue line", "floor" } },
@@ -198,12 +271,43 @@ local E = {
     body = "margin x liquidity x confidence. Margin is the spread between the 25th and the 75th percentile of the daily prices, capped at 150%; liquidity is the average quantity listed / 20, capped at 1; confidence grows with the days of data and is full at 10. An item is rated after 4 days of scans with about 5 or more listed on average.",
     tags = { "score", "ranking", "opportunity", "flip", "best items", "top picks", "margin" } },
 
+  -- Spread bars ---------------------------------------------------------------
+  { id = "sp_bar", t = "spread", sec = "One bar", demo = "spread", title = "How to read a bar",
+    body = barText, go = { { "Charts tab", openTab("Charts") }, { "How Fair is made", "@fair" } },
+    tags = { "spread", "spread bars", "price spread", "box plot", "candles", "candlestick", "distribution", "quantity", "median", "percentile", "notch", "stem", "violet bar", "gold bar" } },
+  { id = "sp_short", t = "spread", sec = "What the shape tells you", kind = "term", title = "Short thick bar",
+    body = "Sellers agree: half of the units ask nearly the same price. An offer well above the bar has a lot of stock in front of it.", tags = { "spread bars", "narrow" } },
+  { id = "sp_tall", t = "spread", sec = "What the shape tells you", kind = "term", title = "Tall thick bar",
+    body = "Sellers disagree: the units spread over a wide range of prices. The lowest price alone says little about this market.", tags = { "spread bars", "wide" } },
+  { id = "sp_low", t = "spread", sec = "What the shape tells you", kind = "term", title = "Bar close to the line",
+    body = "Plenty of stock near the lowest price. Buying the cheapest units hardly moves the price, and a new auction competes with all of it.", tags = { "spread bars", "wall", "flooded" } },
+  { id = "sp_stem", t = "spread", sec = "What the shape tells you", kind = "term", title = "Long stem below the bar",
+    body = "The cheap end is thinly stocked. Once those few units are sold, the lowest price can jump up to the bar.", tags = { "spread bars", "thin", "buyout" } },
+  { id = "sp_notch", t = "spread", sec = "What the shape tells you", kind = "term", title = "Notch low in the bar",
+    body = "Within the middle half the units crowd at the cheaper end; a notch near the top means they crowd at the dearer end.", tags = { "spread bars", "median", "50%" } },
+  { id = "sp_color", t = "spread", sec = "What the shape tells you", kind = "term", title = "Gold and violet",
+    body = "Gold units ask less than Fair of that day, violet ones more. Fair is built from each day's lowest price, so a mostly violet bar is normal; a mostly gold one means that much of the supply is cheap.", tags = { "spread bars", "colors", "purple" } },
+  { id = "sp_month", t = "spread", sec = "A month of bars", demo = "month", title = "What a full month shows",
+    body = "The price line follows the cheapest unit. The bars show what stands behind it, and side by side they show a change coming. "
+      .. HI .. "1|r Calm: short bars that hardly move, stock and price in balance. "
+      .. HI .. "2|r Flooded: more units come in, the bars sink with the line and stay close to it. The low price rests on a lot of stock. "
+      .. HI .. "3|r Thin floor: the line still looks cheap, but the bars have climbed away from it. Only a few cheap units are left. "
+      .. HI .. "4|r The line follows: they are sold, and the lowest price moves up to where the bars already were. "
+      .. "Real markets are less tidy, and a thin floor can also fill up again. Hover a day for its numbers.",
+    go = { { "Timeframes", "@ranges" } }, tags = { "spread bars", "month", "1m", "trend", "price jump", "supply", "history" } },
+  { id = "sp_limits", t = "spread", sec = "Good to know", title = "Offers, not sales",
+    body = "The bars show what sellers ask, not what buyers pay. Whether an auction will sell at a price is the job of the sell odds.",
+    go = { { "Sell odds", "@odds" } }, tags = { "spread bars", "demand", "sold" } },
+  { id = "sp_record", t = "spread", sec = "Good to know", title = "Switch it on and fill it up",
+    body = spreadDaysText, go = { { "Price spread setting", openSetting("chartSpread") }, { "Auto-scan setting", openSetting("autoScan") } },
+    tags = { "spread bars", "no bars", "missing bars", "90 days", "record", "enable spread", "full scan" } },
+
   -- Selling -------------------------------------------------------------------
   { id = "odds", t = "selling", sec = "Will it sell?", demo = "odds", title = "Sell odds \226\128\148 will ONE auction sell?",
     body = ODDS_TEXT, go = { { "Fair", "@fair" }, { "Sell speed", "@speed" } },
     tags = { "sell odds", "odds", "chance", "probability", "sell chance", "will it sell", "percent", "curve" } },
-  { id = "speed", t = "selling", sec = "Will it sell?", title = "Sell speed and liquidity",
-    body = "Fast, Steady, Slow or Illiquid comes from the quantity the market lists on average: 300 or more, 100 or more, 20 or more, fewer. For items you trade, ~N/day adds your own sales per day. Most auctions that come back were not too dear \226\128\148 too many were posted: list no more than the market takes in a day.",
+  { id = "speed", t = "selling", sec = "Will it sell?", demo = "speed", title = "Sell speed and liquidity",
+    body = "Fast, Steady, Slow or Illiquid comes from the quantity the market lists on average: 300 or more, 100 or more, 20 or more, fewer. For items you trade, ~N/day adds how many you sold per day over the last 14 days. Most auctions that come back were not too dear \226\128\148 too many were posted: list no more than the market takes in a day.",
     tags = { "liquidity", "sell speed", "fast", "steady", "slow", "illiquid", "per day", "volume", "demand" } },
   { id = "quick", t = "selling", sec = "Will it sell?", title = "Quick-sell",
     body = "2% under the lower of Current and Fair: sells faster than at Fair, at the cost of some margin. For when you want gold now.",
@@ -211,11 +315,11 @@ local E = {
   { id = "sellthrough", t = "selling", sec = "Your own record", title = "Sell-through",
     body = "sold / (sold + returned) of your own auctions over the last 60 days, read from your AH mail. It is the measured share of what you posted that actually sold.",
     tags = { "sell-through", "sell through", "success rate", "sold", "returned", "expired" } },
-  { id = "rating", t = "selling", sec = "Your own record", title = "Sell rating",
+  { id = "rating", t = "selling", sec = "Your own record", demo = "rating", title = "Sell rating",
     body = "After at least 3 finished auctions in 60 days an item is rated: Underpriced (85% or more sold \226\128\148 you could ask more), Well priced, or Overpriced (under 34% sold \226\128\148 listed too high).",
     tags = { "rating", "underpriced", "well priced", "overpriced", "sellability" } },
-  { id = "ahbook", t = "selling", sec = "At the auction house", title = "Offer book at the AH",
-    body = "While you browse or sell, the supply ladder of the picked item docks to the AH window. On WoW Forever it follows the list the auction house shows (" .. LQ .. "live" .. RQ .. " in its header); until you open one, it shows your last full scan. Its title opens the full chart.",
+  { id = "ahbook", t = "selling", sec = "At the auction house", demo = "book", title = "Offer book at the AH",
+    body = bookText,
     go = { { "Offer book setting", openSetting("ahBook") } }, tags = { "dock", "ladder", "depth", "supply", "listings", "auction window" } },
   { id = "ahchart", t = "selling", sec = "At the auction house", title = "Price chart at the AH",
     body = "Next to the offer book the picked item's price chart docks to the AH window, drawn like the big chart on a timeframe of its own (1W until you pick another; the big charts keep theirs). Its title opens the full chart. The Chart and Book buttons in the two headers switch either dock on or off for good; the X hides one until your next visit. Both docks open with the item they showed last, unless you switch that off. They never cover a game window that is open right of the auction house, such as your professions or your character: they make way and come back when it closes.",
@@ -239,20 +343,20 @@ local E = {
     body = "The command center: net worth and why it moved, your trading week, the watchlist map and the next moves \226\128\148 alerts that fired, listings a newer scan undercuts, sell and buy ideas. Hover a card title for how it is made; Dashboard || Classic switches to the earlier layout.",
     go = { { "Open Start", openTab("Start") } }, tags = { "dashboard", "home", "overview", "classic", "next moves", "watchlist map" } },
   { id = "tab_watch", t = "tabs", sec = "The window", title = "Watchlist",
-    body = "Your account-wide shortlist as a ranked table. Type in the search box to find and add items, right-click a row for the item menu (it removes the item too), hover for the preview chart, click for the full chart. " .. LQ .. "Neutral AH" .. RQ .. " above the table shows the prices of your scans at a neutral auction house beside your own. " .. LQ .. "+ group" .. RQ .. " adds a section; drag a row onto a group. Drag a group chip or header onto another group to reorder; right-click it to rename, move, sort A\226\128\147Z or delete.",
+    body = "Your account-wide shortlist as a ranked table. Type in the search box to find and add items, right-click a row for the item menu (it removes the item too), hover for the preview chart, click for the full chart. " .. LQ .. "Neutral AH" .. RQ .. " above the table shows the prices of your scans at a neutral auction house beside your own; click its " .. LQ .. "vs yours" .. RQ .. " header to sort by the gap between them. " .. LQ .. "+ group" .. RQ .. " adds a section; drag a row onto a group. Drag a group chip or header onto another group to reorder; right-click it to rename, move, sort A\226\128\147Z or delete.",
     go = { { "Open Watchlist", openTab("Watchlist") } }, tags = { "watch", "add item", "remove item", "groups", "favorites", "neutral", "booty bay", "gadgetzan", "everlook", "reorder groups", "sort groups", "delete group" } },
   { id = "tab_nw", t = "tabs", sec = "The window", title = "Net Worth",
-    body = "Gold, items and active auctions of all your characters on this realm and faction, one snapshot a day. Hover any value for what is behind it; " .. LQ .. "all items" .. RQ .. " lists what every character holds, by character, bags, bank or mail; " .. LQ .. "what moved?" .. RQ .. " splits a change into market, quantity and gold, item by item.",
-    go = { { "Open Net Worth", openTab("Net Worth") } }, tags = { "wealth", "gold", "total", "assets", "characters", "alts", "what moved", "all items", "bank", "bags", "mail", "inventory", "holdings", "who has" } },
+    body = "Gold, items and active auctions of all your characters on this realm and faction, one snapshot a day. Hover any value for what is behind it; a click on a day in the chart opens it. " .. LQ .. "all items" .. RQ .. " lists what every character holds, by character, bags, bank or mail; " .. LQ .. "what moved?" .. RQ .. " splits a change into market, quantity and gold, item by item.",
+    go = { { "Open Net Worth", openTab("Net Worth") }, { "How things count", "@q_nwcount" } }, tags = { "wealth", "gold", "total", "assets", "characters", "alts", "what moved", "all items", "bank", "bags", "mail", "inventory", "holdings", "who has" } },
   { id = "tab_trades", t = "tabs", sec = "The window", title = "Trades",
     body = "Your realized trading from the AH mail, vendor buys and the trade window. History lists every sale, return and purchase; By Item adds sell-through, margin and a rating per item \226\128\148 click a row for its transactions. Margin compares a sale with what exactly those units cost you, for crafted items the materials you bought: hover a sale to see the purchases behind it, the oldest units first. ~ marks a partly estimated cost. AH names the auction house of each trade (Faction or Neutral), AH Fee what it kept: the cut of a sale, or the deposit lost with an auction that came back.",
     go = { { "Open Trades", openTab("Trades") } }, tags = { "history", "profit", "sales", "by item", "p/l", "fees", "deposit", "neutral", "returned", "margin", "materials", "mats", "crafted", "cost", "lots" } },
   { id = "tab_ledger", t = "tabs", sec = "The window", title = "Ledger", badge = "BETA", needs = "Ledger",
-    body = "Every gold and item flow since install as one diagram: where your wealth came from, what turned into gold and where it went. Hover a band for its amount, click it to list its items.",
+    body = "Every gold and item flow since install as one diagram: where your wealth came from, what turned into gold and where it went. Hover a band for its amount, click it to list its items. The timeframe at the top right sets the period, for the big charts too.",
     go = { { "Open Ledger", openTab("Ledger") }, { "Recording switch", openSetting("ledger") } },
     tags = { "sankey", "gold flow", "income", "spending", "repairs", "where did my gold go" } },
   { id = "tab_charts", t = "tabs", sec = "The window", title = "Charts",
-    body = "The full price history of one item with Fair, Floor MA, your trades and alerts. Offer book, split view and the heat map (beta) sit next to the chart; the chips next to the name open the item's other pages.",
+    body = "The full price history of one item with Fair, Floor MA, your trades and alerts. Offer book, split view and the heat map (beta) sit next to the chart, ticks at the top right of the window show or hide its lines; the chips next to the name open the item's other pages.",
     go = { { "Open Charts", openTab("Charts") } }, tags = { "chart", "graph", "price history", "split", "item search" } },
   { id = "tab_craft", t = "tabs", sec = "The window", title = "Crafting", badge = "BETA", needs = "Crafting",
     body = "Every recipe as a tree, priced now and at Fair, with make or buy for each material and what the item is used in. Top crafts ranks the most profitable crafts, and the search box filters that list by name, with other matches such as materials below it; recipe payoff says when a recipe item has paid for itself. At the auction house, the search click on a card or a row searches the item and a click on the TOTAL row the materials you buy - with Auctionator with the amounts you need and all at once, without it one material per click. Columns next to Tree / Table adds what is in your bags and bank and a Craft button that makes a step from your bags, never more than the number in the footer box asks for; Top crafts has the same button under its Columns.",
@@ -266,7 +370,7 @@ local E = {
     cmd = "/midas tabs", go = { { "Tab order", openSetting("tabLayout") } },
     tags = { "reorder tabs", "move tab", "hide tab", "tab order", "more menu", "customize", "layout", "drag tabs", "start tab" } },
   { id = "tile_arrange", t = "tabs", sec = "The window", title = "Arrange the Start page",
-    body = "Right-click a card title on Start and pick Arrange tiles, or type /midas tiles: drag a tile to its new place, pick its width S, M or L in its title row, or drop it onto the tray at the bottom to take it off the page; press Done when it fits. Three more tiles wait in the tray: the last chart you opened, your best crafts and the ledger of the last seven days. Modules may bring a tile of their own. Settings > Interface lists every tile with its width and a switch and puts the page of a fresh install back.",
+    body = "Right-click a card title on Start and pick Arrange tiles, or type /midas tiles: drag a tile to its new place, pick its width S, M or L in its title row, or drop it onto the tray at the bottom to take it off the page; press Done when it fits. More tiles wait in the tray: the last chart you opened, your best crafts, the ledger of the last seven days, tips, quick settings, Live Snipe and Shopping Lists. Other modules may bring a tile of their own. Settings > Interface lists every tile with its width and a switch and puts the page of a fresh install back.",
     cmd = "/midas tiles", go = { { "Start tiles", openSetting("homeTiles") }, { "Open Start", openTab("Start") } },
     tags = { "start page", "dashboard", "tiles", "cards", "card width", "hide card", "move card", "home", "widgets", "customize", "layout" } },
 
@@ -275,9 +379,10 @@ local E = {
     tags = { "price history", "graph" } },
   { id = "p_tree", t = "items", sec = "One item, six pages", title = "Craft tree", badge = "BETA", needs = "Crafting", body = dest("tree"),
     tags = { "crafting", "materials", "recipe" } },
-  { id = "p_book", t = "items", sec = "One item, six pages", title = "Offer book", body = dest("book"),
+  { id = "p_book", t = "items", sec = "One item, six pages", title = "Offer book", body = "Every price the item is listed at, cheapest first, with the supply up to each price: from your newest full scan, or on WoW Forever from the auction house list you opened since.",
     tags = { "depth", "ladder", "supply", "listings", "wall" } },
-  { id = "p_heat", t = "items", sec = "One item, six pages", title = "Heat map", badge = "BETA", body = dest("heat"),
+  { id = "p_heat", t = "items", sec = "One item, six pages", demo = "heat", title = "Heat map", badge = "BETA", go = { { "Charts tab", openTab("Charts") } },
+    body = "The last 7 days in windows of three hours, from your own scans and the server prices. Each cell shows the lowest price of its window against Fair; without a Fair of its own the item is measured against the median of the week. The bottom row averages the week and marks the best time to buy and to sell, once a time was scanned on at least three days. " .. LQ .. "Units listed" .. RQ .. " shows how much was on offer instead. The day-trade pattern beside it is what buying low and selling high would have left after the 5% cut: a look back, not a forecast.",
     tags = { "time of day", "best time", "when to buy", "when to sell", "hours" } },
   { id = "p_trades", t = "items", sec = "One item, six pages", title = "Your trades", body = dest("trades"),
     tags = { "sales", "purchases", "history" } },
@@ -292,7 +397,7 @@ local E = {
   { id = "back", t = "items", sec = "Getting there", title = "\226\128\185 Back",
     body = "After a jump to another tab, the Back pill in the window header returns to exactly where you came from: the drill-down, the search, the item. Picking a tab yourself or closing the window ends the trail.",
     tags = { "back", "return", "previous", "go back", "navigation" } },
-  { id = "tooltip", t = "items", sec = "Getting there", title = "Item tooltips",
+  { id = "tooltip", t = "items", sec = "Getting there", demo = "tip", title = "Item tooltips",
     body = "In bags, bank, mail, chat links, at the AH and in the Midas window: the signal, Current and Fair with its odds, sell speed, AH supply, the sell odds at the current price and what you paid. In the Midas window the small price chart shows on the Start tab only.",
     go = { { "Tooltip setting", openSetting("tooltipMode") } }, tags = { "tooltip", "hover", "mouseover", "item info" } },
 
@@ -308,7 +413,7 @@ local E = {
     body = "Every search in the AH window \226\128\148 and every price Auctionator records \226\128\148 updates the item's Current, tooltip and alerts right away. The history and the sync stay scan-based; the next full scan replaces these prices.",
     tags = { "live price", "search", "update", "auctionator" } },
   { id = "d_import", t = "data", sec = "Your scans", title = "Auctionator and aux",
-    body = "Midas imports their price history at login (Auctionator up to 21 days), so a new install starts with filled tabs, and their scans keep flowing in. Your own scans always win.",
+    body = "Midas imports their price history at login (Auctionator up to 21 days), so a new install starts with filled tabs, and what they record later follows at every login. Your own scans always win.",
     cmd = "/midas import", go = { { "Price imports", openSetting("imports") } },
     tags = { "auctionator", "aux", "import", "other addons", "tsm" } },
   { id = "d_other", t = "data", sec = "Your scans", title = "Scans of other addons", badge = "WOW FOREVER",
@@ -323,11 +428,11 @@ local E = {
     cmd = "/midas vicinity say||yell||off", go = { { "Nearby setting", openSetting("vicinity") } },
     tags = { "vicinity", "say", "yell", "cross guild", "nearby", "other guilds" } },
   { id = "d_server", t = "data", sec = "Shared with others", title = "Server prices",
-    body = "The free Midas Companion app downloads the daily prices of your markets from midasmarket.app; Midas reads them as the source Midas Server, and your own scans always win. With them come the prices every scanner saw over the last 7 days, shown on 1D and 1W.",
+    body = "The free Midas Companion app downloads the daily prices of your markets from midasmarket.app; Midas reads them as the source Midas Server, and your own scans always win. The app fetches them every 30 minutes; Midas reads them at login or /reload. With them come the prices every scanner saw over the last 7 days, shown on 1D and 1W.",
     cmd = "/midas prices on||off||status", go = { { "Server prices", openSetting("dlPrices") }, { "Companion app", openSetting("companion") } },
     tags = { "midasmarket", "website", "companion", "uplink", "download", "server", "datalink" } },
   { id = "d_share", t = "data", sec = "Shared with others", title = "Share my scans",
-    body = "Off by default. Switched on, the app uploads the offer book of every full scan and once your last 90 days of prices \226\128\148 with realm, faction and game version, never your characters, guild, gold or bags.",
+    body = "Off by default. Switched on, the app uploads your scans \226\128\148 a full scan with its offer book, on WoW Forever a price scan with its prices \226\128\148 and once the prices of your last 90 days, with realm, faction and game version. Never your characters, guild, gold or bags.",
     cmd = "/midas datalink on||off||status", go = { { "Share setting", openSetting("dlShare") }, { "What leaves your PC", openSetting("privacy") } },
     tags = { "privacy", "upload", "data", "share", "datalink", "what is sent" } },
   { id = "d_archive", t = "data", sec = "Your archive", title = "Kept for good",
@@ -399,19 +504,104 @@ local E = {
     body = "sync with nearby Midas users at the AH (Classic Era)." },
   { id = "c_sync", t = "cmds", sec = "Data sharing", kind = "cmd", title = "/midas sync", body = "starts a sync round now." },
   { id = "c_syncst", t = "cmds", sec = "Data sharing", kind = "cmd", title = "/midas syncstatus", body = "sync state in chat: trust, peers, rows in and out." },
-  { id = "c_dl", t = "cmds", sec = "Data sharing", kind = "cmd", title = "/midas datalink on||off||status", ins = "/midas datalink ",
-    body = "share your scans with midasmarket.app (off by default)." },
+  { id = "c_dl", t = "cmds", sec = "Data sharing", kind = "cmd", title = "/midas datalink on||off||status||now||clear", ins = "/midas datalink ",
+    body = "share your scans with midasmarket.app (off by default); " .. LQ .. "now" .. RQ .. " queues the last scan again, " .. LQ .. "clear" .. RQ .. " empties the queue." },
   { id = "c_prices", t = "cmds", sec = "Data sharing", kind = "cmd", title = "/midas prices on||off||status", ins = "/midas prices ",
     body = "server prices from the companion app (on by default)." },
   { id = "c_hist", t = "cmds", sec = "Data sharing", kind = "cmd", title = "/midas history", body = "state of the one-time upload of your price history." },
   { id = "c_realms", t = "cmds", sec = "Archive and diagnostics", kind = "cmd", title = "/midas realms", body = "every stored market (realm and faction)." },
   { id = "c_merge", t = "cmds", sec = "Archive and diagnostics", kind = "cmd", title = "/midas realmmerge <old name>", ins = "/midas realmmerge ",
     body = "moves a renamed realm's history into the current one." },
-  { id = "c_prune", t = "cmds", sec = "Archive and diagnostics", kind = "cmd", title = "/midas prune", body = "drops archive days older than two years." },
+  { id = "c_prune", t = "cmds", sec = "Archive and diagnostics", kind = "cmd", title = "/midas prune", body = "runs the archive clean-up now, by the times set in Settings > Advanced > Archive." },
   { id = "c_vendor", t = "cmds", sec = "Archive and diagnostics", kind = "cmd", title = "/midas vendor", body = "how many vendor-sold items Midas knows (left out of the picks)." },
   { id = "c_perf", t = "cmds", sec = "Archive and diagnostics", kind = "cmd", title = "/midas perf", body = "measures for 15 seconds what Midas does in the background: the market analysis (every item or only the changed ones) and what asked for it." },
   { id = "c_market", t = "cmds", sec = "Archive and diagnostics", kind = "cmd", title = "/midas market", body = "the detected market: realm, faction, ruleset." },
   { id = "c_probe", t = "cmds", sec = "Archive and diagnostics", kind = "cmd", title = "/midas commprobe", body = "sync transport test: pings guild and nearby players." },
+
+  -- Questions -------------------------------------------------------------------
+  { id = "q_routine", t = "faq", sec = "Getting started", title = "What do I do each day?",
+    body = "Scan once or twice, better at different times of the day. Look at the next moves on Start and the green rows of your Watchlist. Before you buy, open the item: is the price low because a few units are cheap, or because the market is flooded? The offer book and the spread bars show it. List what sells at about Fair, no more than the market takes in a day, and open your mail: the Trades tab tells what it earned.",
+    go = { { "Open Start", openTab("Start") }, { "Spread bars", "@sp_bar" }, { "Sell speed", "@speed" } },
+    tags = { "beginner", "routine", "how to make gold", "workflow", "new to", "strategy", "where do i start", "flipping" } },
+  { id = "q_forecast", t = "faq", sec = "Getting started", title = "Does Midas predict prices?",
+    body = "No. It shows what your market did and what is on offer now. Fair, sell odds and the heat map look back on real scans and sales; a patch, a raid night or one big seller can change a price the next day.",
+    tags = { "prediction", "predict", "forecast", "future", "will it rise", "invest", "when to sell" } },
+  { id = "q_automation", t = "faq", sec = "Getting started", title = "Does Midas buy or post by itself?",
+    body = "No. The game asks for a click or a key press for every purchase and every auction, and Midas keeps to that: Live Snipe finds the offer and prepares the next step, you press the button.",
+    tags = { "bot", "automatic", "auto buy", "auto post", "ban", "allowed", "tos", "sniper" } },
+  { id = "q_modules", t = "faq", sec = "Getting started", title = "Where are Live Snipe and Shopping Lists?",
+    body = "Both come with Midas and have a tab of their own; a tab you hid opens from More or Settings > Interface. Live Snipe is for WoW Forever only and stays off until you switch it on in Settings > Live Snipe. Their help stands under " .. LQ .. "The tabs" .. RQ .. ".",
+    cmd = "/midas modules", tags = { "live snipe", "sniper", "snipe", "shopping list", "shopping lists", "modules", "missing tab", "disenchant deals" } },
+
+  { id = "q_addons", t = "faq", sec = "With other addons", title = "Do I still need Auctionator or TSM?",
+    body = "Not for prices, charts and offer book: Midas scans by itself. It does not replace the buying and posting windows of other addons, and it runs beside them. With Auctionator, Crafting hands over a shopping list with the amounts you need.",
+    go = { { "Imports", "@d_import" } }, tags = { "auctionator", "tsm", "tradeskillmaster", "aux", "replace", "together", "compatible", "conflict" } },
+  { id = "q_whoscans", t = "faq", sec = "With other addons", title = "Which addon should scan?",
+    body = function()
+      if M.MODERN_AH then
+        return "Either one: a scan another addon runs is stored like a Midas scan, and after its own full scan Midas also reads the price list, so addons that keep prices from it get them too. Only a full scan brings the offer book. Switch auto-scan on in one addon only: the 15 minutes count per account, whoever asks."
+      end
+      return "Midas, for the full picture: here a full scan belongs to the addon that started it, and only a Midas scan brings the offer book. Prices Auctionator records still update Current, and its daily prices join your history at the next login. Switch auto-scan on in one addon only: the 15 minutes count per account, whoever asks."
+    end,
+    go = { { "Auto-scan setting", openSetting("autoScan") } },
+    tags = { "auctionator scan", "both scan", "double scan", "cooldown", "other addon", "who scans", "share scan" } },
+  { id = "q_tsm", t = "faq", sec = "With other addons", title = "Can Midas show TSM values?",
+    body = "Yes, in the tooltip: with TradeSkillMaster installed, Settings > Tooltips offers TSM values. Midas reads them while the tooltip shows and never stores, shares or uploads them, so they do not reach the charts or Fair. The other way round, TSM can use Midas prices as sources.",
+    go = { { "Tooltip settings", openSetting("tooltipMode") }, { "Prices for TSM", "@api" } },
+    tags = { "tsm", "tradeskillmaster", "market value", "region", "sale rate", "dbmarket", "import tsm" } },
+
+  { id = "q_nwcount", t = "faq", sec = "Net Worth", demo = "worth", title = "What counts in Net Worth, and at what price?",
+    body = worthText, go = { { "Open Net Worth", openTab("Net Worth") } },
+    tags = { "net worth", "value", "valuation", "auctions", "vendor", "soulbound", "discount", "too low", "too high", "how is it calculated" } },
+  { id = "q_nwdel", t = "faq", sec = "Net Worth", title = "How do I delete my Net Worth history?",
+    body = "Click a day in the Net Worth chart and press Delete. " .. LQ .. "This day" .. RQ .. " removes only that day, " .. LQ .. "And all before" .. RQ .. " that day and every one before it; to start fresh, do that on the latest day. Characters, items and trades stay. Deleted days cannot be brought back.",
+    go = { { "Open Net Worth", openTab("Net Worth") } }, tags = { "delete history", "reset", "clear", "wrong day", "beta", "start over", "remove day", "wipe" } },
+  { id = "q_nwchar", t = "faq", sec = "Net Worth", title = "Can I leave a character or an item out?",
+    body = "A character, yes: open it in Net Worth and press " .. LQ .. "Exclude from total" .. RQ .. " (on Hardcore " .. LQ .. "Move to graveyard" .. RQ .. "). Its items stay on view, and the same button counts it again. A single item cannot be left out, and prices cannot be typed in by hand. Characters of another realm or faction never count: every market has a total of its own.",
+    go = { { "Open Net Worth", openTab("Net Worth") } }, tags = { "exclude", "hide character", "bank alt", "alt", "ignore item", "manual price", "custom price", "graveyard", "other faction" } },
+  { id = "q_range", t = "faq", sec = "Net Worth", title = "Where did my history go?",
+    body = "Most often the timeframe is short: 1D and 1W show only the last days, All shows everything, and the choice holds for every big chart. History is also kept per realm and faction, so a character elsewhere starts empty. After a realm rename, /midas realms lists the old market.",
+    cmd = "/midas realms", go = { { "Timeframes", "@ranges" }, { "Realm renames", "@fx_realm" } },
+    tags = { "history gone", "only 7 days", "only a week", "missing days", "lost", "chart empty", "timeframe" } },
+
+  { id = "q_profit", t = "faq", sec = "Trades and crafting", title = "How much did I earn with one item?",
+    body = "Trades > By Item lists sales, purchases and margin per item, and a click on the row its single transactions. For the income of a period, pick the timeframe in the Ledger and click the band " .. LQ .. "Sold on the AH" .. RQ .. ": it lists the items behind it.",
+    go = { { "Open Trades", openTab("Trades") }, { "The Ledger", "@tab_ledger" } },
+    tags = { "profit per item", "revenue", "income", "turnover", "per month", "total sales", "statistics" } },
+  { id = "q_vendor", t = "faq", sec = "Trades and crafting", title = "What about items I sold to a vendor?",
+    body = "Units you bought and sold back to a vendor bring their gold back into your net profit; the item's tooltip in Trades names it as " .. LQ .. "Sold to vendor" .. RQ .. ". Loot you sell to a vendor is no trade, only the Ledger shows it. The game's button that sells all grey items at once is not counted in Trades.",
+    tags = { "vendor", "merchant", "sold back", "loss", "refund", "grey items", "junk" } },
+  { id = "q_known", t = "faq", sec = "Trades and crafting", title = "Top crafts lists recipes I do not know",
+    body = "Tick Known recipes in the Crafting tab, and pick your profession next to it. Midas learns what a character knows when you open its profession window, so open each one once. A wrong list goes with Settings > Features > Known recipes > Forget; then open the windows again. In the tree a red card marks a recipe none of your characters on this realm and faction knows.",
+    needs = "Crafting", go = { { "Open Crafting", openTab("Crafting") }, { "Forget recipes", openSetting("craftForget") } },
+    tags = { "known recipes", "unknown recipe", "wrong recipes", "filter profession", "red card", "learned", "linked profession" } },
+
+  { id = "q_groups", t = "faq", sec = "Finding your way", title = "How do I put items into a watchlist group?",
+    body = "Click " .. LQ .. "+ group" .. RQ .. " next to the search box and name it, then drag a row onto the group's header or its chip above the table. Right-click the chip to rename, move, sort or delete it; the items of a deleted group stay on the list.",
+    go = { { "Open Watchlist", openTab("Watchlist") } }, tags = { "group", "category", "folder", "sort items", "drag", "section" } },
+  { id = "q_popups", t = "faq", sec = "Finding your way", title = "Can Midas tell me when something sells?",
+    body = "Yes: Settings > Auction house > Pop-ups has one for a sold auction and one for a price below yours. Both start switched off. Drag a pop-up to where you want it, click it for the Trades tab, right-click closes it. The second one leaves out weapons and armor. Their size, opacity, font and time on screen are set in the same place.",
+    go = { { "Auction sold", openSetting("popSold") }, { "Auction undercut", openSetting("popUndercut") } },
+    tags = { "pop-up", "popup", "notification", "sold", "undercut", "toast", "message", "alert" } },
+  { id = "q_stack", t = "faq", sec = "Finding your way", title = "Can the tooltip show the price of my stack?",
+    body = "Yes, with Stack price in Settings > Tooltips: always or while you hold a key, for the stack under the mouse or for all you carry. The same page has the vendor price and what an item disenchants into.",
+    go = { { "Stack price", openSetting("stackLine") }, { "Disenchant results", openSetting("deResults") } },
+    tags = { "stack", "stack price", "total price", "vendor price", "disenchant", "bags" } },
+  { id = "q_search", t = "faq", sec = "Finding your way", title = "The search does not find my item",
+    body = "Type parts of the name in any order: " .. LQ .. "goblin fuel" .. RQ .. " finds Goblin Rocket Fuel. The list follows after a short pause in typing. An item no scan has seen yet has no prices and may be missing.",
+    tags = { "search", "find item", "not found", "several words", "slow search" } },
+  { id = "q_clock", t = "faq", sec = "Finding your way", title = "Can I have a 12-hour clock?",
+    body = "Midas follows the clock of the game: click the time at the minimap and untick the 24-hour mode there.",
+    tags = { "am", "pm", "12 hour", "24 hour", "time format", "clock", "military time" } },
+
+  { id = "q_whisper", t = "faq", sec = "Sharing", title = "Does Midas write to other players?",
+    body = "Not in any chat they can read. Prices travel to your guild and group in hidden addon messages. The one visible message is the price card, and only when you Alt-click an item yourself.",
+    go = { { "Guild sync", "@d_sync" }, { "Price check", "@pricecard" } },
+    tags = { "whisper", "spam", "chat", "message", "privacy", "say", "guild chat" } },
+  { id = "q_serverage", t = "faq", sec = "Sharing", title = "Server prices are some hours old",
+    body = "They are as new as the last scan somebody shared for your market, and they reach the game only at login or /reload: the app loads them every 30 minutes, but the game reads files when it loads. A scan of your own is always the newest. If the app does not find the game, choose the game folder by hand in its settings.",
+    cmd = "/midas prices status", go = { { "Server prices", "@d_server" } },
+    tags = { "server prices", "old", "outdated", "companion", "app", "not updating", "wow not found", "game folder", "uplink" } },
 
   -- Troubleshooting -------------------------------------------------------------
   { id = "fx_empty", t = "fix", sec = "Getting data", title = "The tabs are empty",
@@ -438,7 +628,8 @@ local E = {
     body = "Trades reads the AH mail while your mailbox is open and dates a sale by its mail. The Ledger counts gold when it lands in your bags, so a sale still waiting in the mailbox joins when you take it \226\128\148 the two can differ for a few days.",
     tags = { "missing sale", "not recorded", "trade log", "mail", "ledger wrong", "sale not counted" } },
   { id = "fx_nw", t = "fix", sec = "Trading", title = "Net worth looks too low or too high",
-    body = "Items count at Fair (or the vendor price), active auctions at their ask times the chance they sell, soulbound items not at all. Bank, mail and auctions are read when you open them on each character.",
+    body = "Items count at Fair (or the vendor price), active auctions at their ask times the chance they sell but never less than in your bags, soulbound items not at all. Bank, mail and auctions are read when you open them on each character.",
+    go = { { "How things count", "@q_nwcount" } },
     tags = { "net worth wrong", "value", "total", "bank", "mail", "soulbound" } },
   { id = "fx_restart", t = "fix", sec = "Window and settings", title = "A tab says " .. LQ .. "Restart the game" .. RQ,
     body = "New addon files load only when the game starts. After an update that adds a file, /reload is not enough \226\128\148 restart the game once.",
@@ -454,7 +645,7 @@ local E = {
     body = "Settings > Tooltips: Full, Reduced (the signal and Current vs Fair), Custom or Off. Custom shows the market lines you pick: signal and price, sell speed, AH supply, sell odds, what you paid. The docked tooltip chart and the craft lines have switches of their own; the disenchant results, the stack price, the vendor price, the TSM values (with TradeSkillMaster installed) and the value of a kill on a creature's tooltip are off unless you switch them on. " .. LQ .. "Show on key" .. RQ .. " keeps the tooltip plain until you hold Shift, Ctrl or Alt over an item; " .. LQ .. "Without the key" .. RQ .. " leaves the auction house price and the vendor price on it until then.",
     go = { { "Tooltip lines", openSetting("tooltipMode") }, { "Show on key", openSetting("tooltipKey") }, { "Only the prices", openSetting("tooltipShort") } }, tags = { "only price", "vendor price", "tooltip too big", "too much text", "hide tooltip", "compact", "clutter" } },
   { id = "fx_text", t = "fix", sec = "Window and settings", title = "The text is too small or hard to read",
-    body = "Settings > Interface > Text size scales the text of every Midas window from 90 to 130%; the windows keep their size. " .. (T.CJK and "" or "Font, right below it, switches between Inter, the font of your game and a narrow one. ") .. "Item tooltips keep the game font.",
+    body = "Settings > Interface > Text size scales the text of every Midas window from " .. pct(T.FONT_SCALE_MIN) .. " to " .. pct(T.FONT_SCALE_MAX) .. "%; the windows keep their size. " .. (T.CJK and "" or "Font, right below it, switches between Inter, the font of your game and a narrow one. ") .. "Item tooltips keep the game font.",
     go = { { "Text size", openSetting("textSize") }, not T.CJK and { "Font", openSetting("fontFace") } or nil }, tags = { "font", "typeface", "lettering", "small text", "hard to read", "bigger", "scale", "font size" } },
   { id = "fx_open", t = "fix", sec = "Window and settings", title = "The window opens by itself",
     body = LQ .. "Open Midas with the auction house" .. RQ .. " in Settings > Interface; the coin button next to Midas Scan and /midas open it either way.",
@@ -480,7 +671,7 @@ local E = {
 
   -- Glossary --------------------------------------------------------------------
   { id = "g_disc", t = "gloss", sec = "A \226\128\147 Z", kind = "term", title = "Auction discount",
-    body = "Net Worth counts an active auction at its ask times the chance it sells: high for liquid materials, low for slow and expensive gear." },
+    body = "Net Worth counts an active auction at its ask times the chance it sells: high for liquid materials, low for slow and expensive gear. It never counts less than the same item in your bags." },
   { id = "g_avg", t = "gloss", sec = "A \226\128\147 Z", kind = "term", title = "Avg buy / sell", body = "your real average unit prices, from your AH mail." },
   { id = "g_base", t = "gloss", sec = "A \226\128\147 Z", kind = "term", title = "Base",
     body = "the trimmed, recency-weighted average of the daily cheapest prices over 14 days: Fair before the sell odds lift it." },
@@ -515,7 +706,7 @@ local E = {
   { id = "g_rating", t = "gloss", sec = "A \226\128\147 Z", kind = "term", title = "Sell rating",
     body = "Underpriced, Well priced or Overpriced, from your sell-through of the last 60 days." },
   { id = "g_st", t = "gloss", sec = "A \226\128\147 Z", kind = "term", title = "Sell-through", body = "sold / (sold + returned) of your auctions over 60 days." },
-  { id = "g_sells", t = "gloss", sec = "A \226\128\147 Z", kind = "term", title = "Sells ~N/day", body = "your realized sales per day, next to the liquidity class." },
+  { id = "g_sells", t = "gloss", sec = "A \226\128\147 Z", kind = "term", title = "Sells ~N/day", body = "the units you sold per day over the last 14 days, next to the liquidity class." },
   { id = "g_unm", t = "gloss", sec = "A \226\128\147 Z", kind = "term", title = "Unmatched",
     body = "the share of gold changes the Ledger could not tie to a cause, booked as Other income or Other spending." },
   { id = "g_vs", t = "gloss", sec = "A \226\128\147 Z", kind = "term", title = "vs Fair", body = "Current against Fair: green from 15% under it, red from 15% over it, grey in between." },
@@ -577,7 +768,7 @@ end
 -- M.RegisterHelpTopic(topic) -> true | false, err   (module topics only)
 --   topic = { id, name, blurb, order }; id "<moduleId>" or "<moduleId>.<name>";
 --   order sorts the module topics among themselves (default 1000 + n), they
---   always follow the ten core topics
+--   always follow the core topics
 -- Error words: "id" (not a table / malformed id / no title or name),
 --   "reserved", "unknown module" (only checked while M.Module exists),
 --   "duplicate", "topic" (no such topic or not a string), "kind" (unknown kind).
@@ -772,9 +963,29 @@ end
 local LINE_KIND = { term = true, cmd = true, key = true }
 local SUGGEST = { "fair", "sell odds", "not selling", "scan", "alerts", "lua error", "realm", "discord" }
 local CAP = {
-  fair = "EXAMPLE \194\183 daily lows, one trimmed spike, base and Fair",
-  odds = "EXAMPLE \194\183 x-axis = your ASKING price (not time) \194\183 floor 10g",
+  fair = "EXAMPLE \194\183 14 days, one of them trimmed \194\183 hover a day",
+  odds = "EXAMPLE \194\183 across = your ASKING price, not time \194\183 hover a price",
+  signal = marksCap("signal", "Current against Fair, from your watchlist", "Current against Fair of five items"),
+  speed = marksCap("speed", "units listed on average, from your watchlist", "units listed on average"),
+  rating = marksCap("rating", "share of your finished auctions that sold, 60 days", "share of the finished auctions that sold"),
+  book = function()
+    local e = M.HelpSpreadExample and M.HelpSpreadExample()
+    if e and e.id then return spreadCap() end
+    return "EXAMPLE \194\183 the offer book of one item"
+  end,
+  legend = "EXAMPLE \194\183 26 days of the big chart \194\183 hover a day",
+  heat = "EXAMPLE \194\183 one week, Fair 1g",
+  worth = "EXAMPLE \194\183 a trade good with a Fair of 10g",
+  tip = function()
+    local e = M.HelpTipExample and M.HelpTipExample()
+    return (e and e.own) and "YOUR PRICES \194\183 the Midas lines of a tooltip, one by one" or "EXAMPLE \194\183 the Midas lines of a tooltip, one by one"
+  end,
+  spread = spreadCap,
+  month = "EXAMPLE \194\183 30 days with one full scan each \194\183 hover a day",
 }
+local DEMO_FN = { fair = "RenderHelpFair", odds = "RenderHelpOdds", spread = "RenderHelpSpread", month = "RenderHelpSpreadMonth",
+  signal = "RenderHelpSignal", speed = "RenderHelpSpeed", rating = "RenderHelpRating", book = "RenderHelpBook",
+  legend = "RenderHelpLegend", heat = "RenderHelpHeat", worth = "RenderHelpWorth", tip = "RenderHelpTip" }
 
 -- ===== search ================================================================
 -- words that only frame a question ("how do i", "why is my") or say what to
@@ -1110,7 +1321,7 @@ function M.BuildHelp(panel)
     end
     if e.demo then
       r.canvas = CreateFrame("Frame", nil, r)
-      r.cap = T.Text(r, T.SIZE.tiny, "muted", T.FONT_MED); r.cap:SetText(CAP[e.demo] or "")
+      r.cap = T.Text(r, T.SIZE.tiny, "muted", T.FONT_MED)
     end
     return r
   end
@@ -1121,13 +1332,15 @@ function M.BuildHelp(panel)
   end
 
   -- the example chart of an article, drawn again only when its size, the text
-  -- size or the Fair half-life (it shapes the example base) changed
+  -- size, the Fair half-life (it shapes the example base) or what it is drawn
+  -- from changed (Charts.lua M.HelpDemoKey)
   function s.renderDemo(r)
-    local fn = (r.e.demo == "fair") and M.RenderHelpFair or M.RenderHelpOdds
+    local fn = M[DEMO_FN[r.e.demo] or ""]
     if not fn then return end
     local w, h = math.floor(r.canvas:GetWidth() or 0), math.floor(r.canvas:GetHeight() or 0)
     local hl = (M.FairHalflife and M.FairHalflife()) or 7
     local key = w .. "x" .. h .. "@" .. T.fontScale .. T.fontFace .. "/" .. hl
+    key = key .. "/" .. (M.HelpDemoKey and M.HelpDemoKey(r.e.demo) or "")
     if r.demoKey == key then return end
     r.demoKey = key
     fn(r.canvas)
@@ -1185,7 +1398,10 @@ function M.BuildHelp(panel)
     -- the example chart under its text, as wide as the text (labels need room)
     if demo then
       local cw = math.min(textW, DEMO_MAXW)
-      local ch = math.floor(DEMO_H * math.max(1, T.fontScale) + 0.5)
+      local dh = DEMO_TALL[e.demo] or DEMO_H
+      if type(dh) == "function" then dh = dh() end
+      local ch = math.floor(dh * math.max(1, T.fontScale) + 0.5)
+      r.cap:SetText(txt(CAP[e.demo]))
       r.canvas:ClearAllPoints(); r.canvas:SetPoint("TOPLEFT", x0, -(y + 10)); r.canvas:SetSize(cw, ch)
       r.cap:ClearAllPoints(); r.cap:SetPoint("TOPLEFT", r.canvas, "BOTTOMLEFT", 0, -4)
       T.FitLabel(r.cap, cw)
@@ -1404,12 +1620,10 @@ function M.BuildHelp(panel)
     -- topic list
     local ny = -TOP_H
     local nh = math.max(26, lineH(T.SIZE.body) + 10)
-    if #s.nav > CORE_TOPICS then
-      -- module topics: the list closes up rather than run past the panel
-      local ph = panel:GetHeight() or 0
-      if ph < 100 then ph = 426 end
-      nh = math.max(lineH(T.SIZE.body) + 2, math.min(nh, math.floor((ph - TOP_H) / #s.nav) - 2))
-    end
+    -- large text or module topics: the list closes up rather than run past the panel
+    local navH = panel:GetHeight() or 0
+    if navH < 100 then navH = 426 end
+    nh = math.max(lineH(T.SIZE.body) + 2, math.min(nh, math.floor((navH - TOP_H) / #s.nav) - 2))
     for _, b in ipairs(s.nav) do
       local active = mode == "browse" and b.tp.id == s.topic
       local n = (mode == "search") and (perTopic[b.tp.id] or 0) or 0
@@ -1521,9 +1735,8 @@ function M.BuildHelp(panel)
     end
     content:SetHeight(math.max(1, y))
     -- the example charts, once their rows are placed
-    for _, id in ipairs({ "fair", "odds" }) do
-      local r = s.rows[id]
-      if r and r:IsShown() and r.canvas and r.canvas:IsShown() then s.renderDemo(r) end
+    for _, r in pairs(s.rows) do
+      if r.canvas and r:IsShown() and r.canvas:IsShown() then s.renderDemo(r) end
     end
   end
 

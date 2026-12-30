@@ -196,12 +196,14 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    move up/down/to top/to bottom, keep all groups **sorted A–Z** or **delete** the group (its items stay
    on the list). The order is also in *Settings > Features > Group order*. **Neutral AH** above the table
    switches it to your scans at Booty Bay, Gadgetzan or Everlook: the last price there, when you saw it, and
-   how it compares with Fair and with the price at home; *browse all items* then lists everything seen there.
+   how it compares with Fair and with the price at home (**vs yours**, click the header to sort by the gap: green and
+   red pay after the auction house cut); *browse all items* then lists everything seen there.
 3. **Net Worth** – your **account-wide** assets across all characters: **gold + item value + active auctions**,
    broken down by asset class (Money, Crafting, Consumables, Gear, Recipes, **Auctions**, Other) and per
    character. **Hover any value** (the big total, an asset-class bar or a character row) for a breakdown into
    the actual characters and items behind it. Active auctions are counted at a discount based on how likely
-   they are to sell (high-volume mats keep most of their value, expensive BoE gear is discounted hard).
+   they are to sell (high-volume mats keep most of their value, expensive BoE gear is discounted hard),
+   but never at less than the same items in your bags.
    A snapshot is stored once a day, so the net-worth line chart grows over time.
    **The whole tab reads ONE timeframe** (the 1D / 1W / 1M / 3M / All switch): the hero line decomposes the
    change into **market** (prices moving under what you hold), **quantity** (what you gained/consumed),
@@ -285,13 +287,13 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    performance check.
    `/midas set <word>` opens the tab with that search (`/midas set coin`).
 
-9. **Help** – ten topics on the left (**Start here, Prices & signals, Selling, The tabs, Item pages,
-   Scans & data, Commands & keys, Troubleshooting, Glossary, Community**), each a few short articles:
-   Midas in six steps with the tour and the release notes, Fair and the sell odds with a worked
-   example and two illustrative charts (the Fair text reads its numbers from its chart, so both
-   follow the half-life you set), what every tab and item page is for, where the prices come from,
-   every slash command – **click one to put it into your chat box**, Enter runs it – answers to the
-   common problems and a one-line glossary of every figure. Links open the tab, the Settings option
+9. **Help** – twelve topics on the left (**Start here, Prices & signals, Spread bars, Selling, The tabs, Item pages,
+   Scans & data, Commands & keys, Questions, Troubleshooting, Glossary, Community**), each a few short articles:
+   Midas in six steps with the tour and the release notes, how prices, signal, sell odds and offer book work, how to
+   read the spread bars, what every tab and item page is for, where the prices come from, every slash command –
+   **click one to put it into your chat box**, Enter runs it – the questions people ask most, answers to the
+   common problems and a one-line glossary of every figure. Pictures go with the articles, drawn from your own items
+   where there are enough of them, and the text names the numbers in the picture. Links open the tab, the Settings option
    or the article they name; the **‹ Back** pill returns to Help. The **search box** finds an article
    by its title, its text, its command or the words people use for it, says why it matched and also
    lists the matching **Settings** options. `/midas help <word>` opens the tab with that search.
@@ -307,15 +309,18 @@ with **Bar | More | Off** and arrows to move it, resets the order, and sets the 
 on (the first tab of the bar, or the one you had open last). Module tabs start in the bar, in front of Settings and Help, and can move
 like any other; a bar with more tabs than room turns into a carousel without an end: scroll it with the mouse wheel in either direction - behind the last tab a small mark, then Start again - and the tab you open slides into view.
 
-**Arranging the Start page.** The four cards of the Start page are tiles, and three more wait off the
-page: **CHART** (the item whose chart you opened last, with its price now, Fair and a small chart),
-**BEST CRAFTS** (the recipes with the most profit per item right now) and **LEDGER** (gold in, gold out
-and the balance of the last seven days). Right-click a card title and pick **Arrange tiles**, or type
+**Arranging the Start page.** The four cards of the Start page are tiles, and more wait off the
+page, one for every other tab: **CHART** (the item whose chart you opened last, with its price now, Fair and a small chart),
+**BEST CRAFTS** (the recipes with the most profit per item right now), **LEDGER** (gold in, gold out
+and the balance of the last seven days), **TIPS** (one tip at a time, first what fits your latest
+steps, then a random one; a click opens the help page or setting behind it), **QUICK SETTINGS**
+(switches of the Settings tab), **LIVE SNIPE** (profit, budget and running snipes) and **SHOPPING
+LISTS** (what is below your limits, and the best disenchant deals). Right-click a card title and pick **Arrange tiles**, or type
 `/midas tiles`: every tile gets a grip, a dashed frame, its widths **S | M | L** and **×** in its title
 row, and a tray at the bottom lists the tiles that are not on the page. Drag a tile in front of another,
 to the end of a row or onto the tray; a row holds three units (S one, M two, L three) and the tiles
-flow in their order, so a tile that does not fit the rest of a row starts the next one. A page taller
-than the window scrolls with the mouse wheel. **Done**, another tab or closing the window locks the
+flow in their order, so a tile that does not fit the rest of a row starts the next one. The rows
+share the height of the window; a page that would get too tight to read scrolls with the mouse wheel. **Done**, another tab or closing the window locks the
 page; while it is unlocked a click on a tile does nothing else. **Settings > Interface > Start page**
 lists every tile with its width and a switch and puts the page of a fresh install back. Without
 changes the page stays exactly as before; the **Classic** view has no tiles.
@@ -458,7 +463,9 @@ equipped (now soulbound) – or for any looted BoP item – it no longer counts 
 **Auction discount:** an active auction is not realized gold yet, so it is counted at `ask × sell-chance`.
 The sell-chance is high for liquid mats (Crafting ~0.90, Consumables ~0.86) and low for slow movers (Recipes
 ~0.62, Gear/BoE ~0.45), with an extra haircut the more expensive the listing is (e.g. a 100g+ BoE is cut hard).
-This keeps net worth realistic instead of valuing an overpriced BoE at its full asking price.
+This keeps net worth realistic instead of valuing an overpriced BoE at its full asking price. An auction never
+counts less than the same items would in your bags (Fair, or the vendor price), so listing something does not
+lower your net worth.
 
 ## Ledger (beta: every gold and item flow)
 The ledger books two things and nothing else: every change of the gold you carry, and every change of the
@@ -497,7 +504,7 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   it to one profession, **Known recipes** in the bar above to what one of your characters on this realm and faction can make.
   Type part of a name into the search box to filter the list; matches that are not in it, materials included, follow below it.
   **Columns** under the list picks what it shows – profession, materials, AH price, profit, profit with every
-  material bought or with make or buy, margin, making saves, sales per day, recipe payoff; a column that does not fit next to the
+  material bought or with make or buy, margin, making saves, units you sold per day (last 14 days), recipe payoff; a column that does not fit next to the
   item name says "no room" there. Click a column header to sort the list by it, highest first (Payoff: fewest crafts first).
 - **Recipe payoff** – for a recipe you learn from an item (Recipe, Pattern, Plans, Formula, Schematic ...): how many
   crafts it takes until their profit after the 5% AH cut has paid for the recipe item, at its cheapest listing
@@ -567,9 +574,11 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   window header, left of *Fair*, hides the line. The preview charts of the Watchlist and Trades tabs draw the
   same line by day; there the same tick box hides it, and Midas remembers both choices apart. Hover the underlined value
   or the *Craft tree* chip next to the name for a small preview of the tree, click to open it.
-- **Spread** – the tick box above the big chart (off by default) puts box plots behind the price line: one per day
-  on 1W, per week on 1M and longer, per month when weeks get too narrow. Stem = lowest to highest price, box = the
-  middle half, line in it = the median; hover for the numbers. With fewer than five prices only the stem shows.
+- **Spread** – the tick box above the big chart (off by default) puts one bar per day behind the price line: how
+  the units on offer spread over the prices. Thin stem = the cheapest 25% of the units, thick bar = the middle half
+  with a notch at 50%, dimmer stem = up to 95%, fading out where it leaves the chart (the dearest 5% are left out);
+  gold below Fair, violet above. Hover a day for the numbers. Midas records it with each of your full scans and
+  keeps 90 days, so it starts with the first full scan on 1.4.13. **Help > Spread bars** shows how to read them.
 - **Beta switch** – crafting is in beta. **Enable crafting** next to the BETA plaque in the tab (or Settings >
   *Crafting (beta)*) turns all of it off: the tree, the Crafted price and line in Charts, the tooltip craft
   lines and the *Craft tree* links. The recipes your characters know keep being recorded meanwhile.
@@ -604,9 +613,9 @@ and keeps them moving with the market: Buy to a share below the item's normal pr
 Fair - or below the sell wall, where that is lower, and Sell from at the first sell wall (where the offers above Buy to add up to 3 % of all
 units listed) or the cheapest regular offer. Settings > Live Snipe
 picks the share and the rules. SELL arms once nobody else stands below Sell from - the cheaper offers in
-front are bought up first. Typing a limit switches Auto off for that item. In a price spike the limits of Auto climb with the market:
-when it stands 25 % or more above Fair, the terminal and a chat line say so, and a BUY that costs 10 % or more
-above Fair turns the button orange and names the percentage. Auto only sets limits:
+front are bought up first. Typing a limit switches Auto off for that item. The normal price is never above Fair, so in a price spike
+Buy to stays below Fair and Auto waits for cheaper offers; when the market stands 25 % or more above Fair, the terminal
+and a chat line say so. Auto only sets limits:
 every purchase and every post is still your press.
 
 A post asks the price of the cheapest other offer, never less than Sell from; gear that does not stack goes one
@@ -786,7 +795,7 @@ a full **item link**, or a raw archive key (`gr:...` for suffixed gear).
 - `MidasAPI.GetLastScanRows()` – the rows of the newest price scan `{ts, depth = false, market, items = {[itemID] = {low, qty}}}`;
   nil once a full scan followed (use `GetDepthSnapshot()` then).
 - `MidasAPI.GetTradeStats(item)` – your own record: sold/expired, sell-through, avg buy,
-  median sell, sales per day, sellability rating.
+  median sell, units sold per day over the last 14 days, sellability rating.
 - `MidasAPI.GetNetWorth()` – account totals (money/items/auctions, graveyard, per character).
 - `MidasAPI.GetItemKeys()`, `GetLastScanDay()`, `GetLastScanTime()`, `GetVersion()`, `IsReady()`.
 - `MidasAPI.Has(feature)` – check for a feature instead of a version number: `prices`, `history`,

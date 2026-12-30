@@ -460,6 +460,7 @@ local function getFS(canvas, sk, font, size)
     sk.fs[sk.fsN] = s
   end
   if M.Theme and M.Theme.RegFont then M.Theme.RegFont(s, font, size) else s:SetFont(font, size, "") end
+  if M.Theme and M.Theme.Dense then M.Theme.Dense(s) end
   s:ClearAllPoints(); s:SetWidth(0); s:SetWordWrap(false); s:SetJustifyH("CENTER")
   s:SetText(""); s:Show()
   return s

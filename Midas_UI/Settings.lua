@@ -64,10 +64,10 @@ end
 
 local OPTS = {
   -- Interface -----------------------------------------------------------------
-  { id = "textSize", g = "ui", sec = "Display", title = "Text size", kind = "slider", min = 18, max = 26, def = 20,
+  { id = "textSize", g = "ui", sec = "Display", title = "Text size", kind = "slider", min = 18, max = 30, def = 20,
     get = function() return math.floor(T.fontScale * 20 + 0.5) end,
     set = function(v) M.SetFontScale(v / 20) end,
-    fmt = function(v) return (v * 5) .. "%" end, minL = "90%", maxL = "130%",
+    fmt = function(v) return (v * 5) .. "%" end, minL = "90%", maxL = "150%",
     desc = "Makes all Midas text larger or smaller. The windows keep their size; item tooltips keep the game font.",
     tags = { "font", "font size", "bigger text", "smaller text", "scale", "zoom", "readability", "hard to read", "ui scale", "large text" } },
   { id = "fontFace", g = "ui", sec = "Display", title = "Font", kind = "seg", def = "inter", badge = "NEW",
@@ -110,7 +110,8 @@ local OPTS = {
     reset = function() if M.TilesReset then M.TilesReset() end end,
     desc = "The tiles of the Start page: their order, their width (S, M, L) and which ones show. Arrange tiles unlocks the page for dragging; a right-click on a tile's title does too. The Classic view has no tiles.",
     tags = { "start page", "dashboard", "tiles", "cards", "home", "widgets", "arrange", "layout", "reorder",
-      "hide card", "card width", "customize start", "last chart", "best crafts", "ledger" },
+      "hide card", "card width", "customize start", "last chart", "best crafts", "ledger",
+      "tips", "quick settings", "live snipe", "shopping" },
     cmd = "/midas tiles" },
   -- noReset: a fresh install starts with the shortcuts off, older installs kept them on -
   -- neither is "changed", and Reset all must not switch working shortcuts off
@@ -512,8 +513,8 @@ local OPTS = {
   { id = "chartSpread", g = "chart", sec = "Lines", title = "Price spread", kind = "switch", def = false, badge = "NEW",
     get = function() return cfg().chartSpread == true end,
     set = function(on) cfg().chartSpread = on and true or nil; redraw() end,
-    desc = "Box plots of the price behind the line, one per day, week or month: lowest to highest, the middle half and the median. Also the Spread box above the big chart.",
-    tags = { "spread", "box plot", "boxplot", "range", "median", "percentile", "volatility", "high low" } },
+    desc = "One bar per day behind the line: how the units on offer spread over the prices. Recorded with each full scan, kept for 90 days. Also the Spread box above the big chart.",
+    tags = { "spread", "quantity", "supply", "distribution", "box plot", "boxplot", "range", "median", "percentile", "volatility", "high low" } },
   { id = "chartNeutral", g = "chart", sec = "Lines", title = "Neutral AH line", kind = "switch", def = false,
     get = function() return cfg().chartNeutral == true end,
     set = function(on) cfg().chartNeutral = on and true or nil; redraw() end,
@@ -1273,6 +1274,7 @@ local function Switch(parent, onToggle)
   b:Paint(false)
   return b
 end
+M.SettingsSwitch = Switch      -- the QUICK SETTINGS tile of the Start page (Home.lua)
 
 -- a plain text button ("Reset", "Show in Tooltips  >")
 local function LinkButton(parent, size, colorKey)

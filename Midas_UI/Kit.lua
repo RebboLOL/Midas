@@ -15,6 +15,7 @@ M.Kit = K
 local function cell(parent, x, y, w, just, size, colorKey, variant)
   local fs = T.Text(parent, size or T.SIZE.body, colorKey, variant)
   fs:SetPoint("TOPLEFT", x, y); fs:SetWidth(w); fs:SetJustifyH(just or "LEFT")
+  if just and just ~= "LEFT" then T.FitFigure(fs) end
   return fs
 end
 
@@ -149,8 +150,8 @@ local function CreateChartCard(parent, x0, w, h, opts)
     T.HelpTip(help, "How Midas prices", L)
   end
 
-  local cat = T.Text(card, T.SIZE.small, "sub")
-  cat:SetPoint("TOPLEFT", 10, -30); cat:SetText("")
+  local cat = T.Text(card, T.SIZE.small, "sub"); cat:SetJustifyH("LEFT")
+  cat:SetPoint("TOPLEFT", 10, -30); cat:SetPoint("TOPRIGHT", -8, -30); cat:SetText("")
   obj.cat = cat
 
   local canvas = CreateFrame("Frame", nil, card) -- transparent plot (Scalable: line on dark bg)
@@ -245,7 +246,7 @@ function M.FillChartCard(obj, key)
   local delta = m.delta
   obj.cat:SetText(M.ItemCategory(key) .. "   \194\183   " .. m.days .. " days"); colorize(obj.cat, C.sub)
   local sells = m.liqLabel or "?"
-  if m.speed then sells = string.format("~%.1f/day \194\183 %s", m.speed, m.liqLabel or "?") end
+  if m.speed then sells = M.PerDay(m.speed) .. " \194\183 " .. (m.liqLabel or "?") end
   local gone = M.NotListed and M.NotListed(m)
   if gone then
     setStat(obj, 1, "Last seen", M.MoneyPlain(cur) .. "  \194\183  " .. M.DayLabel(M.SeenDay(m)), C.muted)

@@ -1,5 +1,7 @@
 # Midas – Changelog
 
+## 1.4.14 – 2026-12-29
+
 ## 1.4.13 – 2026-12-29
 - **Trades: what your materials cost, against what the crafted item sold for.**
   - **Margin for crafted items.** By Item now compares the sales of what you made with what exactly those materials cost you, intermediate products included; the cost of one unit stands in Avg Buy, in mint.
@@ -9,9 +11,13 @@
   - **Tooltips: fixed a bug where every variant shows the price of the cheapest one.** An item "of the Eagle" now shows what that variant costs, and "(any suffix)" marks the item's cheapest price where the variant has not been seen yet.
   - **Scan: prices per suffix without Auctionator.** The full scan now stores the last price of every variant, so you find it in Charts and can put it on the watchlist or set a price alert; keep the auction house open until the chat says the suffix prices are stored.
   - **History for the variants you follow.** A variant on the watchlist or with a price alert collects a price for every day you scan.
+- **Charts: Spread shows how much is on offer at which price.** One bar per day replaces the box plots: a thin stem for the cheapest quarter of the units, a thick bar for the middle half, gold below Fair and violet above. It builds up from your next full scan on and reaches back 90 days.
 - **Crafting: the search box filters Top crafts.** Type part of a name and the list narrows to it, with matches outside the list, materials included, right below. Contributed by Scubakay.
 - **Live Snipe: the play button stays until a snipe runs.** With the auction house open, one click on the arrow at the minimap starts your snipes and turns to the Live Snipe tab, whatever tab of Midas you are on.
 - **Fixed: disenchant values of low-level weapons.** Uncommon weapons of item level 21-30 counted Astral Essence, but outside TBC they give Greater Magic Essence, so their value was far too high in the tooltip, in Crafting and in Disenchant deals. On Classic Era and WoW Forever, gear above item level 65 no longer lists materials from Outland.
+- **Fixed: Ledger lists every item of a flow.** Clicking a flow showed only its eight most valuable items, so the list came to less than the band; now all of them stand there, and what was not recorded per item has a line of its own. Up to 40 items per flow and day are kept from now on, up from 12.
+- **Fixed: Sells counts what you sold lately.** ~N/day in Top crafts, tooltips and Charts averaged your auctions over up to 60 days, so items that had not sold for weeks still looked busy; it now shows the units you sold per day over the last 14 days.
+- **Pop-ups: a shorter sold message.** It names the item and your price, without the note about the mail.
 
 ## 1.4.12 – 2026-12-28
 - **Crafting: craft right from the tab.** Contributed by Scubakay.

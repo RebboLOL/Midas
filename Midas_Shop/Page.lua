@@ -187,7 +187,7 @@ local function itemLeave(self)
 end
 
 local function itemClick(self, mouse)
-  local item = self.item
+  local item, ui = self.item, self.kit or ui   -- kit: a row of the Start tile
   if not item or core().modClick(item) then return end
   if mouse == "RightButton" then
     ui.ItemMenu(item)
@@ -889,9 +889,141 @@ function P.OnHide()
   shown = false
 end
 
+-- ===== the tile on Midas' Start page =========================================
+-- Reads only: what of the active list is at or below its limit, the closest
+-- ones behind it, then the best disenchant deals of the last full scan.
+do
+  local TROW = 20
+  local tile, tileW, tileH, queued
+
+  local function tcol(fs, key)
+    local c = tile.ui.Colors()[key]
+    fs:SetTextColor(c[1], c[2], c[3])
+  end
+
+  local function text(parent, size, color, weight)
+    local fs = tile.ui.Text(parent, size, color, weight)
+    fs:SetWordWrap(false); fs:SetJustifyH("LEFT")
+    return fs
+  end
+
+  -- a sum for a small place: from 1g on without the copper
+  local function brief(c)
+    local a = math.abs(c)
+    if a >= 10000 then a = floor(a / 100 + 0.5) * 100 end
+    return L.Money(a)
+  end
+
+  local function row(i)
+    local b = tile.rows[i]
+    if b then return b end
+    b = CreateFrame("Button", nil, tile)
+    b:SetHeight(TROW - 1)
+    b:RegisterForClicks("LeftButtonUp", "RightButtonUp")
+    b.icon = b:CreateTexture(nil, "ARTWORK")
+    b.icon:SetSize(16, 16); b.icon:SetPoint("LEFT", 0, 0); b.icon:SetTexCoord(0.08, 0.92, 0.08, 0.92)
+    b.val = text(b, "body", "text", "medium"); b.val:SetPoint("RIGHT", 0, 0); b.val:SetJustifyH("RIGHT")
+    b.name = text(b, "body", "text"); b.name:SetPoint("LEFT", 22, 0); b.name:SetPoint("RIGHT", b.val, "LEFT", -8, 0)
+    b:SetScript("OnEnter", function(self) if self.item then tile.ui.ShowItemTip(self, self.item) end end)
+    b:SetScript("OnLeave", function() tile.ui.HideTip() end)
+    b.kit = tile.ui
+    b:SetScript("OnClick", itemClick)
+    tile.rows[i] = b
+    return b
+  end
+
+  function P.TileBuild(frame, kit)
+    tile = frame
+    tile.ui, tile.rows, tile.heads = kit, {}, {}
+    for i = 1, 2 do
+      tile.heads[i] = { l = text(tile, "small", "muted", "medium"), r = text(tile, "small", "sub") }
+      tile.heads[i].r:SetJustifyH("RIGHT")
+    end
+    tile.note = text(tile, "body", "sub")
+    tile.note:SetWordWrap(true); tile.note:SetJustifyV("TOP"); tile.note:SetSpacing(3)
+    tile.note:SetPoint("TOPLEFT", 0, -4)
+  end
+
+  function P.TileRefresh(frame, w, h)
+    tileW, tileH = w, h
+    local c = core()
+    local list = c.rows()
+    local _, under, save = L.Summary(list)
+    local deals = c.deOn() and c.deals() or nil
+    -- the deals are worked out once, after this drawing
+    if c.deOn() and deals == nil then c.dealsSoon() end
+    local nD = deals and #deals or 0
+    -- a wide tile puts the two parts side by side
+    local wide = w >= 560 and #list > 0 and nD > 0
+    local colW = wide and floor((w - 24) / 2) or w
+    local n, nh = 0, 0
+    local function head(x, y, l, r)
+      nh = nh + 1
+      local t = tile.heads[nh]
+      t.r:ClearAllPoints(); t.r:SetPoint("TOPRIGHT", tile, "TOPLEFT", x + colW, -y)
+      t.l:ClearAllPoints(); t.l:SetPoint("TOPLEFT", x, -y); t.l:SetPoint("RIGHT", t.r, "LEFT", -8, 0)
+      t.l:SetText(l); t.r:SetText(r)
+      t.l:Show(); t.r:Show()
+    end
+    local function put(x, y, id, str, key)
+      n = n + 1
+      local b = row(n)
+      b.item = tostring(id)
+      b:ClearAllPoints(); b:SetPoint("TOPLEFT", x, -y); b:SetWidth(colW)
+      b.icon:SetTexture(c.itemIcon(id)); b.name:SetText(c.itemName(id))
+      b.val:SetText(str); tcol(b.val, key)
+      b:Show()
+    end
+    -- the rows each part gets: the list first, the deals at least one
+    local room = floor((h - 18) / TROW)
+    local a, d
+    if wide or #list == 0 or nD == 0 then a, d = min(#list, room), min(nD, room)
+    else
+      room = floor((h - 36) / TROW)
+      a = min(#list, max(1, room - min(nD, max(1, floor(room / 2)))))
+      d = min(nD, max(0, room - a))
+    end
+    if a > 0 then
+      head(0, 2, L.Active(c.db()).name:upper(), under > 0 and (under .. " under your limit" .. DOT .. "save " .. brief(save))
+        or "none under your limit yet")
+      for i = 1, a do
+        local r = list[i]
+        local id = tonumber(r.key) or r.key
+        if r.gone then put(0, 18 + (i - 1) * TROW, id, "gone", "muted")
+        elseif not r.now then put(0, 18 + (i - 1) * TROW, id, "no price", "muted")
+        else
+          local s = brief(r.now)
+          if r.dist and not r.under then s = s .. DOT .. "+" .. floor(r.dist * 100 + 0.5) .. "%" end
+          put(0, 18 + (i - 1) * TROW, id, s, r.under and "green" or "sub")
+        end
+      end
+    end
+    if d > 0 then
+      local x, y = wide and colW + 24 or 0, (wide or a == 0) and 0 or 18 + a * TROW
+      head(x, y + 2, "DISENCHANT DEALS", nD .. (nD == 1 and " deal" or " deals"))
+      for i = 1, d do put(x, y + 18 + (i - 1) * TROW, deals[i].id, "+" .. brief(deals[i].profit), "green") end
+    end
+    for i = n + 1, #tile.rows do tile.rows[i]:Hide(); tile.rows[i].item = nil end
+    for i = nh + 1, 2 do tile.heads[i].l:Hide(); tile.heads[i].r:Hide() end
+    tile.note:SetShown(n == 0)
+    tile.note:SetWidth(w); tile.note:SetHeight(max(14, h - 4))
+    tile.note:SetText("Your list is empty. Right-click any item in Midas and pick Add to shopping list, then set the most you want to pay.")
+  end
+
+  -- the tile alone is drawn again, shortly after a change and only while it is seen
+  function P.TileChanged()
+    if queued or not (tile and tileW and tile:IsVisible()) then return end
+    queued = core().later(0.3, function()
+      queued = nil
+      if tile:IsVisible() then pcall(P.TileRefresh, tile, tileW, tileH) end
+    end)
+  end
+end
+
 -- the module's data changed: the open tab is drawn again
 function P.Changed()
   if shown and ui then pcall(ui.RequestRefresh) end
+  P.TileChanged()
 end
 
 function P.Shown() return shown end

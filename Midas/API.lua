@@ -538,7 +538,7 @@ function API.GetMarketInfo(item)
     score = m.score, margin = m.margin, confidence = m.conf, delta = m.delta,
     avgQty = m.avgQty, days = m.days, lastDay = m.lastDay,
     lastSeen = m.lastDay and (m.lastDay * 86400 + M.C.SCAN_DAY_0) or nil,
-    liquidity = m.liqLabel, soldPerDay = m.speed,
+    liquidity = m.liqLabel, soldPerDay = m.maxPerDay,
   }
 end
 

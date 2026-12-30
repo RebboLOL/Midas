@@ -355,7 +355,8 @@ end
 -- ===== automatic limits ======================================================
 -- The limits of an item on Auto come from its market instead of from typing:
 -- the buy limit lies a share below the normal price - or below the sell wall,
--- where that is lower - and the sell limit at the price the market sells at. Both follow the market as it moves.
+-- where that is lower - and the sell limit at the price the market sells at. Both follow the market as it moves,
+-- but the normal price never stands above Fair: a spiked market is no reason to pay more.
 --
 -- the rows of a list as a price ladder: { price, qty, own } per unit price,
 -- cheapest first. A row of an item list counts as one unit, as it does for
@@ -399,7 +400,7 @@ L.AUTO_WALL_MIN = 5     -- and to at least this many units
 --   sell     "wall": one copper under the price at which the offers above the
 --            buy limit add up to L.AUTO_WALL of the units; "low": one copper under the cheapest regular offer;
 --            "off": no sell limit
---   fair     the item's Fair price, if known
+--   fair     the item's Fair price, if known: the most the normal price can be
 --   ref      the normal price the limits stood on so far (nil = first look)
 --   match    the sell limit is the price itself, not one copper under it
 --   dt/trail seconds since then, and the seconds the limits take to follow a
@@ -430,6 +431,9 @@ function L.AutoLimits(levels, o)
       ref = ref + (raw - ref) * k
     end
   end
+  -- Fair is the ceiling. The list alone cannot tell a spike: dear offers behind
+  -- a big cheap block lift its level, and the buy limit would clear the block
+  if ref and fair and ref >= fair then ref, from = fair, "fair" end
   local out = { ref = ref, from = from, level = level, listed = total }
   if not ref then return out end
   local buy = floor(ref * (100 - pct) / 100)
@@ -475,7 +479,7 @@ function L.AutoLimits(levels, o)
   return out
 end
 
--- Auto goes by the market, so its limits climb with a price that spikes. How far
+-- A market can spike far above Fair; Auto then keeps its buy limit below Fair. How far
 -- a price stands above Fair, in percent, once it is `from` times Fair or more
 -- (nil = it is not, or no Fair is known).
 L.WARN_MARKET = 1.25    -- the market as a whole
