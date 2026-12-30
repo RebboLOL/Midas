@@ -3,7 +3,7 @@
 --
 -- The auction house as one picture: every item with a market is a tile, as
 -- large as what is offered of it near the market price is worth, green where
--- it got cheaper and red where it got dearer, in groups such as Herbs or
+-- it got cheaper and red where it got more expensive, in groups such as Herbs or
 -- Enchanting. A tab, and a tile for the Start page.
 --
 -- Only reads: the prices and the offer book of the last full scan. The items
@@ -278,7 +278,7 @@ local desc = {
 
   settings = {
     group = { name = "Market map",
-              blurb = "The auction house as one picture: large tiles for what is worth most, green where it got cheaper, red where it got dearer. The same switches stand on the tab; the tile on the Start page follows them." },
+              blurb = "The auction house as one picture: large tiles for what is worth most, green where it got cheaper, red where it got more expensive. The same switches stand on the tab; the tile on the Start page follows them." },
     options = {
       seg("items", "set", "Items", "Gear and recipes are mostly single pieces at high prices: with them on, materials get small.",
         { { key = "mats", label = "Mats + consumables" }, { key = "all", label = "+ Gear, recipes" } },
@@ -296,7 +296,7 @@ local desc = {
     { id = "about", title = "Market map",
       tags = { "treemap", "heatmap", "stock map", "overview", "market", "sectors", "gainers", "losers" },
       body = "The auction house as one picture. Every tile is an item of your last full scan, sorted into groups such as Herbs, Enchanting or Consumables.\n\n"
-        .. "The color tells how the price moved: green got cheaper, red got dearer, the stronger the color the more. Switch between 1 day, 7 days and the distance to Fair; the scale stands at the bottom right.\n\n"
+        .. "The color tells how the price moved: green got cheaper, red got more expensive, the stronger the color the more. Switch between 1 day, 7 days and the distance to Fair; the scale stands at the bottom right.\n\n"
         .. "Hover a tile for its tooltip and the numbers behind it, click it for its chart, right-click it for the item menu. Click the name of a group to see this group alone, and once more to go back.\n\n"
         .. "On the map are items with prices of at least 4 days and 5 units on offer. Small items that would be too tiny to read are left out; the line at the bottom says how many are shown.\n\n"
         .. "For the Start page there is a tile: right-click a card title there and pick Arrange tiles; 2x2 or 2x3 in its title row makes it two rows high. A click on a group's name shows that group alone right there, the tab keeps its own choice.",

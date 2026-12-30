@@ -4118,7 +4118,7 @@ local ok, err, field = MidasAPI.RegisterModule({
         get = function() return db().probe == true end,
         set = function(v) db().probe = v and true or false; redraw() end },
       { id = "guard", kind = "switch", title = "Buy limit guard", def = true,
-        desc = "A typed buy limit at or above the item's normal price buys nothing: the button shows CHECK LIMIT instead of BUY until the limit is lowered. So a slip - 4g typed for 4s - cannot buy the whole market. The normal price is the market level, the price half of the units listed are at or below (with only a few units listed: the dearest of them); a limit up to the Fair price of Midas always counts. Limits set by Auto are not checked. Off: every typed limit counts as it stands.",
+        desc = "A typed buy limit at or above the item's normal price buys nothing: the button shows CHECK LIMIT instead of BUY until the limit is lowered. So a slip - 4g typed for 4s - cannot buy the whole market. The normal price is the market level, the price half of the units listed are at or below (with only a few units listed: the most expensive of them); a limit up to the Fair price of Midas always counts. Limits set by Auto are not checked. Off: every typed limit counts as it stands.",
         tags = { "guard", "safety", "typo", "buy limit", "too high", "protect" },
         get = function() return db().guard ~= false end,
         set = function(v)

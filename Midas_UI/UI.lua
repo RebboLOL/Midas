@@ -8914,7 +8914,7 @@ M.NEWS = {
   {
     id = "map-1.4.14", version = "1.4.14", title = "Market map",
     text = "The auction house as one picture. Every item of your last full scan is a tile, the larger the more of it "
-      .. "is on offer near its market price: green got cheaper, red got dearer. Click a tile for its chart, or a "
+      .. "is on offer near its market price: green got cheaper, red got more expensive. Click a tile for its chart, or a "
       .. "group's name to see that group alone.",
     where = "Market map tab   \194\183   Start  \226\128\186  Arrange tiles",
     preview = "marketmap", needs = "marketmap",
@@ -8953,7 +8953,7 @@ M.GUIDE = {
     open = function() M.EnsureUI(); M.frame:Show(); M.SelectTab(TAB.Watchlist) end,
   },
   {
-    kicker = "MIDAS \194\183 GET STARTED", title = "Fair tells you cheap or dear",
+    kicker = "MIDAS \194\183 GET STARTED", title = "Fair tells you cheap or expensive",
     text = "Fair is what an item really clears at on your realm: weeks of scans, spikes "
       .. "trimmed, capped by real sales. Current is the cheapest buyout right now. Green = "
       .. "under Fair (consider buying), red = over Fair (consider selling); Score ranks "

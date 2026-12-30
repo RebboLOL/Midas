@@ -184,11 +184,11 @@ local function barText()
   local function g(v) return WHT .. M.MoneyPlain(v) .. "|r" end
   local from = e.id and ("The picture shows " .. WHT .. e.name .. "|r from your full scan of " .. M.DayLabelW(M.DayOf(e.ts)) .. ", " .. M.Clock(e.ts) .. ". ")
     or "The picture shows an example, until a full scan of yours has an item on your watchlist that shows all parts clearly. "
-  local t = "One bar stands for one full scan. It lines up every unit on offer from cheap to dear and marks the prices on the way. "
+  local t = "One bar stands for one full scan. It lines up every unit on offer from cheap to expensive and marks the prices on the way. "
     .. from .. "Of " .. WHT .. e.units .. "|r units, the cheapest quarter costs " .. g(e.low) .. " to " .. g(e.q[1])
     .. ": the thin stem, which starts at the price line. The middle half reaches up to " .. g(e.q[3])
     .. ": the thick bar. The notch at " .. g(e.q[2]) .. " is the halfway mark. The dimmer stem runs on to " .. g(e.q[4])
-    .. ", and the dearest 5% are left out, so one absurd auction cannot stretch the bar."
+    .. ", and the most expensive 5% are left out, so one absurd auction cannot stretch the bar."
   if e.fair then t = t .. " In the bar gold is below Fair (" .. g(e.fair) .. ") and violet above it; the offer book shows prices below Fair in green." end
   return t
 end
@@ -284,7 +284,7 @@ local E = {
   { id = "sp_stem", t = "spread", sec = "What the shape tells you", kind = "term", title = "Long stem below the bar",
     body = "The cheap end is thinly stocked. Once those few units are sold, the lowest price can jump up to the bar.", tags = { "spread bars", "thin", "buyout" } },
   { id = "sp_notch", t = "spread", sec = "What the shape tells you", kind = "term", title = "Notch low in the bar",
-    body = "Within the middle half the units crowd at the cheaper end; a notch near the top means they crowd at the dearer end.", tags = { "spread bars", "median", "50%" } },
+    body = "Within the middle half the units crowd at the cheaper end; a notch near the top means they crowd at the more expensive end.", tags = { "spread bars", "median", "50%" } },
   { id = "sp_color", t = "spread", sec = "What the shape tells you", kind = "term", title = "Gold and violet",
     body = "Gold units ask less than Fair of that day, violet ones more. Fair is built from each day's lowest price, so a mostly violet bar is normal; a mostly gold one means that much of the supply is cheap.", tags = { "spread bars", "colors", "purple" } },
   { id = "sp_month", t = "spread", sec = "A month of bars", demo = "month", title = "What a full month shows",
@@ -307,7 +307,7 @@ local E = {
     body = ODDS_TEXT, go = { { "Fair", "@fair" }, { "Sell speed", "@speed" } },
     tags = { "sell odds", "odds", "chance", "probability", "sell chance", "will it sell", "percent", "curve" } },
   { id = "speed", t = "selling", sec = "Will it sell?", demo = "speed", title = "Sell speed and liquidity",
-    body = "Fast, Steady, Slow or Illiquid comes from the quantity the market lists on average: 300 or more, 100 or more, 20 or more, fewer. For items you trade, ~N/day adds how many you sold per day over the last 14 days. Most auctions that come back were not too dear \226\128\148 too many were posted: list no more than the market takes in a day.",
+    body = "Fast, Steady, Slow or Illiquid comes from the quantity the market lists on average: 300 or more, 100 or more, 20 or more, fewer. For items you trade, ~N/day adds how many you sold per day over the last 14 days. Most auctions that come back were not too expensive \226\128\148 too many were posted: list no more than the market takes in a day.",
     tags = { "liquidity", "sell speed", "fast", "steady", "slow", "illiquid", "per day", "volume", "demand" } },
   { id = "quick", t = "selling", sec = "Will it sell?", title = "Quick-sell",
     body = "2% under the lower of Current and Fair: sells faster than at Fair, at the cost of some margin. For when you want gold now.",

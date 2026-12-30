@@ -1258,7 +1258,7 @@ local function PlaceSpreadToggle(canvas)
     if T.HelpTip then
       T.HelpTip(spreadToggle, "Price spread", {
         "Shows how the units on offer spread over the prices, one bar per day behind the price line.",
-        "Thin stem = the cheapest 25% of the units. Thick bar = the middle half, with a notch where half of them are listed. Dimmer stem = up to 95%, fading out where it leaves the chart; the dearest 5% are left out.",
+        "Thin stem = the cheapest 25% of the units. Thick bar = the middle half, with a notch where half of them are listed. Dimmer stem = up to 95%, fading out where it leaves the chart; the most expensive 5% are left out.",
         "Gold = below Fair, violet = above it.",
         "Midas records this at every full scan and keeps 90 days. Days without your own full scan show the price line only. Hover a day for the numbers.",
         "Help > Spread bars takes one of your bars apart and shows a whole month of them." })
@@ -3390,7 +3390,7 @@ local function HelpBook(canvas, e, w, H, kk, plain)
     local pu = T.C.purple or T.C.accent
     b.fair = b:CreateTexture(nil, "OVERLAY"); b.fair:SetHeight(1); b.fair:SetColorTexture(pu[1], pu[2], pu[3], 0.9)
     b.foot = T.Text(b, T.SIZE.tiny, "muted"); b.foot:SetPoint("BOTTOMLEFT", 82, 0)
-    b.foot:SetText("the dearest 5% are not shown")
+    b.foot:SetText("the most expensive 5% are not shown")
     canvas._book = b
   end
   b:ClearAllPoints(); b:SetPoint("TOPLEFT", canvas, "TOPLEFT", 0, 0); b:SetSize(w, H)
@@ -3969,7 +3969,7 @@ function M.RenderHelpHeat(canvas)
   local kx, ky, sw = x1 + 26, H - top - rh / 2, 26
   local step = math.max(16 * kk, math.min(24, (H - top - rh) / 6))
   local keys = {
-    { "price", -0.08, "cheaper than Fair, full green from 8%" }, { "price", 0.08, "dearer than Fair, full red from 8%" },
+    { "price", -0.08, "cheaper than Fair, full green from 8%" }, { "price", 0.08, "more expensive than Fair, full red from 8%" },
     { "price", 0, "close to Fair" }, { "hatch", nil, "no scan in these three hours" }, { "never", nil, "never scanned at this time" } }
   Label(canvas, kx, H - 7 * kk, "One cell: three hours of one day", "LEFT", mr, mg, mb)
   for i, k in ipairs(keys) do
