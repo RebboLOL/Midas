@@ -3387,7 +3387,7 @@ local ok, err, field = MidasAPI.RegisterModule({
 
   -- the tile on the Start page (Midas from 1.4.0 on)
   tile = MidasAPI.Has and MidasAPI.Has("tiles") and {
-    title = "LIVE SNIPE", sizes = { 1, 2, 3 }, size = 1,
+    title = "LIVE SNIPE", sizes = { 1, 2, 3 }, high = true, size = 1,
     Build = function(frame, ui) S.Page.TileBuild(frame, ui) end,
     Refresh = function(frame, w, h) S.Page.TileRefresh(frame, w, h) end,
   } or nil,

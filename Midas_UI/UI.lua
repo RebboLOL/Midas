@@ -8911,6 +8911,20 @@ M.NEWS = {
       if d and d.index then M.SelectTab(d.index) end
     end,
   },
+  {
+    id = "map-1.4.14", version = "1.4.14", title = "Market map",
+    text = "The auction house as one picture. Every item of your last full scan is a tile, the larger the more of it "
+      .. "is on offer near its market price: green got cheaper, red got dearer. Click a tile for its chart, or a "
+      .. "group's name to see that group alone.",
+    where = "Market map tab   \194\183   Start  \226\128\186  Arrange tiles",
+    preview = "marketmap", needs = "marketmap",
+    open = function()
+      M.EnsureUI()
+      M.frame:Show()
+      local d = M.TabDesc and M.TabDesc("marketmap")
+      if d and d.index then M.SelectTab(d.index) end
+    end,
+  },
 }
 
 -- ===== Get-started tour =====================================================
@@ -9398,6 +9412,30 @@ local function drawShopPreview(f)
   fs:SetPoint("TOPLEFT", 14, -118); fs:SetText("it finds \194\183 you buy")
 end
 
+-- tiny market map: a few tiles in the colors of the real one
+-- (on M: this file is close to Lua's limit of local names)
+function M.DrawMapPreview(f)
+  local G, R, N = C.green, C.red, C.bg2
+  local tiles = { { 0, 0, 74, 62, -0.5, "\226\136\1463.6%" }, { 0, 63, 74, 41, 0.3, "+1.4%" }, { 75, 0, 46, 44, 0.75, "+12%" },
+    { 122, 0, 38, 44, -1, "" }, { 75, 45, 40, 32, 0, "0%" }, { 116, 45, 44, 32, -0.3, "" }, { 75, 78, 28, 26, -0.75, "" },
+    { 104, 78, 28, 26, 0.5, "" }, { 133, 78, 27, 26, -0.3, "" } }
+  for _, t in ipairs(tiles) do
+    local k, to, dim = math.abs(t[5]), t[5] < 0 and G or R, t[5] < 0 and 0.64 or 0.72
+    local rgb = {}
+    for i = 1, 3 do rgb[i] = N[i] * 1.3 + (to[i] * dim - N[i] * 1.3) * k end
+    local x = f:CreateTexture(nil, "ARTWORK")
+    x:SetColorTexture(rgb[1], rgb[2], rgb[3], 1)
+    x:SetPoint("TOPLEFT", 10 + t[1], -12 - t[2]); x:SetSize(t[3], t[4])
+    if t[6] ~= "" then
+      local fs = T.Text(f, T.SIZE.tiny, "text", T.FONT_SEMI)
+      fs:SetPoint("CENTER", x, "CENTER", 0, 0); fs:SetText(t[6])
+    end
+  end
+  local TL = C.teal or C.accent
+  local fs = T.Text(f, T.SIZE.tiny, "text", T.FONT_SEMI); fs:SetTextColor(TL[1], TL[2], TL[3])
+  fs:SetPoint("TOPLEFT", 14, -122); fs:SetText("green = cheaper")
+end
+
 -- tiny crafting tree: three materials feed one product, each priced now (gold)
 -- over Fair (purple); regions only, like every preview
 local function drawCraftingPreview(f)
@@ -9578,7 +9616,8 @@ local function renderNews(f)
     elseif item.preview == "datalink" then drawDatalinkPreview(f.preview)
     elseif item.preview == "home" then drawHomePreview(f.preview)
     elseif item.preview == "snipe" then drawSnipePreview(f.preview)
-    elseif item.preview == "shop" then drawShopPreview(f.preview) end
+    elseif item.preview == "shop" then drawShopPreview(f.preview)
+    elseif item.preview == "marketmap" then M.DrawMapPreview(f.preview) end
   end
   f.pager:SetText(f._idx .. " / " .. n)
   local multi = n > 1

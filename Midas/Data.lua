@@ -1660,6 +1660,27 @@ function M.SpreadDays(itemID)
   return days
 end
 
+-- { p25, p50, p75, p95 } of the day of the offer book alone, and that day: one
+-- day is read instead of up to 90, so a walk over many items can ask for it
+function M.SpreadOfBook(itemID)
+  local id = tonumber(itemID)
+  local book = id and M.db and bookOf(M.RealmKey())
+  local bts = book and tonumber(book.ts)
+  if not bts then return nil end
+  local day = M.DayOf(bts)
+  local store = type(M.db.spread) == "table" and M.db.spread[M.RealmKey()]
+  local s = type(store) == "table" and store[day]
+  if type(s) == "string" then
+    local _, e = s:find(";" .. enc36(id) .. ":", 1, true)
+    if not e then return nil end
+    local a, b, d, f = s:match("^(%w+),(%w+),(%w+),(%w+)", e + 1)
+    a, b, d, f = a and dec36(a), b and dec36(b), d and dec36(d), f and dec36(f)
+    if not (a and b and d and f) then return nil end
+    return { a, a + b, a + b + d, a + b + d + f }, day
+  end
+  return (M.BookSpread(id)), day
+end
+
 function M.CommitDepth(acc, now)
   M.db.book = M.db.book or {}
   local items, qty, spread = {}, {}, {}
