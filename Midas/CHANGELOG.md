@@ -2,7 +2,7 @@
 
 ## 1.4.14 – 2026-12-30
 - **Market map: a new module.** The auction house as one picture, in a tab of its own: every item of your last full scan is a tile, in groups such as Herbs, Enchanting or Consumables. After the update, restart the game once instead of using /reload.
-  - **Green got cheaper, red got dearer.** Since yesterday, in 7 days or against Fair, whichever you pick.
+  - **Green got cheaper, red got more expensive.** Since yesterday, in 7 days or against Fair, whichever you pick.
   - **Large tiles for large markets.** A tile grows with what is on offer near the market price; overpriced offers do not count.
   - **From the picture to the item.** Hover a tile for its tooltip, click it for its chart, or click a group's name to see that group alone.
   - **For the Start page too.** Right-click a card title and pick Arrange tiles to put the map there. A click on a group's name shows that group alone, right on the tile.
