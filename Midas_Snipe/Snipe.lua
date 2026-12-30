@@ -91,6 +91,7 @@ local A = {
   KNOWN = 5,        -- seconds the offers above the limit are good for that
   LEFT = 2.5,       -- seconds the rest named by a refused price stays on the button
   CALM = 0.5,       -- an armed button keeps the line free this much longer: the press comes now
+  SETTLE = 1.5,     -- seconds after a failed purchase without a price check, unless a fresh list is in
   TROUBLE = 0.8,    -- seconds a price may still come after the game dropped a request
   GLANCE = 0.2,     -- the button's rest when it turns from watching to another item's BUY
   DOUBT = 10,       -- an unanswered price question may still be answered this long
@@ -1279,6 +1280,8 @@ function A.checkQty(r)
   if #runs > 1 and focusRun(t) ~= r then return nil end
   -- the answer names no item: with an older question open it could not be told apart
   if A.doubts()[1] or A.hung[1] or A.scans() then return nil end
+  -- the game loses a price question sent right behind a failed purchase: the list first
+  if A.failedAt and k.at <= A.failedAt and t - A.failedAt < A.SETTLE then return nil end
   local most = min(A.CHECK, floor(funds() / r.buyMax))
   local cap = A.most(r.id)
   if cap then most = min(most, cap - (r.got or 0)) end
@@ -3950,6 +3953,7 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
     if r.phase == "buying" and r.plan and r.plan.commodity then
       -- with an older one still open it may have been that one's: both stay open
       if A.hung[1] then A.doubtful(r) else A.unowe(r.plan) end
+      A.failedAt = now()
       rescan(r, "failed")
       reweigh()
     end
