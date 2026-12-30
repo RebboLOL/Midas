@@ -6,8 +6,13 @@
 -- its item again every few seconds and compares the answer with the limits.
 -- It never buys or posts by itself: every purchase and every post is one press
 -- of the player on an action button. The dock's button stays at one place and
--- changes its function with the market (BUY / CONFIRM / SELL / watching); each
--- terminal on the Live Snipe tab carries a button of its own.
+-- changes its function with the market (BUY / SELL / watching); each terminal on
+-- the Live Snipe tab carries a button of its own.
+--
+-- A commodity purchase is two calls to the game: ask for the price, then buy at
+-- it. The one press on BUY covers both - the second goes out by itself only as
+-- the answer to that press, once, and only if the price is no higher than the
+-- list showed. Settings > Confirm before buying asks for a second press.
 --
 -- Speed comes first: an armed BUY and a purchase under way go before every
 -- other question, and the offer books are drawn a moment after the buttons.
@@ -74,6 +79,21 @@ local A = {
   AFTER = 10,       -- seconds an item is watched closely once its bait was seen last
   MISSES = 3,       -- offers missed in a row that make an item hand its focus on
   REST = 4,         -- and for this long at least, until every other snipe was asked for
+  -- the game takes 100 searches a minute (its own documentation), whoever asks
+  asked = {},       -- when the last ones went out, those of others as well
+  PACE = 88,        -- the most a round of the snipes uses in a minute
+  FREE = 45,        -- up to here a round is not slowed down
+  PACE_HOT = 98,    -- the most with an item in focus
+  PACE_FIND = 70,   -- the finder leaves room for the snipes ...
+  FIND_SHARE = 6,   -- ... but gets a question every so many seconds next to many of them
+  CALM = 0.5,       -- an armed button keeps the line free this much longer: the press comes now
+  TROUBLE = 0.8,    -- seconds a price may still come after the game dropped a request
+  GLANCE = 0.2,     -- the button's rest when it turns from watching to another item's BUY
+  DOUBT = 10,       -- an unanswered price question may still be answered this long
+  BRIEF = 4,        -- one that perhaps was answered already: this long
+  asks = {},        -- those questions: { qty, from, till }
+  pays = {},        -- purchases whose gold has not left yet: { r, p, reserve, till, won }
+  TRIES = 300,      -- attempts kept for /midas snipe stats
 }
 
 local ahOpen = false
@@ -89,7 +109,6 @@ local stopNote              -- what the dock says while nothing runs
 local finder = { phase = "idle", found = {} }   -- the opportunity search
 local flyout
 local active = false        -- the master switch (MidasSnipeDB.enabled) as it stands
-local pay = nil            -- the purchase whose gold has not left yet: { r, at, till, reserve }
 local LEAD_GUARD = 0.35    -- seconds the dock's button rests after it turned to another item
 local lead, leadId, leadAt = nil, nil, nil   -- the snipe the one action button serves, its item, when it changed
 local typing = 0            -- fields of the dock that hold the cursor
@@ -830,12 +849,10 @@ end
 
 -- ===== the decision ==========================================================
 local function funds()
-  local f = GetMoney() or 0
+  local held = A.held()
+  local f = max(0, (GetMoney() or 0) - held)
   local b = db().budget or 0
-  if b > 0 then
-    local held = (pay and now() <= pay.till) and pay.reserve or 0
-    f = min(f, max(0, b - (db().used or 0) - held))
-  end
+  if b > 0 then f = min(f, max(0, b - (db().used or 0) - held)) end
   return f
 end
 
@@ -888,7 +905,10 @@ local function evaluate(r, answer)
   if plan.kind ~= "wait" then r.missed = nil end   -- the next chance is here
   -- the offers went before the player pressed: others bought them (an empty
   -- answer proves nothing yet)
-  if answer and was == "buy" and plan.kind ~= "buy" and not r.bareAt then A.missed(r) end
+  if answer and was == "buy" and plan.kind ~= "buy" and not r.bareAt then
+    A.note({ id = r.id, q = units, r = "gone", a = A.ms(r.hitAt) })
+    A.missed(r)
+  end
   if plan.small then
     r.baitTill = now() + A.AFTER
     r.due = min(r.due or 0, (r.sentAt or 0) + FOCUS_GAP)
@@ -899,7 +919,10 @@ local function evaluate(r, answer)
     alert()
   end
   -- the price triggered, or more came at it: the line is this item's now
-  if plan.kind == "buy" and (was ~= "buy" or (plan.qty or 0) > units) then focusOn(r) end
+  if plan.kind == "buy" and (was ~= "buy" or (plan.qty or 0) > units) then
+    r.hitAt = now()
+    focusOn(r)
+  end
   redraw(answer and focus ~= nil and focus.r == r and r.id or nil)
 end
 
@@ -907,6 +930,46 @@ end
 -- stays armed for a purchase the money no longer covers
 local function reweigh()
   for _, r in ipairs(runs) do evaluate(r) end
+end
+
+-- ===== how the presses went: /midas snipe stats ==============================
+function A.ms(from) return from and floor((now() - from) * 1000 + 0.5) or nil end
+function A.note(e)
+  local d = db()
+  if type(d.tries) ~= "table" then d.tries = {} end
+  e.t = time()
+  if type(GetNetStats) == "function" then
+    local ok, _, _, _, world = pcall(GetNetStats)
+    if ok and type(world) == "number" then e.n = world end
+  end
+  d.tries[#d.tries + 1] = e
+  while #d.tries > A.TRIES do table.remove(d.tries, 1) end
+end
+-- the attempt a press began is over
+function A.tried(r, how)
+  local y = r.try
+  r.try = nil
+  if not y then return end
+  A.note({ id = r.id, q = y.q, r = how, a = y.a, w = y.w, b = A.ms(y.paidAt) })
+end
+function A.stats()
+  local list = type(db().tries) == "table" and db().tries or {}
+  local any = false
+  for _, x in ipairs({ { "last hour", 3600 }, { "last 24 hours", 86400 }, { "last 7 days", 604800 } }) do
+    local st = L.TryStats(list, time() - x[2])
+    if st.n + st.gone > 0 then
+      any = true
+      local function sec(v) return v and string.format("%.1f s", v / 1000) or "-" end
+      say(string.format("%s: %d presses on BUY, %d bought (%d %%). Someone was faster %d, no answer %d, failed %d, not confirmed %d. %d offers were gone before a press.",
+        x[1], st.n, st.won, st.n > 0 and floor(st.won / st.n * 100 + 0.5) or 0,
+        st.fast, st.silent, st.failed + st.short, st.lapsed, st.gone))
+      if st.n > 0 then
+        say(string.format("  typical times: your press %s after BUY, the price %s later, the purchase %s after that; ping %s ms.",
+          sec(st.ms_a), sec(st.ms_w), sec(st.ms_b), st.ms_n and tostring(st.ms_n) or "-"))
+      end
+    end
+  end
+  if not any then say("no presses on BUY recorded yet.") end
 end
 
 -- back to watching; asks the auction house again at once. The rows read
@@ -918,6 +981,8 @@ end
 local function rescan(r, why, through)
   if not r or not r.live then return end
   local bought = r.plan ~= nil and r.plan.kind == "buy"
+  A.tried(r, through and "won" or why or "failed")
+  r.trouble, r.again, r.sent = nil, nil, nil
   r.phase, r.phaseAt, r.plan, r.due = "scan", now(), nil, 0
   r.missed = why and { at = now(), why = why } or nil
   -- the tile keeps showing the last answer, greyed, until the next one is in;
@@ -933,8 +998,300 @@ local function rescan(r, why, through)
   redraw()
 end
 
-local function cancelQuote()
-  if AH.CancelCommoditiesPurchase then pcall(AH.CancelCommoditiesPurchase) end
+-- A price question given up before its answer came may still be answered: that
+-- answer must not count for the next one (L.QuoteStep).
+-- brief: only perhaps open. One of as many units it may be mixed up with stands for
+-- both, and not much longer than it would have: one lost answer must not keep
+-- asking for CONFIRM.
+function A.doubt(qty, brief)
+  local t = now()
+  if brief then
+    for _, x in ipairs(A.asks) do
+      if x.qty == qty then
+        x.till = max(x.till, min(t + A.BRIEF, x.from + A.DOUBT + 2))
+        return
+      end
+    end
+  end
+  A.asks[#A.asks + 1] = { qty = qty, from = t, till = t + (brief and A.BRIEF or A.DOUBT) }
+end
+function A.doubts()
+  for i = #A.asks, 1, -1 do
+    if now() > A.asks[i].till then table.remove(A.asks, i) end
+  end
+  return A.asks
+end
+-- an answer nobody waits for: the question it belongs to is settled
+function A.settle(unit, total)
+  local _, i = L.QuoteStep({ qty = -1, total = 0 }, unit, total, { doubts = A.doubts() })
+  if type(i) == "number" then table.remove(A.asks, i) end
+end
+local function cancelQuote(r)
+  if r and r.phase == "quote" and r.plan then A.doubt(r.plan.qty) end
+  if AH.CancelCommoditiesPurchase then
+    A.calling = true
+    pcall(AH.CancelCommoditiesPurchase)
+    A.calling = nil
+  end
+end
+
+-- ===== the purchase ==========================================================
+-- While the call itself runs (A.calling) a dropped request is an older one that
+-- made room for it.
+function A.send(fn, r)
+  A.calling = true
+  local ok = pcall(AH[fn], r.id, r.plan.qty)
+  A.calling = nil
+  return ok
+end
+
+-- The game's answers in between: A.line (is the request on its way?), A.quoted
+-- (the price), A.denied (the game wants a press for the second call as well).
+function A.confirm(r, byItself)
+  local p, t = r.plan, now()
+  focusOn(r, true)
+  r.phase, r.phaseAt = "buying", t
+  r.byItself, r.sent, r.again, r.resent = byItself or nil, nil, nil, nil
+  if r.try then r.try.paidAt = t end
+  A.owe(r, p)
+  if not A.send("ConfirmCommoditiesPurchase", r) then A.unowe(p); rescan(r, "failed") end
+end
+
+-- The gold of a purchase leaves a moment after it went through, that of two in a
+-- row perhaps together. Until then it counts as spent (A.held), so the next
+-- purchase never uses it again. p: the plan that is being bought.
+function A.owe(r, p, won)
+  if #A.pays == 0 then A.purse = GetMoney() or 0 end
+  A.pays[#A.pays + 1] = { r = r, p = p, reserve = p.quote or p.total or 0, till = now() + (won and 30 or 10), won = won }
+end
+function A.spend(sum)
+  stats.spent = stats.spent + sum
+  if (db().budget or 0) > 0 then db().used = (db().used or 0) + sum end
+end
+function A.held()
+  local sum, t = 0, now()
+  for i = #A.pays, 1, -1 do
+    local e = A.pays[i]
+    if t > e.till then
+      table.remove(A.pays, i)
+      -- bought, but its gold was not seen leaving (it met a payment coming in)
+      if e.won then A.spend(e.reserve) end
+    else
+      sum = sum + e.reserve
+    end
+  end
+  return sum
+end
+function A.owed(p)
+  for i, e in ipairs(A.pays) do
+    if e.p == p then return e, i end
+  end
+end
+function A.unowe(p)
+  local e, i = A.owed(p)
+  if e and not e.won then table.remove(A.pays, i) end
+end
+function A.won(r, p)
+  local e = A.owed(p)
+  if e then e.won, e.till = true, now() + 30 elseif not p.paid then A.owe(r, p, true) end
+end
+-- gold left: how much, and whose purchase it was. Less than any of them costs is
+-- something else: a deposit, a repair. A single auction costs exactly its buyout.
+function A.paidOut()
+  A.held()
+  if #A.pays == 0 then return 0 end
+  local m = GetMoney() or 0
+  local paid = (A.purse or m) - m
+  A.purse = m
+  if paid <= 0 then return 0 end
+  -- the same sum twice: one that went through for sure, else the newer one, as the
+  -- older may have come to nothing
+  local at
+  for i, e in ipairs(A.pays) do
+    if e.reserve == paid then
+      at = i
+      if e.won then break end
+    end
+  end
+  for i, e in ipairs(A.pays) do
+    if not at and e.reserve < paid and e.p.commodity then at = i end
+  end
+  if not at then return 0 end
+  local e = table.remove(A.pays, at)
+  e.p.paid = true
+  local rest = paid - e.reserve
+  while A.pays[1] and rest > 0 and rest >= A.pays[1].reserve do
+    local x = table.remove(A.pays, 1)
+    x.p.paid, rest = true, rest - x.reserve
+  end
+  return paid - rest, e.r, e.p
+end
+
+-- a purchase of a commodity went through
+function A.booked(r, p)
+  A.won(r, p)
+  -- the game may name it only after telling of it
+  A.last = not p.named and { id = r.id, qty = p.qty, at = now() } or nil
+  stats.bought = stats.bought + (p.qty or 0)
+  r.got = (r.got or 0) + (p.qty or 0)
+  record("b", r.id, p.qty or 0, p.quote or p.total)
+  say(string.format("bought %d x %s for %s.", p.qty or 0, itemName(r.id), L.Money(p.quote or p.total)))
+end
+-- a single auction was bought: told by the game or by its gold, counted once
+function A.bookedItem(r, p)
+  if p.counted then return end
+  p.counted = true
+  stats.bought = stats.bought + 1
+  r.got = (r.got or 0) + 1
+  record("b", r.id, 1, p.total)
+  say(string.format("bought %s for %s.", itemName(r.id), L.Money(p.total)))
+  if r.live and r.phase == "buying" and r.plan == p then rescan(r, nil, true) end
+end
+-- Purchases whose answer had not come when their snipe went on or was stopped:
+-- they count when it comes after all.
+A.hung = {}
+function A.hangs(r)
+  if r.phase == "buying" and r.plan and r.plan.commodity then
+    A.hung[#A.hung + 1] = { r = r, p = r.plan, at = now() }
+  end
+end
+-- over, as it seems: its gold is held back only a moment longer
+function A.doubtful(r)
+  local e = r.plan and A.owed(r.plan)
+  if e then e.till = min(e.till, now() + 2) end
+  A.hangs(r)
+end
+-- The answer names no item. With one of those still open it belongs to the
+-- purchase the game named (COMMODITY_PURCHASED) or whose gold left, else to the
+-- one under way (cur), else to the oldest.
+function A.whose(cur, won)
+  while A.hung[1] and now() - A.hung[1].at > 20 do table.remove(A.hung, 1) end
+  if won then
+    for _, key in ipairs({ "named", "paid" }) do
+      if cur and cur.plan[key] then return nil end
+      for i, h in ipairs(A.hung) do
+        if h.p[key] then return table.remove(A.hung, i) end
+      end
+    end
+  elseif cur and (cur.plan.named or cur.plan.paid) then
+    return table.remove(A.hung, 1)
+  end
+  if cur then return nil end
+  return table.remove(A.hung, 1)
+end
+function A.named(cur, id, qty)
+  if cur and cur.id == id and cur.plan.qty == qty then cur.plan.named = true; return end
+  local l = A.last
+  if l and l.id == id and l.qty == qty and now() - l.at <= 2 then A.last = nil; return end
+  for _, h in ipairs(A.hung) do
+    if h.r.id == id and h.p.qty == qty and not h.p.named then h.p.named = true; return end
+  end
+end
+-- the answer to one of those: true if it was
+function A.lateEnd(cur, won)
+  local h = A.whose(cur, won)
+  if not h then return false end
+  if won then
+    A.booked(h.r, h.p)
+    A.fresh(h.r)
+    if h.r.live and h.r ~= cur and h.r.phase ~= "posting" then
+      if h.r.phase == "quote" or h.r.phase == "confirm" then cancelQuote(h.r) end
+      rescan(h.r, nil, true)
+    end
+    changed()
+  else
+    A.unowe(h.p)
+  end
+  reweigh()
+  return true
+end
+
+-- one press buys; the game may refuse that (A.denied) or the player not want it
+function A.onePress() return not A.refused and db().confirm ~= true end
+
+-- Also while CONFIRM is offered: a second answer may be the one that counts.
+function A.quoted(r, unit, total)
+  local p, asked = r.plan, r.phase == "quote"
+  local step, sure = L.QuoteStep(p, unit, total, {
+    funds = funds(), cap = p.cap, one = asked and r.one and A.onePress(), doubts = A.doubts(),
+    dear = type(total) == "number" and A.dear(r, total / max(1, p.qty)) and true or nil,
+  })
+  if step == "late" then table.remove(A.asks, sure); return end
+  -- it may have been another question's: then the own one is still open
+  if asked and not sure then A.doubt(p.qty, true) end
+  if r.try and asked then r.try.w = A.ms(r.phaseAt) end
+  if step == "over" or step == "short" then
+    -- The market moved since the list. Nothing was agreed on, so there is nothing
+    -- to cancel: that would only be one more message ahead of the next question.
+    rescan(r, step == "over" and "fast" or "short")
+    return
+  end
+  p.quote = total
+  if step == "buy" then
+    A.confirm(r, true)
+  else
+    r.phase, r.phaseAt = "confirm", now()
+  end
+  redraw()
+end
+
+-- The game refused the call that came without a press of its own: from now on
+-- (until the next login) CONFIRM is offered as a second press.
+function A.denied(who, what)
+  if who ~= ADDON then return end
+  if not A.calling and type(what) == "string" and not what:find("CommoditiesPurchase", 1, true) then return end
+  local r = busyRun()
+  if not r or r.phase ~= "buying" or not r.byItself then return end
+  A.refused, r.byItself = true, nil
+  A.unowe(r.plan)
+  r.phase, r.phaseAt = "confirm", now()
+  say("the game asks for a second press on every purchase: BUY, then CONFIRM.")
+  redraw()
+end
+
+-- The game keeps one request waiting; a newer one, of any addon, throws it out.
+A.LINE = {
+  AUCTION_HOUSE_THROTTLED_MESSAGE_SENT = "sent",
+  AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED = "dropped",
+  AUCTION_HOUSE_THROTTLED_SYSTEM_READY = "ready",
+}
+function A.line(what)
+  local r = busyRun()
+  local ph = r and r.phase
+  if ph == "quote" or ph == "buying" then
+    if what == "sent" and not own then      -- own: a search of the module is just going out
+      r.sent, r.again = true, nil
+    elseif what == "dropped" and not r.sent and not A.calling then
+      if ph == "quote" then
+        r.trouble = r.trouble or now()
+      elseif r.plan and r.plan.commodity and not r.resent then
+        r.again, r.resent = true, true
+      end
+    end
+  end
+  -- not from within a call of the module: the next look at the clock is near
+  if what == "ready" and not own and not A.calling then tick() end
+end
+-- a purchase that never left goes out again, once, as soon as the line is free -
+-- while the game still holds the price for it (none left: it was bought)
+function A.nudge(r, t)
+  if not r.again or r.phase ~= "buying" or not throttleReady() then return end
+  r.again = nil
+  if r.plan.paid or r.plan.named then return end
+  if AH.GetQuoteDurationRemaining then
+    local ok, left = pcall(AH.GetQuoteDurationRemaining)
+    if ok and type(left) == "number" and left <= 0 then return end
+  end
+  r.phaseAt = t
+  A.unowe(r.plan)
+  A.owe(r, r.plan)
+  A.send("ConfirmCommoditiesPurchase", r)
+end
+
+-- may a search go out now? hot: for the item in focus
+function A.may(hot)
+  if hot then return L.MayAsk(A.asked, now(), A.PACE_HOT, A.PACE) end
+  return L.MayAsk(A.asked, now(), A.PACE, A.FREE)
 end
 
 -- ===== asking the auction house ==============================================
@@ -965,6 +1322,7 @@ end
 --   * an item with bait left alone (A.lurks) takes every second question.
 -- Otherwise the snipe that has waited longest is asked for next.
 tick = function()
+  if A.pays[1] then A.held() end      -- closes what is over
   if #runs == 0 then return end
   if not ahOpen then stop("The auction house was closed."); return end
   local t = now()
@@ -973,11 +1331,13 @@ tick = function()
   local busy, hot, dirty = false, false, false
   for _, r in ipairs(runs) do
     local ph = r.phase
-    if ph == "quote" and t - r.phaseAt > QUOTE_WAIT then
-      cancelQuote(); rescan(r, "silent")
+    A.nudge(r, t)
+    if ph == "quote" and (t - r.phaseAt > QUOTE_WAIT or (r.trouble and t - r.trouble > A.TROUBLE)) then
+      cancelQuote(r); rescan(r, "silent")
     elseif ph == "confirm" and t - r.phaseAt > CONFIRM_HOLD then
-      cancelQuote(); rescan(r, "lapsed")
+      cancelQuote(r); rescan(r, "lapsed")
     elseif (ph == "buying" or ph == "posting") and t - r.phaseAt > ACT_WAIT then
+      A.hangs(r)
       rescan(r)
     end
     ph = r.phase
@@ -1002,12 +1362,16 @@ tick = function()
   if fr then
     -- asked again as soon as its answer is in; an armed button gets more room
     local gap = (fr.phase == "ready") and FOCUS_ARMED or FOCUS_GAP
-    if not fr.pending and t - fr.sentAt >= gap - 0.001 and (fr.phase == "scan" or fr.phase == "ready") then
+    local from = fr.sentAt
+    -- the press follows the BUY within a second: no question of the module in its way
+    if fr.phase == "ready" and fr.hitAt then from = max(from, fr.hitAt + A.CALM) end
+    if not fr.pending and t - from >= gap - 0.001 and (fr.phase == "scan" or fr.phase == "ready") and A.may(true) then
       fr.due = t + every      -- its place in the round once the focus is over
       sendQuery(fr)
     end
     return
   end
+  if not A.may() then return end
   local nextUp, bait
   for _, r in ipairs(runs) do
     if not r.pending and t >= r.due and (r.phase == "scan" or r.phase == "ready")
@@ -1095,7 +1459,8 @@ end)
 
 -- ===== start and stop ========================================================
 local function drop(r, note)
-  if r.phase == "quote" or r.phase == "confirm" then cancelQuote() end
+  if r.phase == "quote" or r.phase == "confirm" then cancelQuote(r) end
+  A.hangs(r)
   r.live = false
   for i, x in ipairs(runs) do
     if x == r then table.remove(runs, i); break end
@@ -1210,9 +1575,9 @@ local function limitChanged(field, copper, id, elsewhere)
   local ok, why = L.Check(buy, sell)
   if not ok then stopRun(r, why); return end
   r.buyMax, r.sellMin = buy, sell
-  if r.phase == "quote" or r.phase == "confirm" then cancelQuote() end
+  if r.phase == "quote" or r.phase == "confirm" then cancelQuote(r) end
   if r.phase ~= "buying" and r.phase ~= "posting" then
-    r.phase, r.plan = "scan", nil
+    r.phase, r.plan, r.try = "scan", nil, nil
     evaluate(r)
   end
   redraw()
@@ -1251,8 +1616,8 @@ function A.setMost(id, n, elsewhere)
   if r then
     r.got = 0
     if r.phase == "quote" or r.phase == "confirm" then
-      cancelQuote()
-      r.phase, r.plan = "scan", nil
+      cancelQuote(r)
+      r.phase, r.plan, r.try = "scan", nil, nil
     end
     evaluate(r)
   end
@@ -1291,9 +1656,9 @@ function A.set(id, on)
       local ok, why = L.Check(r.buyMax, r.sellMin)
       if not ok then stopRun(r, why); changed(); return end
     end
-    if r.phase == "quote" or r.phase == "confirm" then cancelQuote() end
+    if r.phase == "quote" or r.phase == "confirm" then cancelQuote(r) end
     if r.phase ~= "buying" and r.phase ~= "posting" then
-      r.phase, r.plan = "scan", nil
+      r.phase, r.plan, r.try = "scan", nil, nil
       A.apply(r)
       evaluate(r)
     end
@@ -1508,9 +1873,11 @@ local function findTick()
   end
   -- the player's searches, Midas' scans and every snipe go first
   if t - (f.sentAt or 0) < FIND_GAP or t < quietUntil or not throttleReady() then return end
+  local share = t - (f.sentAt or 0) >= A.FIND_SHARE and L.MayAsk(A.asked, t, A.PACE, A.PACE)
+  if not share and not L.MayAsk(A.asked, t, A.PACE_FIND, A.FREE) then return end
   if busyRun() or midasScans() or focusRun(t) then return end
   for _, r in ipairs(runs) do
-    if r.pending or t >= r.due or armedBuy(r) then return end
+    if r.pending or armedBuy(r) or (t >= r.due and not share) then return end
   end
   -- an item a snipe watches needs no second look
   while f.idx < #f.queue and runOf(f.queue[f.idx + 1].id) do f.idx = f.idx + 1 end
@@ -1663,8 +2030,9 @@ local function pick(b)
 end
 
 -- ===== the player's press ====================================================
--- One press, one step: ask for the price of a commodity purchase, confirm it,
--- buy one auction, or post. Nothing here runs without the press.
+-- One press, one step: buy at the price shown (a commodity is asked for and
+-- bought at once, see A.quoted), confirm where a second press is wanted, buy one
+-- auction, or post. Nothing here runs without the press.
 -- r: the snipe to take the step for (nil = the one the action button shows).
 local function act(r)
   if r == nil then r = lead end
@@ -1674,26 +2042,28 @@ local function act(r)
   if b and b ~= r then
     -- an offered price gives way to the press on an armed button only
     if b.phase ~= "confirm" or r.phase ~= "ready" or not r.plan then return end
-    cancelQuote(); rescan(b, "lapsed")
+    cancelQuote(b); rescan(b, "lapsed")
   end
   local p, t = r.plan, now()
   if r.phase == "ready" and p and p.kind == "buy" then
     -- the plan is as old as its answer: gold and budget are asked again now
     if (p.total or 0) > funds() then evaluate(r); return end
     focusOn(r, true)          -- the press names the item that counts now
+    r.try = { q = p.qty, a = A.ms(r.hitAt) }
     if p.commodity then
       r.phase, r.phaseAt = "quote", t
-      if not pcall(AH.StartCommoditiesPurchase, r.id, p.qty) then rescan(r) end
+      r.one, r.sent, r.trouble = A.onePress(), nil, nil
+      p.cap = db().drift == true and r.buyMax or nil
+      if not A.send("StartCommoditiesPurchase", r) then rescan(r) end
     else
       r.phase, r.phaseAt = "buying", t
-      pay = { r = r, at = GetMoney() or 0, till = t + 10, reserve = p.total or 0 }
-      if not pcall(AH.PlaceBid, p.auctionID, p.total) then pay = nil; rescan(r) end
+      r.try.paidAt = t
+      A.owe(r, p)
+      if not pcall(AH.PlaceBid, p.auctionID, p.total) then A.unowe(p); rescan(r) end
     end
   elseif r.phase == "confirm" and p then
-    focusOn(r, true)
-    r.phase, r.phaseAt = "buying", t
-    pay = { r = r, at = GetMoney() or 0, till = t + 10, reserve = p.quote or p.total or 0 }
-    if not pcall(AH.ConfirmCommoditiesPurchase, r.id, p.qty) then pay = nil; rescan(r) end
+    if (p.quote or p.total or 0) > funds() then cancelQuote(r); rescan(r, "short"); return end
+    A.confirm(r)
   elseif r.phase == "ready" and p and p.kind == "sell" then
     -- the bags as they are now, not as they were when the plan was made
     local have, loc = bagStock(r.id)
@@ -1724,9 +2094,11 @@ local function act(r)
         if x ~= r then x.due = 0 end
       end
     end
-    -- while the item rests the others go first, so its question waits for its turn
+    -- while the item rests the others go first, so its question waits for its turn;
+    -- so it does in a busy minute, or presses in a row would use up the searches
+    -- of the other items
     if not r.pending and t - r.sentAt >= FOCUS_GAP and t >= quietUntil and throttleReady() and not midasScans()
-        and not A.resting(r, t) then
+        and not A.resting(r, t) and L.MayAsk(A.asked, t, A.FREE, A.FREE) then
       r.due = t + every
       sendQuery(r)
     else
@@ -1771,7 +2143,26 @@ local function hookAH()
   hooked = true
   for _, fn in ipairs({ "SendSearchQuery", "SendSellSearchQuery" }) do
     if type(AH[fn]) == "function" then
-      hooksecurefunc(AH, fn, function(key) if active and not own then onUserSearch(key) end end)
+      hooksecurefunc(AH, fn, function(key)
+        if not active then return end
+        A.asked[#A.asked + 1] = now()     -- every search counts against the game's limit
+        if #A.asked > 200 then table.remove(A.asked, 1) end
+        if not own then onUserSearch(key) end
+      end)
+    end
+  end
+  -- a purchase begun elsewhere (the game's own window, another addon) gets an
+  -- answer that looks like the module's: then the price is shown before it is paid
+  if type(AH.StartCommoditiesPurchase) == "function" then
+    hooksecurefunc(AH, "StartCommoditiesPurchase", function(id, qty)
+      if not active or A.calling then return end
+      A.doubt(qty)
+      local r = busyRun()
+      if r and r.phase == "quote" then r.one = false end
+    end)
+    -- its answers are not those of a purchase of the module that came to nothing
+    if type(AH.ConfirmCommoditiesPurchase) == "function" then
+      hooksecurefunc(AH, "ConfirmCommoditiesPurchase", function() if active and not A.calling then A.hung = {} end end)
     end
   end
   for _, fn in ipairs({ "SendBrowseQuery", "SearchForItemKeys", "SearchForFavorites" }) do
@@ -2642,6 +3033,7 @@ local MISS_TEXT = {
   silent = "missed - no price came back",
   lapsed = "missed - price not confirmed",
   failed = "missed - purchase failed",
+  short = "missed - gold or budget short",
 }
 local function missLine(r)
   local m = r.missed
@@ -2806,10 +3198,14 @@ end
 redraw = function(only)
   local id, r = dockItem()
   -- the button turned to another item: a press already under way is not for it
-  -- (unless it had nothing to do before and now turns to a commodity BUY: there
-  -- the first press only asks for the price, and every tenth of a second counts)
+  -- (if it had nothing to do before and now turns to a commodity BUY, every tenth
+  -- of a second counts: no rest where the press only asks for the price, a short
+  -- one - nobody reacts that fast - where it buys)
   if r and lead and lead ~= r then
-    if A.leadIdle and armedBuy(r) and r.plan.commodity then leadAt = nil else leadAt = now() end
+    leadAt = now()
+    if A.leadIdle and armedBuy(r) and r.plan.commodity then
+      leadAt = A.onePress() and leadAt - LEAD_GUARD + A.GLANCE or nil
+    end
   end
   lead, leadId = r, id
   A.leadIdle = r ~= nil and r.phase == "scan"
@@ -3233,10 +3629,12 @@ local EVENTS = {
   "AUCTION_HOUSE_SHOW", "AUCTION_HOUSE_CLOSED",
   "COMMODITY_SEARCH_RESULTS_UPDATED", "ITEM_SEARCH_RESULTS_UPDATED",
   "COMMODITY_PRICE_UPDATED", "COMMODITY_PRICE_UNAVAILABLE",
-  "COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED",
+  "COMMODITY_PURCHASE_SUCCEEDED", "COMMODITY_PURCHASE_FAILED", "COMMODITY_PURCHASED",
   "AUCTION_HOUSE_PURCHASE_COMPLETED", "AUCTION_HOUSE_AUCTION_CREATED",
   "AUCTION_HOUSE_POST_ERROR", "AUCTION_HOUSE_SHOW_ERROR",
   "PLAYER_MONEY", "BAG_UPDATE_DELAYED",
+  "AUCTION_HOUSE_THROTTLED_MESSAGE_SENT", "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED",
+  "AUCTION_HOUSE_THROTTLED_SYSTEM_READY", "ADDON_ACTION_BLOCKED", "ADDON_ACTION_FORBIDDEN",
 }
 -- the game's events reach the module only while it is switched on
 local function listen(on)
@@ -3343,8 +3741,17 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
       findAnswer(a1.itemID, nil)   -- no commodity: not an item for the snipe yet
     end
   end
-  if #runs == 0 then return end
-  if event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
+  -- without a snipe only the end of a purchase that was under way still counts
+  if #runs == 0 and not (event == "PLAYER_MONEY" and A.pays[1])
+      and not (A.hung[1] and (event == "COMMODITY_PURCHASE_SUCCEEDED" or event == "COMMODITY_PURCHASE_FAILED"
+        or event == "COMMODITY_PURCHASED")) then return end
+  if A.LINE[event] then
+    A.line(A.LINE[event])
+    return
+  elseif event == "ADDON_ACTION_BLOCKED" or event == "ADDON_ACTION_FORBIDDEN" then
+    A.denied(a1, a2)
+    return
+  elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
     local r = runOf(a1)
     if r then gotRows(r, true, readCommodity(r.id)) end
     return
@@ -3358,23 +3765,12 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
     return
   elseif event == "PLAYER_MONEY" then
     -- what a purchase really cost counts against the budget
-    if pay and now() <= pay.till then
-      local r = pay.r
-      local paid = pay.at - (GetMoney() or 0)
-      if paid > 0 then
-        stats.spent = stats.spent + paid
-        if (db().budget or 0) > 0 then db().used = (db().used or 0) + paid end
-        pay = nil
-        A.fresh(r)       -- gold left: no miss, however late the answer came
-        -- an item purchase is through when the gold has left
-        if r.live and r.phase == "buying" and r.plan and not r.plan.commodity then
-          stats.bought = stats.bought + 1
-          r.got = (r.got or 0) + 1
-          record("b", r.id, 1, paid)
-          say(string.format("bought %s for %s.", itemName(r.id), L.Money(paid)))
-          rescan(r, nil, true)
-        end
-      end
+    local paid, r, p = A.paidOut()
+    if paid > 0 then
+      A.spend(paid)
+      A.fresh(r)       -- gold left: no miss, however late the answer came
+      -- an item purchase is through when the gold has left
+      if not p.commodity then A.bookedItem(r, p) end
     end
     reweigh()
     redraw()
@@ -3382,43 +3778,37 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
   end
   -- the answers to a purchase or a post belong to the one snipe that asked
   local r = busyRun()
-  if not r then return end
   if event == "COMMODITY_PRICE_UPDATED" then
-    if r.phase == "quote" then
-      if L.QuoteOk(r.plan, a2) then
-        r.plan.quote = a2
-        r.phase, r.phaseAt = "confirm", now()
-        redraw()
-      else
-        -- the market moved since the list: nothing is bought above the plan
-        cancelQuote(); rescan(r, "fast")
-      end
-    end
-  elseif event == "COMMODITY_PRICE_UNAVAILABLE" then
-    if r.phase == "quote" or r.phase == "confirm" then cancelQuote(); rescan(r, "fast") end
+    if r and (r.phase == "quote" or r.phase == "confirm") then A.quoted(r, a1, a2) else A.settle(a1, a2) end
+    return
+  end
+  if event == "COMMODITY_PURCHASED" or event == "COMMODITY_PURCHASE_SUCCEEDED" or event == "COMMODITY_PURCHASE_FAILED" then
+    local cur = r and r.phase == "buying" and r.plan and r.plan.commodity and r or nil
+    if event == "COMMODITY_PURCHASED" then A.named(cur, a1, a2); return end
+    if A.hung[1] and A.lateEnd(cur, event == "COMMODITY_PURCHASE_SUCCEEDED") then return end
+  end
+  if not r then return end
+  if event == "COMMODITY_PRICE_UNAVAILABLE" then
+    -- the units are gone: nothing is left to cancel
+    if r.phase == "quote" and A.doubts()[1] then A.doubt(r.plan.qty, true) end    -- or it told of an earlier question
+    if r.phase == "quote" or r.phase == "confirm" then rescan(r, "fast") end
   elseif event == "COMMODITY_PURCHASE_SUCCEEDED" then
     if r.phase == "buying" and r.plan and r.plan.commodity then
-      stats.bought = stats.bought + (r.plan.qty or 0)
-      r.got = (r.got or 0) + (r.plan.qty or 0)
-      record("b", r.id, r.plan.qty or 0, r.plan.quote or r.plan.total)
-      say(string.format("bought %d x %s for %s.", r.plan.qty or 0, itemName(r.id),
-        L.Money(r.plan.quote or r.plan.total)))
+      A.booked(r, r.plan)
       rescan(r, nil, true)
       reweigh()
     end
   elseif event == "COMMODITY_PURCHASE_FAILED" then
     if r.phase == "buying" and r.plan and r.plan.commodity then
-      if pay and pay.r == r then pay = nil end
+      -- with an older one still open it may have been that one's: both stay open
+      if A.hung[1] then A.doubtful(r) else A.unowe(r.plan) end
       rescan(r, "failed")
       reweigh()
     end
   elseif event == "AUCTION_HOUSE_PURCHASE_COMPLETED" then
     if r.phase == "buying" and r.plan and not r.plan.commodity then
-      stats.bought = stats.bought + 1
-      r.got = (r.got or 0) + 1
-      record("b", r.id, 1, r.plan.total)
-      say(string.format("bought %s for %s.", itemName(r.id), L.Money(r.plan.total)))
-      rescan(r, nil, true)
+      A.won(r, r.plan)
+      A.bookedItem(r, r.plan)
       reweigh()
     end
   elseif event == "AUCTION_HOUSE_AUCTION_CREATED" then
@@ -3430,9 +3820,12 @@ ev:SetScript("OnEvent", function(_, event, a1, a2)
     end
   elseif event == "AUCTION_HOUSE_POST_ERROR" or event == "AUCTION_HOUSE_SHOW_ERROR" then
     if r.phase == "posting" or r.phase == "buying" then
-      if pay and pay.r == r then pay = nil end
+      -- it may belong to another request: a purchase that goes through all the same counts
+      A.doubtful(r)
       rescan(r)
       reweigh()
+    elseif r.phase == "quote" then
+      r.trouble = r.trouble or now()   -- it may belong to another request: the price still has a moment
     end
   end
 end)
@@ -3543,7 +3936,7 @@ local ok, err, field = MidasAPI.RegisterModule({
           if d.soundPick ~= was then alert(true) end
         end },
       { id = "wheel", kind = "switch", title = "Mouse wheel presses the button", def = false,
-        desc = "While a snipe runs, one notch of the mouse wheel is one press on the action button: BUY, CONFIRM or SELL, one step per notch. The wheel does this with the mouse away from lists that scroll, and gets its usual job back when the snipe stops and in combat. Watch the button: a notch takes whatever it shows.",
+        desc = "While a snipe runs, one notch of the mouse wheel is one press on the action button: BUY or SELL, one purchase or post per notch. The wheel does this with the mouse away from lists that scroll, and gets its usual job back when the snipe stops and in combat. Watch the button: a notch takes whatever it shows.",
         tags = { "scroll wheel", "mouse wheel", "fast", "confirm" },
         get = function() return db().wheel == true end,
         set = function(v)
@@ -3552,11 +3945,21 @@ local ok, err, field = MidasAPI.RegisterModule({
           redraw()
         end },
       { id = "key", kind = "button", title = "Hotkey for the button", btn = "Set key",
-        desc = "While a snipe runs, this key is one press on the action button: BUY, CONFIRM or SELL, one step per press. The key gets its usual job back when the snipe stops and in combat. Shift, Ctrl, Alt and the extra mouse buttons work too. Watch the button: a press takes whatever it shows.",
+        desc = "While a snipe runs, this key is one press on the action button: BUY or SELL, one purchase or post per press. The key gets its usual job back when the snipe stops and in combat. Shift, Ctrl, Alt and the extra mouse buttons work too. Watch the button: a press takes whatever it shows.",
         tags = { "hotkey", "keybind", "key binding", "shortcut", "keyboard", "fast", "confirm" },
         get = function() return A.key() or "" end,
         status = function() return A.key() or "no key" end,
         run = function() A.askKey() end },
+      { id = "confirm", kind = "switch", title = "Confirm before buying", def = false,
+        desc = "Off: one press on BUY buys goods that stack. The module asks for the price and takes it at once if it is no higher than what the button showed; otherwise nothing is bought. On: the price is shown first and a second press on CONFIRM buys, which is slower. An item on Auto clearly above Fair always asks for the second press.",
+        tags = { "confirm", "two presses", "one press", "second press", "fast", "safety", "double click" },
+        get = function() return db().confirm == true end,
+        set = function(v) db().confirm = v and true or false; redraw() end },
+      { id = "drift", kind = "switch", title = "Buy when the price moved", def = false,
+        desc = "Someone often takes a few of the cheap units before your press arrives, and the rest costs more. Off: nothing is bought above the price the button showed. On: the purchase still goes through as long as all units together cost no more than Buy to on average - single units can then cost more than Buy to.",
+        tags = { "price moved", "average", "faster", "missed", "success", "tolerance" },
+        get = function() return db().drift == true end,
+        set = function(v) db().drift = v and true or false end },
       { id = "guard", kind = "switch", title = "Buy limit guard", def = true,
         desc = "A typed buy limit at or above the item's normal price buys nothing: the button shows CHECK LIMIT instead of BUY until the limit is lowered. So a slip - 4g typed for 4s - cannot buy the whole market. The normal price is the market level, the price half of the units listed are at or below (with only a few units listed: the dearest of them); a limit up to the Fair price of Midas always counts. Limits set by Auto are not checked. Off: every typed limit counts as it stands.",
         tags = { "guard", "safety", "typo", "buy limit", "too high", "protect" },
@@ -3626,8 +4029,9 @@ local ok, err, field = MidasAPI.RegisterModule({
         .. "When other sellers offer it at or below the buy limit, the action button turns to BUY; "
         .. "while nobody else is below the sell limit and you hold the item in your bags, it turns to SELL. "
         .. "The button stays at one place and nothing happens without your press: one press per step. "
-        .. "A commodity purchase takes two presses - the first asks for the price, the second confirms it, "
-        .. "and nothing is bought if the price is above what the list showed. "
+        .. "One press on BUY buys: the module asks for the price of now and takes it only if it is no higher than what the button showed. "
+        .. "Confirm before buying in Settings shows the price first and asks for a second press. "
+        .. "Buy when the price moved also accepts a higher price, as long as the units cost no more than Buy to on average. "
         .. "With Mouse wheel presses the button switched on in Settings, a notch of the wheel is such a press while the snipe runs; "
         .. "Hotkey for the button does the same with a key of your choice. "
         .. "A snipe stops when you close the auction house or press Stop; a search of your own only makes the snipes wait a moment. "
@@ -3720,11 +4124,12 @@ local ok, err, field = MidasAPI.RegisterModule({
       body = "Shows or hides the Live Snipe dock at the auction house. "
         .. "/midas snipe on and /midas snipe off switch the whole module. "
         .. "The x of the dock hides it until your next visit; Settings turns it off for good. /midas snipe stop ends every running snipe, "
+        .. "/midas snipe stats tells how your presses on BUY went: bought, too late, unanswered, and how long each step took. "
         .. "/midas snipe dump prints the raw rows of the open item." },
   },
 
   slash = {
-    { verb = "snipe", help = "/midas snipe  -  show or hide the Live Snipe dock (on, off, stop, dump)",
+    { verb = "snipe", help = "/midas snipe  -  show or hide the Live Snipe dock (on, off, stop, stats, dump)",
       run = function(rest)
         rest = type(rest) == "string" and rest:lower():match("^%s*(.-)%s*$") or ""
         if rest == "on" or rest == "off" then
@@ -3734,7 +4139,7 @@ local ok, err, field = MidasAPI.RegisterModule({
           return
         end
         if not active then
-          if rest == "" or rest == "stop" or rest == "dump" or rest:match("^%a+%s+%d+$") then
+          if rest == "" or rest == "stop" or rest == "stats" or rest == "dump" or rest:match("^%a+%s+%d+$") then
             say(OFF_NOTE)
             return
           end
@@ -3759,6 +4164,8 @@ local ok, err, field = MidasAPI.RegisterModule({
           if ui and ui.OpenTab and ui.OpenTab("snipe") and S.Page then S.Page.SetView("term") end
         elseif rest == "stop" then
           stop("Stopped.")
+        elseif rest == "stats" then
+          A.stats()
         elseif rest == "dump" then
           dump()
         elseif rest == "" then
@@ -3965,4 +4372,5 @@ S._test = {
   frame = function() focusClock:GetScript("OnUpdate")(focusClock, 0) end,
   FOCUS = { hold = FOCUS_HOLD, gap = FOCUS_GAP, armed = FOCUS_ARMED, wait = FOCUS_WAIT },
   resting = function(id) local r = runOf(id); return r ~= nil and A.resting(r) end,
+  A = A, funds = funds,
 }

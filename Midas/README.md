@@ -599,7 +599,12 @@ like, a **sell limit**, and press Start: the module asks the auction house for t
 seconds. When other sellers offer it at or below your buy limit, the dock's button turns to **BUY**;
 while nobody else is below your sell limit and you hold the item in your bags, it turns to **SELL**.
 **Every purchase and every post is one press of yours** on that button – the module never buys or posts
-by itself. A commodity purchase takes two presses (ask for the price, then confirm it). A snipe stops
+by itself. One press buys a stack of goods, too: the module asks for the price of now and takes it only if it is
+no higher than what the button showed. **Confirm before buying** (Settings > Live Snipe, off by default) brings the
+second press back; the button also asks for it when an item on Auto is clearly above Fair, or when it cannot tell
+which question a price belongs to. **Buy when the price moved** (off by default) also accepts a dearer answer, as
+long as the average stays within your buy limit. `/midas snipe stats` shows how many presses became a purchase, and
+why the others did not. A snipe stops
 when you stop it or close the auction house; a search of your own only makes it wait a moment. A typed
 buy limit at or above the item's normal price buys nothing – the button shows **CHECK LIMIT** until you
 lower it, so a slip like 4g for 4s cannot buy up the market (**Buy limit guard** in Settings > Live

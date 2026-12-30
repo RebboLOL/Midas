@@ -168,9 +168,89 @@ function L.PlanItemBuy(rows, buyMax, funds)
            total = best.amount, top = best.amount, auctionID = best.auctionID }
 end
 
--- the price the answer to a commodity purchase may cost at most
-function L.QuoteOk(plan, total)
-  return type(plan) == "table" and type(total) == "number" and total > 0 and total <= plan.total
+-- the price the answer to a commodity purchase may cost at most: what the list
+-- showed. cap (an option): the buy limit per unit - then a dearer answer counts
+-- as well, as long as the units cost no more than that on average.
+function L.QuoteOk(plan, total, cap)
+  if type(plan) ~= "table" or type(total) ~= "number" or total <= 0 then return false end
+  if total <= plan.total then return true end
+  return type(cap) == "number" and cap > 0 and total <= cap * (plan.qty or 0)
+end
+
+-- What the price that came back leads to:
+--   "late"  the answer to an earlier question: wait for the own one
+--   "over"  dearer than allowed, nothing is bought
+--   "short" gold or budget no longer cover it
+--   "ask"   offered once more: the player confirms it with a second press
+--   "buy"   the press that asked for it buys
+-- The answer names no item, only the price of a unit and of all units. While
+-- earlier questions stand unanswered (o.doubts = { { qty }, ... }) the number of
+-- units those two make tells whose answer this is; what stays unclear is offered,
+-- never bought. With "late" comes the place of the question it answers, else
+-- whether the answer is surely the own one.
+-- o: funds, cap, one (one press buys), dear (above Fair), doubts
+function L.QuoteStep(plan, unit, total, o)
+  local sure = true
+  local d = o.doubts
+  if d and d[1] and type(plan) == "table" and type(total) == "number" then
+    local function fits(qty)
+      return type(unit) == "number" and unit > 0 and type(qty) == "number"
+        and math.abs(total / unit - qty) <= 0.5 + qty / unit
+    end
+    local mine, old = fits(plan.qty), nil
+    for i, x in ipairs(d) do
+      if fits(x.qty) then old = i; break end
+    end
+    if old and not mine then return "late", old end
+    sure = mine and not old
+  end
+  if not L.QuoteOk(plan, total, o.cap) then return "over", sure end
+  if type(o.funds) == "number" and total > o.funds then return "short", sure end
+  return (o.one and sure and not o.dear) and "buy" or "ask", sure
+end
+
+-- ===== the pace of the questions =============================================
+-- The game takes at most 100 searches a minute, whoever asks. times: when the
+-- last ones went out, oldest first (pruned here). Up to `free` of them a minute
+-- go out as they come; above that they are spread so the line never runs dry
+-- before the oldest ones count no more; `cap` is never passed.
+L.ASK_SPAN = 60
+function L.MayAsk(times, t, cap, free)
+  while times[1] and t - times[1] >= L.ASK_SPAN do table.remove(times, 1) end
+  local n = #times
+  if n < free then return true end
+  if n >= cap then return false end
+  local gap = 0
+  for i = 1, n do
+    local g = (times[i] + L.ASK_SPAN - t) / (i + cap - n - 1)
+    if g > gap then gap = g end
+  end
+  return t - times[n] >= gap - 0.001
+end
+
+-- ===== how the presses went ==================================================
+-- list: { t, r = "won" | "fast" | "silent" | "lapsed" | "failed" | "short" | "gone",
+-- a = press after the button armed, w = the price came, b = the purchase was
+-- answered, n = ping } - all in ms. "gone": the offers went before any press.
+function L.TryStats(list, from)
+  local out = { n = 0, won = 0, gone = 0, fast = 0, silent = 0, failed = 0, lapsed = 0, short = 0 }
+  local ms = { a = {}, w = {}, b = {}, n = {} }
+  for _, e in ipairs(list) do
+    if (e.t or 0) >= from and out[e.r] then
+      out[e.r] = out[e.r] + 1
+      if e.r ~= "gone" then
+        out.n = out.n + 1
+        for k, v in pairs(ms) do
+          if type(e[k]) == "number" then v[#v + 1] = e[k] end
+        end
+      end
+    end
+  end
+  for k, v in pairs(ms) do
+    table.sort(v)
+    out["ms_" .. k] = v[math.floor((#v + 1) / 2)]
+  end
+  return out
 end
 
 -- ===== selling ===============================================================
