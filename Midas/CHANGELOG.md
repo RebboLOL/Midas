@@ -1,6 +1,35 @@
 # Midas – Changelog
 
-## 1.4.14 – 2026-12-29
+## 1.4.14 – 2026-12-30
+- **Market map: a new module.** The auction house as one picture, in a tab of its own: every item of your last full scan is a tile, in groups such as Herbs, Enchanting or Consumables. After the update, restart the game once instead of using /reload.
+  - **Green got cheaper, red got dearer.** Since yesterday, in 7 days or against Fair, whichever you pick.
+  - **Large tiles for large markets.** A tile grows with what is on offer near the market price; overpriced offers do not count.
+  - **From the picture to the item.** Hover a tile for its tooltip, click it for its chart, or click a group's name to see that group alone.
+  - **For the Start page too.** Right-click a card title and pick Arrange tiles to put the map there. A click on a group's name shows that group alone, right on the tile.
+- **Fixed: Net Worth dropped when you listed an item.** An auction counted at a flat share of your ask, for some expensive items less than half, even when that was far below the market price. It now never counts less than the same item in your bags, so your total may go up once after the update.
+- **Live Snipe: quicker purchases.**
+  - **One press buys.** The second press for goods is gone. The module still checks the price first and buys nothing that costs more than the button showed. Confirm before buying in Settings > Live Snipe brings it back.
+  - **A second chance at once.** When someone takes part of an offer before you, the button turns to BUY with the number that is left, without another search in between.
+  - **Price checks after a hit.** Switch them on in Settings > Live Snipe: while an item has the focus, a press asks for the price of a batch right away and buys it if it averages within your limit.
+  - **Fewer waits at the auction house.** The module stays below the game's limit of searches per minute, so your purchase does not get stuck behind its own questions.
+  - **See how you do.** Type /midas snipe stats for the share of presses that became a purchase, and what went wrong with the others.
+  - **Fixed: Auto bought above Fair.** Auto went by the current offers alone, so in a price spike Buy to could climb well above the Fair price. The normal price it works from now stops at Fair, and Buy to stays below it.
+  - **Fixed: purchases missing from the budget.** One that went through late, or after Stop, now counts.
+  - **Filter for the Opportunity Finder.** Narrow the search by name, level, market price, quality and kind, and by what a find costs and earns. It looks at stackable goods, not at gear.
+- **Watchlist: the gap between the two auction houses.** With Neutral AH ticked, the new column "vs yours" compares the neutral price with the one at home; click it to put the largest gaps on top.
+- **Start: a tile for every tab.** New in the tray of Arrange tiles; they show once you put them on the page.
+  - **Tips.** One tip at a time, first what fits your latest steps, such as a sale, a purchase or a scan, then a random one. A click opens the help page or setting behind it.
+  - **Quick settings.** The switches you are most likely to want, without leaving the page.
+  - **Live Snipe and Shopping Lists.** Profit, budget and running snipes on one tile, what is below your limits and the best disenchant deals on the other.
+  - **Larger tiles.** While you arrange the page, 2x2 and 2x3 next to S, M and L make a tile two rows high: the watchlist, next moves, trading, the chart, best crafts, the market map, Live Snipe and Shopping Lists then show more at once.
+  - **Fixed: three rows needed scrolling.** The rows now share the height of the window; only a page that would get too tight to read still scrolls.
+- **Charts: see-through trade dots.** Your buys and sells no longer hide the price line and the spread bars behind them.
+- **Pop-ups: size, opacity, font and time on screen.** Set how the sold and undercut pop-ups look and how long they stay, with an example on screen while you move a slider.
+- **Settings: Text size goes up to 150 %.** Prices in the tables stay whole, and lines without room for it stop at their 130 % size.
+- **Help: more answers, and pictures to them.**
+  - **The questions people ask most.** The new page Questions answers what came up on Discord, Reddit and CurseForge, from deleting Net Worth days to whether you still need Auctionator or TSM.
+  - **See it instead of reading it.** Signal, sell speed, sell rating, offer book and tooltip are explained on your own items, and the lines of a chart, the heat map and Net Worth on a labelled example.
+  - **How to read the spread bars.** The new page Spread bars takes one bar from your own last full scan apart, names the shapes to look for and shows what a chart with a full month of bars tells you.
 
 ## 1.4.13 – 2026-12-29
 - **Trades: what your materials cost, against what the crafted item sold for.**
