@@ -194,7 +194,8 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    move up/down/to top/to bottom, keep all groups **sorted A–Z** or **delete** the group (its items stay
    on the list). The order is also in *Settings > Features > Group order*. **Neutral AH** above the table
    switches it to your scans at Booty Bay, Gadgetzan or Everlook: the last price there, when you saw it, and
-   how it compares with Fair and with the price at home; *browse all items* then lists everything seen there.
+   how it compares with Fair and with the price at home (**vs yours**, click the header to sort by the gap: green and
+   red pay after the auction house cut); *browse all items* then lists everything seen there.
 3. **Net Worth** – your **account-wide** assets across all characters: **gold + item value + active auctions**,
    broken down by asset class (Money, Crafting, Consumables, Gear, Recipes, **Auctions**, Other) and per
    character. **Hover any value** (the big total, an asset-class bar or a character row) for a breakdown into
