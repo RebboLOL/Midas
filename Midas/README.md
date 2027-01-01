@@ -505,8 +505,10 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   it to one profession, **Known recipes** in the bar above to what one of your characters on this realm and faction can make.
   Type part of a name into the search box to filter the list; matches that are not in it, materials included, follow below it.
   **Columns** under the list picks what it shows – profession, materials, AH price, profit, profit with every
-  material bought or with make or buy, margin, making saves, units you sold per day (last 14 days), recipe payoff; a column that does not fit next to the
-  item name says "no room" there. Click a column header to sort the list by it, highest first (Payoff: fewest crafts first).
+  material bought or with make or buy, margin, making saves, units you sold per day (last 14 days),
+  **Sell-through**, recipe payoff; a column that does not fit next to the item name says "no room" there. Sell-through is the share of
+  your own auctions of the item that sold in the last 60 days, as in Trades > By Item, with the count below ("7 of 9");
+  it is grey below 3 auctions, a dash without any, and the first column to make room in a narrow window. Click a column header to sort the list by it, highest first (Payoff: fewest crafts first).
 - **Recipe payoff** – for a recipe you learn from an item (Recipe, Pattern, Plans, Formula, Schematic ...): how many
   crafts it takes until their profit after the 5% AH cut has paid for the recipe item, at its cheapest listing
   (or a merchant price Midas knows), now and at Fair. It shows on the recipe item's tooltip (*Payoff*, with the days a
