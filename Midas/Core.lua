@@ -253,6 +253,70 @@ function M.Wants(what)
   return false
 end
 
+-- Work in slices ---------------------------------------------------------------
+-- Long loops behind a scan (storing it, the copy for the companion app, the
+-- rows for the guild) run here, WORK_MS per frame, one job after the other in
+-- the order they came. M.Work(fn, fail): fn(tick) runs as a coroutine and calls
+-- tick(n) after every n steps of its loop; tick hands the frame back when its
+-- time is up. Never call it inside a pairs() walk over a table others write
+-- to. The first slice runs at once, so a small job is done when M.Work returns.
+-- fail(err) runs when fn breaks off with an error. A logout or /reload finishes
+-- every open job before anything else is saved.
+local WORK_MS = 6          -- milliseconds per frame
+local WORK_CHECK = 10      -- steps between two looks at the clock
+local WORK_BLIND = 400     -- steps per frame where the client has no clock
+do
+  local jobs, running, rush, from, steps = {}, false, false, 0, 0
+  local function now() local c = rawget(_G, "debugprofilestop"); return c and c() end
+
+  local function tick(n)
+    steps = steps + (n or 1)
+    if rush or steps < WORK_CHECK then return end
+    local t = from and now()
+    if t then
+      steps = 0
+      if t - from < WORK_MS then return end
+    elseif steps < WORK_BLIND then return end
+    coroutine.yield()
+  end
+
+  -- one slice of the first job; false = nothing left
+  local function slice()
+    local job = jobs[1]
+    if not job then return false end
+    running, from, steps = true, now(), 0
+    local ok, err = coroutine.resume(job.co)
+    running = false
+    if ok and coroutine.status(job.co) ~= "dead" then return true end
+    table.remove(jobs, 1)
+    if not ok then
+      if job.fail then busCall(job.fail, err) end
+      busCall(error, err, 0)     -- reported like any other error
+    end
+    return jobs[1] ~= nil
+  end
+
+  local fr = CreateFrame("Frame")
+  fr:Hide()
+  fr:SetScript("OnUpdate", function(self) if not slice() then self:Hide() end end)
+  fr:RegisterEvent("PLAYER_LOGOUT")
+  fr:SetScript("OnEvent", function()
+    rush, M._loggingOut = true, true
+    if M.VariantStop then M.VariantStop("closed") end   -- what it has read needs no auction house
+    while slice() do end
+  end)
+
+  function M.Work(fn, fail)
+    jobs[#jobs + 1] = { co = coroutine.create(function() fn(tick) end), fail = fail }
+    if rush and not running then while slice() do end return end
+    if #jobs == 1 and not running then slice() end
+    if jobs[1] then fr:Show() end
+  end
+
+  -- true while a job is open: the market analysis waits for it (Logic.lua)
+  function M.Working() return jobs[1] ~= nil end
+end
+
 -- Folder notes -----------------------------------------------------------------
 -- Once per session, 3 s after the login (the window folder has loaded by then
 -- or not at all):

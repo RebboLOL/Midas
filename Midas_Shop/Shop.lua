@@ -246,7 +246,7 @@ end
 
 -- items the client is loading for the deals: one computation once they are here
 local waiting, waitN, waitToken = {}, 0, 0
-local computeDeals
+local computeDeals, scanDeals
 local ev                 -- the frame of the game's events (below)
 
 local function waitDone(token)
@@ -255,7 +255,7 @@ local function waitDone(token)
   waiting = {}
   -- item data is only listened to while the deals wait for it
   if ev then ev:UnregisterEvent("GET_ITEM_INFO_RECEIVED") end
-  computeDeals(true)
+  scanDeals(true)
   changed()
   local ui = MidasAPI.UI
   if ui and ui.RequestRefresh then pcall(ui.RequestRefresh) end
@@ -292,9 +292,23 @@ end
 -- on the player's click, after a change of the conditions and the first time
 -- the list is opened - never while drawing. retry: the second round after the
 -- client loaded missing items (it asks for none again).
-computeDeals = function(retry)
-  if not deOn() then deals = nil; return end
-  local price, ts = {}, nil
+-- After a scan the same work is spread over frames (scanDeals): tick hands a
+-- frame back, and the book is read item by item instead of as a whole.
+local dealJob
+local function bookPrices(price, tick)
+  local ts
+  if tick then
+    for _, key in ipairs(api("GetItemKeys", true) or {}) do
+      local id = tonumber(key)
+      if id and isGear(id) then
+        local d = api("GetDepth", id)
+        local lv = type(d) == "table" and type(d.levels) == "table" and d.levels[1]
+        if lv and tonumber(lv.price) then price[id], ts = lv.price, d.ts end
+      end
+      tick()
+    end
+    return ts
+  end
   local snap = api("GetDepthSnapshot")
   if type(snap) == "table" and type(snap.items) == "table" then
     for id, it in pairs(snap.items) do
@@ -303,6 +317,14 @@ computeDeals = function(retry)
     end
     ts = snap.ts
   end
+  return ts
+end
+
+computeDeals = function(retry, tick)
+  if not tick then dealJob = nil end      -- this one is newer than a job still open
+  if not deOn() then deals = nil; return end
+  local price = {}
+  local ts = bookPrices(price, tick)
   -- the rows of a price scan after it are newer
   local rows = api("GetLastScanRows")
   if type(rows) == "table" and type(rows.items) == "table" and (not ts or (rows.ts or 0) >= ts) then
@@ -313,6 +335,7 @@ computeDeals = function(retry)
   end
   local cands, gear, missing = {}, 0, {}
   for id, p in pairs(price) do
+    if tick then tick() end
     if isGear(id) then
       local de = api("GetDisenchantValue", id)
       if type(de) == "table" then
@@ -330,6 +353,44 @@ computeDeals = function(retry)
     table.sort(missing)
     waitFor(missing)
   end
+end
+
+-- behind a full scan and once missing items are loaded: DEAL_MS per frame, the list shows the old deals until then
+local DEAL_MS, DEAL_BLIND = 4, 200        -- DEAL_BLIND: items per frame without a clock
+local worker = CreateFrame("Frame")
+worker:Hide()
+local function dealStep()
+  local job = dealJob
+  if not job then worker:Hide(); return end
+  job.t0, job.n = debugprofilestop and debugprofilestop(), 0
+  local ok, err = coroutine.resume(job.co)
+  if ok and coroutine.status(job.co) ~= "dead" then return end
+  if dealJob == job then dealJob = nil end
+  worker:Hide()
+  if not ok then geterrorhandler()(err); return end
+  changed()
+  local ui = MidasAPI.UI
+  if ui and ui.RequestRefresh then pcall(ui.RequestRefresh) end
+end
+worker:SetScript("OnUpdate", dealStep)
+scanDeals = function(retry)
+  if type(MidasAPI.GetDepth) ~= "function" then computeDeals(retry); return end
+  if not retry then                         -- a wait of the deals before is over
+    waiting, waitN, waitToken = {}, -1, waitToken + 1
+    if ev then ev:UnregisterEvent("GET_ITEM_INFO_RECEIVED") end
+  end
+  local job = { n = 0 }
+  job.co = coroutine.create(function()
+    computeDeals(retry, function()
+      job.n = job.n + 1
+      if job.t0 then
+        if job.n % 10 ~= 0 or debugprofilestop() - job.t0 < DEAL_MS then return end
+      elseif job.n < DEAL_BLIND then return end
+      coroutine.yield()
+    end)
+  end)
+  dealJob = job
+  worker:Show()
 end
 
 -- the conditions changed: one computation once the player stops clicking
@@ -977,7 +1038,7 @@ local desc = {
         -- answers of the live check older than this scan are history now
         for k in pairs(checked) do checked[k] = nil end
         -- nothing to compute for whoever has not opened the tab in this session
-        if seen and deOn() then computeDeals() end
+        if seen and deOn() then scanDeals() end
       end
       pricesDirty()
       local ui = MidasAPI.UI

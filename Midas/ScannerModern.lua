@@ -16,10 +16,13 @@ if not M.MODERN_AH then return end
 -- "price"; a quick or price scan beside a pending snapshot stays "full"), nil
 -- when none runs (API.lua reads it for MidasAPI.GetScanState and SCAN_STARTED)
 local AH = C_AuctionHouse
-local CHUNK = 3000           -- rows processed per frame (avoids freezing)
+local CHUNK = 3000           -- rows processed per frame at most
+local READ_MS = 8            -- milliseconds of reading per frame, a look at the clock every READ_CHECK rows
+local READ_CHECK = 50
 local REPLICATE_CD = 900     -- server allows one replicate snapshot per ~15 min
 local TIMEOUT = 300          -- wait this long for a snapshot (slow at busy hours)
 local scanPending = false
+local storing = false         -- a scan that was read is being stored (M.CommitScanSliced)
 local driver, ticker
 
 local function stopDriver()
@@ -736,16 +739,17 @@ local function priceDone(res)
   price = nil
   -- Live.lua may see this last answer after us: the mark falls a frame later
   C_Timer.After(0, function() if not price then M._priceScan = nil end end)
-  priceIdle(p)
-  if p.echo then return end   -- read for other addons only: the snapshot is stored already
+  if p.echo then priceIdle(p); return end   -- read for other addons only: the snapshot is stored already
   local acc, n = priceRows(res)
   if n == 0 then
+    priceIdle(p)
     M.Print("Price scan: the auction house sent no prices - please try again in a moment. The archive keeps your last good scan.")
     return
   end
   if p.est > 0 and n < p.est * PRICE_MIN and not (M.AtNeutralAH and M.AtNeutralAH()) then
     -- not the whole market (a search of yours answered, or a short answer):
     -- nothing may count as "not listed" because of it
+    priceIdle(p)
     local stored = (M.CommitQuick and M.CommitQuick(acc)) or n
     M.Print(string.format("Price scan: the auction house sent only %d items - their prices are stored, every other item keeps its last scan.", stored))
     return
@@ -759,7 +763,10 @@ local function priceDone(res)
   else
     note = " Still waiting for the full snapshot - it adds the offer book."
   end
-  M.CommitScan(acc, { noDepth = true, note = note })
+  -- on its own it runs until its prices are stored
+  storing = p.standalone
+  local function ended() if p.standalone then storing = false; priceIdle(p) end end
+  M.CommitScanSliced(acc, { noDepth = true, note = note }, ended, nil, ended)
 end
 
 local priceStep
@@ -801,15 +808,29 @@ priceStep = function()
   end)
 end
 
-local function onPriceBrowse(event)
+local function onPriceBrowse(event, added)
   local p = price
   if not (p and p.sent) then return end
   -- a new search answers with UPDATED first; ADDED before it is an older one's
   if not p.answered and event ~= "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" then return end
-  local ok, res = pcall(AH.GetBrowseResults)
-  if not ok or type(res) ~= "table" then return end
   local okF, full = pcall(AH.HasFullBrowseResults)
   full = okF and full and true or false
+  -- GetBrowseResults copies the whole list each time: the batches in between
+  -- come with their own rows (ADDED), the whole list is read at the end - and
+  -- not at all when the scan stores nothing
+  local res
+  if event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and type(added) == "table" and p.rows and (p.echo or not full) then
+    res = p.rows
+    if not p.mine then           -- a list of its own to add to
+      p.mine, res = true, {}
+      for k = 1, #p.rows do res[k] = p.rows[k] end
+    end
+    for k = 1, #added do res[#res + 1] = added[k] end
+  else
+    local ok, all = pcall(AH.GetBrowseResults)
+    if not ok or type(all) ~= "table" then return end
+    res, p.mine = all, nil
+  end
   -- the AH refreshing a row fires UPDATED too: no new rows, no answer
   if p.answered and #res <= p.got and not full then return end
   p.answered, p.got, p.rows, p.fails, p.token = true, #res, res, 0, nil
@@ -922,9 +943,9 @@ local function onPassiveBrowse(event)
   if market or (s.exact and M.AtNeutralAH and M.AtNeutralAH()) then
     lastPrice = time()
     if scanPending then M._priceLast = { items = n } end
-    M.CommitScan(acc, { noDepth = true, note = " Read from another addon's scan." })
     -- its rows per gear variant follow through the import (Import.lua)
-    if M.ImportAfterScan then M.ImportAfterScan() end
+    M.CommitScanSliced(acc, { noDepth = true, note = " Read from another addon's scan." }, nil,
+      function() if M.ImportAfterScan then M.ImportAfterScan() end end)
   elseif M.CommitQuick then
     M.CommitQuick(acc)
   end
@@ -1032,7 +1053,10 @@ local function processSnapshot(foreign)
   driver:SetScript("OnUpdate", function(self)
     if not M.AHOpen then abort("Scan aborted (auction house closed)."); return end
     local stop = i + CHUNK; if stop > num then stop = num end
+    local clock = debugprofilestop
+    local t0 = clock and clock()
     while i < stop do
+      if clock and i % READ_CHECK == 0 and clock() - t0 >= READ_MS then break end
       -- replicate rows are 0-based
       local name, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = AH.GetReplicateItemInfo(i)
       i = i + 1
@@ -1056,19 +1080,28 @@ local function processSnapshot(foreign)
     M.Fire("SCAN_PROGRESS", i / num, string.format("Scanning %d%%", math.floor(i / num * 100)))
     if i >= num then
       self:SetScript("OnUpdate", nil)
-      M.scanning = false
-      M.scanKind = nil
-      M.Fire("SCAN_STATE", false)
+      local function ended()
+        storing = false
+        M.scanning = false
+        M.scanKind = nil
+        M.Fire("SCAN_STATE", false)
+      end
       if next(acc) == nil then
+        ended()
         -- rows arrived but none were readable: never commit (an empty commit
         -- would wipe the offer-book depth) - say what happened instead
         if not foreign then M.Print(string.format("Scan: %d rows received but none were readable - please try again later. The archive keeps your last good scan.", num)) end
         return
       end
-      if M.CommitScan(acc, pass and pass.open > 0 and { note = " " .. M.VARIANT_NOTE } or nil) and pass then pass.start() end
-      -- an own full scan: let the other addons have its prices too
-      if not foreign then echoScan()
-      elseif M.ImportAfterScan then M.ImportAfterScan() end
+      -- the scan runs until it is stored (several frames)
+      storing = true
+      M.Fire("SCAN_PROGRESS", 1, "Storing prices")
+      M.CommitScanSliced(acc, pass and pass.open > 0 and { note = " " .. M.VARIANT_NOTE } or nil, ended, function(stored, day, now)
+        if stored and pass then pass.start(day, now) end
+        -- an own full scan: let the other addons have its prices too
+        if not foreign then echoScan()
+        elseif M.ImportAfterScan then M.ImportAfterScan() end
+      end, ended)
     end
   end)
 end
@@ -1231,6 +1264,46 @@ function M.Scan(verbose)
 end
 M.Ingest = M.Scan   -- backwards-compatible alias for older call sites
 
+local function onReplicate()
+  -- ours (or a late answer to ours after Midas stopped waiting), or the
+  -- answer to another addon's request; a snapshot nobody was seen asking
+  -- for is left alone
+  -- a quick / price scan of its own (Watchlist Quick Scan) steps aside for it
+  local late = not scanPending and lateUntil and time() <= lateUntil and M.AHOpen
+    and not (M.scanning and not (price or quick))
+  if scanPending or late then
+    scanPending, lateUntil, foreignAsk = false, nil, nil
+    if ticker then ticker:Cancel(); ticker = nil end
+    quickStop()   -- the full snapshot covers every item
+    priceStop()
+    if late then
+      M.scanning = true
+      M.scanKind = "full"
+      M.Fire("SCAN_STATE", true)
+      M.Print("Scan: the server's snapshot arrived late - storing it now.")
+    end
+    stampSnapshot()
+    processSnapshot()
+  elseif foreignAsk and time() - foreignAsk <= LATE and M.AHOpen and captureOn()
+      and not (M.scanning and not (price or quick)) then   -- not while a snapshot is being read
+    foreignAsk = nil
+    -- asked a little early: rows Midas has stored already are no new scan
+    if foreignEarly then
+      foreignEarly = false
+      local last = M.db and M.db.config and M.db.config.lastSnapshot
+      if last and last.sig == snapshotSig() then return end
+    end
+    quickStop()   -- the full snapshot covers every item
+    priceStop()
+    M.scanning = true
+    M.scanKind = "full"
+    M.Fire("SCAN_STATE", true)
+    stampSnapshot()        -- used up for ~15 min, whoever asked
+    M.Print("Scan: another addon asked for a full snapshot - Midas stores it too.")
+    processSnapshot(true)
+  end
+end
+
 -- AH events ------------------------------------------------------------------
 local ev = CreateFrame("Frame")
 M.SafeRegister(ev, "AUCTION_HOUSE_SHOW")
@@ -1246,7 +1319,7 @@ M.SafeRegister(ev, "ITEM_SEARCH_RESULTS_ADDED")
 M.SafeRegister(ev, "COMMODITY_SEARCH_RESULTS_UPDATED")
 ev:SetScript("OnEvent", function(_, event, arg1)
   if event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
-    if price then onPriceBrowse(event) elseif quick then onQuickBrowse(event) elseif passive then onPassiveBrowse(event) end
+    if price then onPriceBrowse(event, arg1) elseif quick then onQuickBrowse(event) elseif passive then onPassiveBrowse(event) end
     return
   elseif event == "ITEM_SEARCH_RESULTS_UPDATED" or event == "ITEM_SEARCH_RESULTS_ADDED"
       or event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
@@ -1264,7 +1337,8 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     M.Fire("AH_CLOSED")
     lateUntil = nil   -- the snapshot rows cannot be read once the AH is closed
     foreignAsk, passive = nil, nil
-    if M.scanning or scanPending then abort("Scan aborted (auction house closed).") end
+    -- a scan that is being stored needs the auction house no more
+    if scanPending or (M.scanning and not storing) then abort("Scan aborted (auction house closed).") end
     quickStop(true)
     priceStop(true)
   elseif event == "AUCTION_HOUSE_THROTTLED_MESSAGE_DROPPED" then
@@ -1282,42 +1356,7 @@ ev:SetScript("OnEvent", function(_, event, arg1)
       C_Timer.After(1, function() if quick == q and q.job == job then quickSend() end end)
     end
   elseif event == "REPLICATE_ITEM_LIST_UPDATE" then
-    -- ours (or a late answer to ours after Midas stopped waiting), or the
-    -- answer to another addon's request; a snapshot nobody was seen asking
-    -- for is left alone
-    -- a quick / price scan of its own (Watchlist Quick Scan) steps aside for it
-    local late = not scanPending and lateUntil and time() <= lateUntil and M.AHOpen
-      and not (M.scanning and not (price or quick))
-    if scanPending or late then
-      scanPending, lateUntil, foreignAsk = false, nil, nil
-      if ticker then ticker:Cancel(); ticker = nil end
-      quickStop()   -- the full snapshot covers every item
-      priceStop()
-      if late then
-        M.scanning = true
-        M.scanKind = "full"
-        M.Fire("SCAN_STATE", true)
-        M.Print("Scan: the server's snapshot arrived late - storing it now.")
-      end
-      stampSnapshot()
-      processSnapshot()
-    elseif foreignAsk and time() - foreignAsk <= LATE and M.AHOpen and captureOn()
-        and not (M.scanning and not (price or quick)) then   -- not while a snapshot is being read
-      foreignAsk = nil
-      -- asked a little early: rows Midas has stored already are no new scan
-      if foreignEarly then
-        foreignEarly = false
-        local last = M.db and M.db.config and M.db.config.lastSnapshot
-        if last and last.sig == snapshotSig() then return end
-      end
-      quickStop()   -- the full snapshot covers every item
-      priceStop()
-      M.scanning = true
-      M.scanKind = "full"
-      M.Fire("SCAN_STATE", true)
-      stampSnapshot()        -- used up for ~15 min, whoever asked
-      M.Print("Scan: another addon asked for a full snapshot - Midas stores it too.")
-      processSnapshot(true)
-    end
+    -- while a scan is being stored: right after it
+    if storing then M.Work(onReplicate) else onReplicate() end
   end
 end)
