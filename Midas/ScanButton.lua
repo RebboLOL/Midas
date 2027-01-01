@@ -63,14 +63,52 @@ local SCAN_REACH = 3000            -- a stored offset beyond this is not a place
 
 local function scanCfg() return (M.db and M.db.config) or {} end
 
+-- Offset of the widget and whether the player picked it: the stored place,
+-- else the default corner.
+local function scanPlace()
+  local pos = scanCfg().ahScanPos
+  if type(pos) == "table" and type(pos[1]) == "number" and type(pos[2]) == "number"
+     and math.abs(pos[1]) <= SCAN_REACH and math.abs(pos[2]) <= SCAN_REACH then
+    return pos[1], pos[2], true
+  end
+  return SCAN_X, SCAN_Y, false
+end
+
+-- Which layer the widget lies on; coin, refresh, bar and outline are its
+-- children and come along.
+--   unlocked       DIALOG, to be grabbed from under another addon's button
+--   moved, locked  HIGH: in front of the auction house (its border and title
+--                  lie some 500 levels above the window) and of the windows on
+--                  MEDIUM, the Midas window among them; game dialogs, dropdowns
+--                  and tooltips stay above it, and so do the Midas pop-ups
+--                  (HIGH too, Home.lua gives them a level above SCAN_LIFT)
+--   default corner the layer of the AH window NOW (a click raises that window,
+--                  an addon may have changed its strata); left alone as long as
+--                  the widget was never anywhere else
+local SCAN_LIFT = 520
+local ABOVE_MEDIUM = { HIGH = true, DIALOG = true, FULLSCREEN = true, FULLSCREEN_DIALOG = true, TOOLTIP = true }
+local function layerScanUI(w, free)
+  local _, _, moved = scanPlace()
+  local layer = (free and "free") or (moved and "moved") or nil
+  if not layer and not w.layer then return end
+  w.layer = layer
+  local st, lvl = w.host:GetFrameStrata(), w.host:GetFrameLevel()
+  if layer == "free" then
+    st, lvl = "DIALOG", lvl + 10
+  elseif layer == "moved" then
+    -- an AH window that was itself put on HIGH or above: same strata, above its border
+    if ABOVE_MEDIUM[st] then lvl = lvl + SCAN_LIFT else st, lvl = "HIGH", SCAN_LIFT end
+  else
+    lvl = lvl + 10
+  end
+  if st then w.frame:SetFrameStrata(st) end
+  w.frame:SetFrameLevel(lvl)
+end
+
 -- Anchor the widget: the stored offset, else the default corner.
 function M.PlaceScanUI()
   local w = M.scanUI; if not w then return end
-  local pos, x, y = scanCfg().ahScanPos, SCAN_X, SCAN_Y
-  if type(pos) == "table" and type(pos[1]) == "number" and type(pos[2]) == "number"
-     and math.abs(pos[1]) <= SCAN_REACH and math.abs(pos[2]) <= SCAN_REACH then
-    x, y = pos[1], pos[2]
-  end
+  local x, y = scanPlace()
   w.frame:ClearAllPoints()
   w.frame:SetPoint("BOTTOMRIGHT", w.host, "TOPRIGHT", x, y)
 end
@@ -230,7 +268,6 @@ function M.ApplyScanUI()
   local free = c.ahScanMove == true
   if not free then scanDragStop(false) end
   if w.free ~= free then
-    local was = w.free
     w.free = free
     -- only an unlocked button drags: a click with a shaky hand still clicks
     if free then
@@ -240,17 +277,8 @@ function M.ApplyScanUI()
       w.btn:RegisterForDrag(); if w.coin then w.coin:RegisterForDrag() end
       if w.refresh then w.refresh:RegisterForDrag() end
     end
-    -- unlocked it comes to the front, to be grabbed from under another addon's
-    -- button; locked again it goes back to where the AH window is NOW (a click
-    -- raises that window, an addon may have changed its strata)
-    if free then
-      w.frame:SetFrameStrata("DIALOG")
-    elseif was then
-      local st = w.host:GetFrameStrata()
-      if st then w.frame:SetFrameStrata(st) end
-      w.frame:SetFrameLevel(w.host:GetFrameLevel() + 10)
-    end
   end
+  layerScanUI(w, free)
   w.grip:SetShown(free)
   if not w.moving then M.PlaceScanUI() end
   w.frame:SetShown(M.AHOpen == true and c.ahScanBtn ~= false)

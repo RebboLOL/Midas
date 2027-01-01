@@ -1580,7 +1580,7 @@ end
 -- keeps only what differs from the defaults). A click on a column header
 -- sorts the list by it, highest first (config.craftSort, nil = by profit).
 -- A column that does not fit next to a readable item name stays out, and the
--- Columns list marks it.
+-- Columns list marks it; "yields" marks one that makes room before the others.
 local TOP_ROWH, TBL_CRAFT_W = 34, 94
 local TOP_ITEM_W, TOP_ITEM_MIN = 250, 170
 local TOP_COLS = {
@@ -1602,6 +1602,8 @@ local TOP_COLS = {
     tip = { "Making saves", "Buying one minus making one: what crafting it yourself saves over buying the item. Red = buying is the cheaper way." } },
   { key = "sells", head = "SELLS", w = 80, on = true, sort = true, by = "units sold per day",
     tip = { "Sells", "How many of the item you sold per day over the last 14 days, once you have sold it a few times. 0/day = none in that time." } },
+  { key = "sthru", head = "SELL-THROUGH", w = 104, on = true, yields = true, sort = true, by = "sell-through",
+    tip = { "Sell-through", "How much of what you list sells: sold / (sold + returned) of your own auctions over the last " .. (M.C.SELL_WINDOW or 60) .. " days, as in Trades > By Item. Below: how many sold of how many that ended. Grey = fewer than " .. (M.C.SELL_MIN_N or 3) .. " auctions, too few to go by; the list puts them after the others. - = no auction of yours ended in that time." } },
   { key = "payoff", head = "PAYOFF", w = 110, sort = true, by = "recipe payoff",
     tip = { "Recipe payoff", "How many crafts it takes until their profit after the 5% AH cut pays for the recipe item (Recipe, Pattern, Plans ...), with your Make or buy setting. Below: what the recipe costs, or \"known\" when one of your characters knows it. Grey = some material has no price. - = no recipe item with a price (trainer recipes, not scanned yet)." } },
   { key = "craft", head = "CRAFT", w = TBL_CRAFT_W + 8, align = "CENTER",
@@ -1640,7 +1642,8 @@ local function sortKey()
 end
 
 -- where the shown columns sit for a list W pixels wide: what does not fit
--- goes from the right, never the column the list is sorted by
+-- goes from the right, a column that yields before all others, never the
+-- column the list is sorted by
 -- { itemW, cols = { def, ... }, x = { [key] = x }, dropped = { [key] = true }, sig }
 local function topLayout(W)
   if not W or W <= 0 then W = 2000 end           -- not laid out yet: everything fits
@@ -1649,13 +1652,15 @@ local function topLayout(W)
     if colOn(c) then cols[#cols + 1] = c; sum = sum + c.w end
   end
   local dropped, sk = {}, sortKey()
-  for i = #cols, 1, -1 do
-    if W - sum >= TOP_ITEM_MIN then break end
-    local c = cols[i]
-    if c.key ~= sk then
-      table.remove(cols, i)
-      sum = sum - c.w
-      dropped[c.key] = true
+  for pass = 1, 2 do
+    for i = #cols, 1, -1 do
+      if W - sum >= TOP_ITEM_MIN then break end
+      local c = cols[i]
+      if c.key ~= sk and (pass == 2 or c.yields) then
+        table.remove(cols, i)
+        sum = sum - c.w
+        dropped[c.key] = true
+      end
     end
   end
   local L = { itemW = max(TOP_ITEM_MIN, min(TOP_ITEM_W, W - sum)), cols = cols, x = {}, dropped = dropped }
@@ -1696,12 +1701,25 @@ local function makeSaves(e)
   return e._saves
 end
 
+-- your own auctions of a row's item (M.Sellability), nil when none ended in
+-- the window; read anew each time, a mail can add one while prices stay
+local function sellThrough(id)
+  local k = M.TradeKeyForID(id)
+  local s = k and M.Sellability(k)
+  return s and s.n > 0 and s or nil
+end
+
 local function sortVal(e, key)
   local p = e.profit
   if key == "mats" then return p.cost.now
   elseif key == "ah" then return p.sellNow
   elseif key == "margin" then return p.nowPct
   elseif key == "sells" then return e.speed
+  elseif key == "sthru" then
+    -- too few auctions to rate come after the rated ones; at the same share
+    -- the item with more auctions first
+    local s = sellThrough(e.id)
+    return s and (s.share + s.n * 1e-9 - (s.rate and 0 or 2))
   elseif key == "saves" then return makeSaves(e)[1]
   elseif key == "payoff" then
     -- fewest crafts first, then the ones without profit, rows without a recipe item last
@@ -1719,7 +1737,8 @@ end
 local function sortedTop(list, key)
   if key == "profit" then return list end        -- TopCrafts ranks by profit already
   local s = ct.topSort
-  if s and s.src == list and s.key == key then return s.out end
+  local log = key == "sthru" and M.TradeStats() or nil      -- a new table whenever the trade log changes
+  if s and s.src == list and s.key == key and s.log == log then return s.out end
   local out = {}
   for i, e in ipairs(list) do
     out[i] = e
@@ -1734,8 +1753,20 @@ local function sortedTop(list, key)
     if va ~= vb then return va > vb end
     return a.id < b.id
   end)
-  ct.topSort = { src = list, key = key, out = out }
+  ct.topSort = { src = list, key = key, log = log, out = out }
   return out
+end
+
+-- a row's tooltip: the item, and the count behind a sell-through that rests
+-- on too few auctions
+local function topRowTip(r)
+  if not (r.id and M.ShowItemTip) then return end
+  M.ShowItemTip(tostring(r.id))
+  local s = r.listed and ct.topLay and ct.topLay.x.sthru and sellThrough(r.id)
+  if not s or s.rate then return end
+  GameTooltip:AddLine(string.format("Sell-through %.0f%% from only %d of your auctions (%d sold, %d returned): too few to go by.",
+    s.share * 100, s.n, s.sold, s.ret), C.sub[1], C.sub[2], C.sub[3], true)
+  GameTooltip:Show()
 end
 
 local function topRow(i)
@@ -1766,7 +1797,7 @@ local function topRow(i)
         r.cells[def.key] = { a = a, b = b }
       end
     end
-    r:SetScript("OnEnter", function(self) self.hl:Show(); if self.id and M.ShowItemTip then M.ShowItemTip(tostring(self.id)) end end)
+    r:SetScript("OnEnter", function(self) self.hl:Show(); topRowTip(self) end)
     r:SetScript("OnLeave", function(self) self.hl:Hide(); GameTooltip:Hide() end)
     r:SetScript("OnClick", function(self, button) if self.id then itemClick(self.id, button) end end)
     ct.topRows[i] = r
@@ -1833,6 +1864,11 @@ local function fillTopCell(cell, key, e)
   elseif key == "sells" then
     a:SetText(e.speed and M.PerDay(e.speed) or "-"); a:SetTextColor(T.Unpack(C.sub))
     b:SetText("")
+  elseif key == "sthru" then
+    local s = sellThrough(e.id)
+    a:SetText(s and string.format("%.0f%%", s.share * 100) or "-")
+    a:SetTextColor(T.Unpack(not (s and s.rate) and C.muted or (s.tone == "red" and C.red or C.green)))
+    b:SetText(s and string.format("%d of %d", s.sold, s.n) or ""); b:SetTextColor(T.Unpack(C.sub))
   elseif key == "payoff" then
     local q = rowPayoff(e)
     if not q then
@@ -1997,7 +2033,7 @@ local function drawTop()
       r:SetPoint("TOPLEFT", ct.top, "TOPLEFT", 0, -26 - (i - 1) * TOP_ROWH)
       r:SetPoint("RIGHT", ct.top, "RIGHT", 0, 0)
       placeRow(r, L)
-      r.id = e.id
+      r.id, r.listed = e.id, e.profit ~= nil
       r.node, r.action = nil, nil
       r.tag:SetShown(not e.profit)
       if not e.profit then
@@ -3347,7 +3383,7 @@ function M.BuildCrafting(panel)
     h.fs = T.Text(h, T.SIZE.tiny, "muted", T.FONT_SEMI)
     h.fs:SetPoint("TOPLEFT", 0, -3); h.fs:SetWidth(def.w); h.fs:SetJustifyH(def.align or "RIGHT")
     h.fs:SetText(def.head)
-    if T.FitLabel then T.FitLabel(h.fs, def.w) end
+    if T.FitLabel then T.FitLabel(h.fs, def.w - 8) end      -- 8: never touches the header before it
     if def.sort then
       h:SetScript("OnClick", function()
         M.db.config.craftSort = (def.key ~= "profit") and def.key or nil
