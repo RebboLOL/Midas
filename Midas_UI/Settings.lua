@@ -223,15 +223,15 @@ local OPTS = {
   { id = "tipPaid", g = "tip", sec = "Market lines", title = "What you paid", kind = "switch", def = true, noReset = true, badge = "NEW",
     get = function() return M.TipLineOn and M.TipLineOn("paid") or false end,
     set = function(on) if M.SetTipLine then M.SetTipLine("paid", on) end end,
-    desc = "What you paid per unit for the item: at the auction house, at merchants and in trades. You paid shows picks the average or the last price.",
+    desc = "What you paid per unit for the item: at the auction house, at merchants and in trades. You paid shows picks the average, the last price or both.",
     tags = { "you paid", "paid", "bought", "cost basis", "purchase price", "tooltip lines", "custom" } },
-  { id = "tipPaidKind", g = "tip", sec = "Market lines", title = "You paid shows", kind = "seg", def = "AVG", badge = "NEW",
+  { id = "tipPaidKind", g = "tip", sec = "Market lines", title = "You paid shows", kind = "seg", def = "BOTH", badge = "NEW",
     opts = { { key = "AVG", label = "Average" }, { key = "LAST", label = "Last" }, { key = "BOTH", label = "Both" } },
     get = function()
       local k = cfg().tooltipPaid
-      return k == "last" and "LAST" or k == "both" and "BOTH" or "AVG"
+      return k == "last" and "LAST" or k == "avg" and "AVG" or "BOTH"
     end,
-    set = function(k) cfg().tooltipPaid = (k == "LAST" and "last") or (k == "BOTH" and "both") or nil end,
+    set = function(k) cfg().tooltipPaid = (k == "LAST" and "last") or (k == "AVG" and "avg") or nil end,
     desc = "The price in that line: the average of everything you bought, the price of your last purchase with its age, or both. Gear with a random suffix shows the last price of that suffix, or of any if you never bought it.",
     tags = { "you paid", "last paid", "last bought", "last price", "last purchase", "latest", "recent", "average", "flip", "flipping", "cost basis", "purchase price", "tooltip lines" } },
 
@@ -1317,12 +1317,12 @@ local PREVIEW = {
   { "Sells  ~6.0/day \194\183 Steady",               "Quick-sell  9g 80s", key = "sells" },
   { "In AH now:  14",                               "Avg in AH:  11", key = "supply" },
   { "|cff5CD178Sell odds at current price  ~44%|r", "", key = "odds" },
-  { "You paid  8g 20s avg  (12 bought)",            "", key = "paid" },
+  { "You paid  8g 20s avg  \194\183  9g 10s last  (2d ago)", "", key = "paid" },
 }
 -- the line of "What you paid" by the choice of "You paid shows"
 local PREVIEW_PAID = {
   last = { "Last paid  9g 10s  (2d ago)", "" },
-  both = { "You paid  8g 20s avg  \194\183  9g 10s last  (2d ago)", "" },
+  avg  = { "You paid  8g 20s avg  (12 bought)", "" },
 }
 
 local function buildPreview(r)

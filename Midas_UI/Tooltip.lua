@@ -222,12 +222,12 @@ function M.SetTipLine(key, on)
   end
 end
 
--- Settings > "You paid shows" (config.tooltipPaid): nil = your average, "last" =
--- the price of your last buy, "both" = the two in one line
+-- Settings > "You paid shows" (config.tooltipPaid): nil = your average and the
+-- price of your last buy in one line, "avg" / "last" = one of them alone
 local function paidKind()
   local cfg = M.db and M.db.config
   local k = cfg and cfg.tooltipPaid
-  return (k == "last" or k == "both") and k or "avg"
+  return (k == "avg" or k == "last") and k or "both"
 end
 
 local function lineSig()
