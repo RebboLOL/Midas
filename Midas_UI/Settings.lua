@@ -81,7 +81,7 @@ local OPTS = {
     get = function() return T.ThemeChosen() end,
     set = function(k) cfg().theme = (k == "contrast" or k == "flat") and k or nil end,
     desc = "The colors of all Midas windows. High contrast: darker grounds, brighter small text and clear lines. Flat dark: neutral grey without the brown. Green, red and the colors of the Market map stay the same.",
-    tags = { "theme", "color", "colour", "colors", "contrast", "high contrast", "dark", "dark mode", "flat", "modern", "skin", "look", "readable", "readability", "hard to read", "grey text", "background", "eyes" } },
+    tags = { "theme", "color", "colour", "colors", "contrast", "high contrast", "dark", "dark mode", "flat", "modern", "skin", "look", "readable", "hard to read", "grey text", "background", "eyes" } },
   { id = "themeReload", g = "ui", sec = "Display", title = "Theme: reload needed", kind = "button", btn = "Reload now",
     sub = true, parent = "theme",
     hidden = function() return T.ThemeChosen() == T.theme end,
