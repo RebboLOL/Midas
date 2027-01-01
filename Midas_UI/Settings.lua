@@ -223,8 +223,17 @@ local OPTS = {
   { id = "tipPaid", g = "tip", sec = "Market lines", title = "What you paid", kind = "switch", def = true, noReset = true, badge = "NEW",
     get = function() return M.TipLineOn and M.TipLineOn("paid") or false end,
     set = function(on) if M.SetTipLine then M.SetTipLine("paid", on) end end,
-    desc = "Your average buying price for the item, from your auction mails.",
+    desc = "What you paid per unit for the item: at the auction house, at merchants and in trades. You paid shows picks the average or the last price.",
     tags = { "you paid", "paid", "bought", "cost basis", "purchase price", "tooltip lines", "custom" } },
+  { id = "tipPaidKind", g = "tip", sec = "Market lines", title = "You paid shows", kind = "seg", def = "AVG", badge = "NEW",
+    opts = { { key = "AVG", label = "Average" }, { key = "LAST", label = "Last" }, { key = "BOTH", label = "Both" } },
+    get = function()
+      local k = cfg().tooltipPaid
+      return k == "last" and "LAST" or k == "both" and "BOTH" or "AVG"
+    end,
+    set = function(k) cfg().tooltipPaid = (k == "LAST" and "last") or (k == "BOTH" and "both") or nil end,
+    desc = "The price in that line: the average of everything you bought, the price of your last purchase with its age, or both. Gear with a random suffix shows the last price of that suffix, or of any if you never bought it.",
+    tags = { "you paid", "last paid", "last bought", "last price", "last purchase", "latest", "recent", "average", "flip", "flipping", "cost basis", "purchase price", "tooltip lines" } },
 
   -- lines with a switch of their own: they show in every mode but Off
   { id = "craftLines", g = "tip", sec = "Extra lines", title = "Craft cost lines", kind = "switch", def = true,
@@ -1310,6 +1319,11 @@ local PREVIEW = {
   { "|cff5CD178Sell odds at current price  ~44%|r", "", key = "odds" },
   { "You paid  8g 20s avg  (12 bought)",            "", key = "paid" },
 }
+-- the line of "What you paid" by the choice of "You paid shows"
+local PREVIEW_PAID = {
+  last = { "Last paid  9g 10s  (2d ago)", "" },
+  both = { "You paid  8g 20s avg  (12 bought)", "Last  9g 10s  (2d ago)" },
+}
 
 local function buildPreview(r)
   r.cap = T.Text(r, T.SIZE.tiny, "muted", T.FONT_SEMI); r.cap:SetText("LIVE PREVIEW")
@@ -1340,24 +1354,29 @@ local function buildPreview(r)
     for _, v in pairs(on) do any = any or v end
     on.head = any
     self.pvName:ClearAllPoints(); self.pvName:SetPoint("TOPLEFT", 12, -8)
-    local y = -26
+    local y, wide = -26, 300
     for i = 1, #PREVIEW do
       local show = on[PREVIEW[i].key] and true or false
       self.pvL[i]:SetShown(show); self.pvR[i]:SetShown(show)
       if show then
+        local row = PREVIEW[i].key == "paid" and PREVIEW_PAID[c.tooltipPaid] or PREVIEW[i]
         -- without the price line the title stands alone
-        local right = (PREVIEW[i].key == "head" and not on.price) and "" or PREVIEW[i][2]
-        self.pvL[i]:SetText(coins and M.CoinIcons and M.CoinIcons(PREVIEW[i][1]) or PREVIEW[i][1])
+        local left, right = row[1], (PREVIEW[i].key == "head" and not on.price) and "" or row[2]
+        self.pvL[i]:SetText(coins and M.CoinIcons and M.CoinIcons(left) or left)
         self.pvR[i]:SetText(coins and M.CoinIcons and M.CoinIcons(right) or right)
         self.pvL[i]:ClearAllPoints(); self.pvL[i]:SetPoint("TOPLEFT", 12, y)
         self.pvR[i]:ClearAllPoints(); self.pvR[i]:SetPoint("TOPRIGHT", -12, y)
+        if right ~= "" then   -- as wide as its widest line, like the real tooltip
+          wide = math.max(wide, math.ceil((self.pvL[i]:GetStringWidth() or 0) + (self.pvR[i]:GetStringWidth() or 0)) + 24 + 14)
+        end
         y = y - 15
       end
     end
     self.pvOff:SetShown(not any)
     self.pvOff:ClearAllPoints(); self.pvOff:SetPoint("TOPLEFT", 12, -26)
     self.pvH = ((not any) and 15 or (-y - 26)) + 26 + 8
-    self.pv:SetHeight(self.pvH)
+    self.pvW = wide
+    self.pv:SetSize(wide, self.pvH)
     local rng = c.tooltipRange or "30"
     local rtxt = ({ ["7"] = "last week", ["30"] = "last month", ["90"] = "last 3 months", all = "all history" })[rng]
     local kl = ({ SHIFT = "Shift", CTRL = "Ctrl", ALT = "Alt" })[c.tooltipKey]
@@ -1371,7 +1390,7 @@ local function buildPreview(r)
     self:fill()
     self.cap:ClearAllPoints(); self.cap:SetPoint("TOPLEFT", PAD, -RPAD)
     self.pv:ClearAllPoints(); self.pv:SetPoint("TOPLEFT", PAD, -RPAD - lineH(T.SIZE.tiny) - 6)
-    local nx = PAD + 300 + 24
+    local nx = PAD + self.pvW + 24
     self.note:ClearAllPoints(); self.note:SetPoint("TOPLEFT", nx, -RPAD - lineH(T.SIZE.tiny) - 6)
     self.note:SetWidth(math.max(120, w - nx - PAD))
     local h = RPAD + lineH(T.SIZE.tiny) + 6 + math.max(135, self.pvH or 135) + RPAD

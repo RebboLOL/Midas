@@ -222,6 +222,14 @@ function M.SetTipLine(key, on)
   end
 end
 
+-- Settings > "You paid shows" (config.tooltipPaid): nil = your average, "last" =
+-- the price of your last buy, "both" = one next to the other
+local function paidKind()
+  local cfg = M.db and M.db.config
+  local k = cfg and cfg.tooltipPaid
+  return (k == "last" or k == "both") and k or "avg"
+end
+
 local function lineSig()
   local s = tipMode()
   if s ~= "custom" then return s end
@@ -271,6 +279,7 @@ end
 -- link = its item link, when the client gives one; inside the Midas window the
 -- row knows its key itself (Kit.lua ShowItemTip). Second value true = the piece
 -- carries a suffix nobody has a price for yet, so the plain row stands in.
+-- Third value: the suffix text of the piece, nil without one.
 local function tipKeyOf(tooltip, itemID, link)
   local plain = tostring(itemID)
   if not M.db or not M.GearLinkKey then return plain, false end
@@ -284,8 +293,9 @@ local function tipKeyOf(tooltip, itemID, link)
     key = M.GearLinkKey(link)
   end
   if not key or key == plain then return plain, false end
-  if M.GetSeries(key) then return key, false end
-  return plain, true
+  local suffix = tostring(key):match("^gr:%d+:(.+)$")
+  if M.GetSeries(key) then return key, false, suffix end
+  return plain, true, suffix
 end
 
 -- behind the name of what the plain row of such an item holds: the cheapest
@@ -295,9 +305,30 @@ local function anySuffix(key, unknown)
   return unknown or (M.GearAnyKey and M.IsGearItem and M.GearAnyKey(key)) or false
 end
 
+-- what YOU paid per unit for this item: the average of all your buys, the last
+-- one with its age, or both on one line
+local function paidLine(tooltip, itemID, suffix)
+  local kind = paidKind()
+  local avg, last
+  if kind ~= "last" then
+    local paid, units = M.RealizedBuy(tostring(itemID))
+    if paid and units > 0 then avg = string.format("You paid  %s avg  (%d bought)", M.MoneyTip(paid), units) end
+  end
+  if kind ~= "avg" and M.LastBuy then
+    local unit, at, other = M.LastBuy(tostring(itemID), suffix)
+    if unit then
+      local age = M.NeutralAge(at)
+      last = string.format("%s  %s  (%s)", avg and "Last" or "Last paid", M.MoneyTip(unit), age == "today" and age or age .. " ago")
+      if other then last = last .. "  |cff8C8A82" .. ANY .. "|r" end
+    end
+  end
+  if avg and last then tooltip:AddDoubleLine(avg, last, 0.78, 0.76, 0.70, 0.78, 0.76, 0.70)
+  elseif avg or last then tooltip:AddLine(avg or last, 0.78, 0.76, 0.70) end
+end
+
 -- all Midas lines of one item, in order (empty = nothing to show)
--- key, unknown: tipKeyOf
-local function buildLines(itemID, mode, stackN, bags, key, unknown)
+-- key, unknown, suffix: tipKeyOf
+local function buildLines(itemID, mode, stackN, bags, key, unknown, suffix)
   local tooltip = setmetatable({}, Rec)
   local craftMode = (mode == "reduced") and "reduced" or "full"
   local series = M.GetSeries(key)
@@ -439,13 +470,7 @@ local function buildLines(itemID, mode, stackN, bags, key, unknown)
     end
     tooltip:AddLine(string.format("Sell odds at current price  ~%.0f%%%s", o * 100, capTxt), or_, og, ob)
   end
-  -- what YOU historically paid per unit for this item (from your buy mails)
-  if M.RealizedBuy and M.TipLineOn("paid") then
-    local paid, units = M.RealizedBuy(tostring(itemID))
-    if paid and units > 0 then
-      tooltip:AddLine(string.format("You paid  %s avg  (%d bought)", M.MoneyTip(paid), units), 0.78, 0.76, 0.70)
-    end
-  end
+  if M.RealizedBuy and M.TipLineOn("paid") then paidLine(tooltip, itemID, suffix) end
   return done()
 end
 
@@ -481,7 +506,7 @@ local last = {}
 -- the hover tooltip carries the two short lines, not the full set
 local shortOn = false
 
-local function annotate(tooltip, itemID, key, unknown)
+local function annotate(tooltip, itemID, key, unknown, suffix)
   if not itemID or not M.db then return end
   -- Settings > Item tooltip: "full" (default) / "reduced" / "off"
   local cfg = M.db.config
@@ -509,10 +534,11 @@ local function annotate(tooltip, itemID, key, unknown)
   local stackN, bags
   if not short then stackN, bags = stackCount(tooltip, itemID) end
   local sig = (short and "short:" or "") .. lineSig() .. ":" .. tostring(stackN) .. (bags and "b" or "") .. ":" .. tostring(cfg and cfg.tooltipTSM) .. (unknown and ":any" or "")
+    .. ":" .. paidKind() .. ":" .. tostring(suffix)
   if not (last.lines and last.id == key and last.mode == sig and last.gen == gen
           and last.craft == craft and last.coins == coins and last.vendor == vendor and last.deRes == deRes and last.hit == hit
           and now - last.t < LINES_TTL) then
-    last.lines = short and buildShort(itemID, key, unknown) or buildLines(itemID, mode, stackN, bags, key, unknown)
+    last.lines = short and buildShort(itemID, key, unknown) or buildLines(itemID, mode, stackN, bags, key, unknown, suffix)
     if P then P.build = P.build + 1 end
     -- read after the build: that is the metrics entry these lines came from
     memo = M._mCache and M._mCache.items
@@ -853,10 +879,10 @@ end
 local clock = rawget(_G, "debugprofilestop")
 local function onItem(tooltip, id, link)
   local t0 = clock and clock()
-  local key, unknown
+  local key, unknown, suffix
   if id then
-    key, unknown = tipKeyOf(tooltip, id, link)
-    annotate(tooltip, id, key, unknown)
+    key, unknown, suffix = tipKeyOf(tooltip, id, link)
+    annotate(tooltip, id, key, unknown, suffix)
   end
   showChart(tooltip, key)
   if P then
