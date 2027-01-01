@@ -741,7 +741,8 @@ function M.SetupHover(canvas)
   canvas._hoverWired = true
   canvas:EnableMouse(true)
   canvas._hvline = canvas:CreateTexture(nil, "OVERLAY")
-  canvas._hvline:SetColorTexture(M.Theme.Unpack(M.Theme.LOOK.cross)); canvas._hvline:SetWidth(1); canvas._hvline:Hide()
+  local cross = (M.Theme and M.Theme.LOOK and M.Theme.LOOK.cross) or { 0.84, 0.79, 0.66, 0.40 }
+  canvas._hvline:SetColorTexture(cross[1], cross[2], cross[3], cross[4]); canvas._hvline:SetWidth(1); canvas._hvline:Hide()
   canvas:HookScript("OnHide", function(self) hideHover(self) end)
   canvas:SetScript("OnUpdate", function(self)
     local function leave()
