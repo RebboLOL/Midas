@@ -1322,7 +1322,7 @@ local PREVIEW = {
 -- the line of "What you paid" by the choice of "You paid shows"
 local PREVIEW_PAID = {
   last = { "Last paid  9g 10s  (2d ago)", "" },
-  both = { "You paid  8g 20s avg  (12 bought)", "Last  9g 10s  (2d ago)" },
+  both = { "You paid  8g 20s avg  \194\183  9g 10s last  (2d ago)", "" },
 }
 
 local function buildPreview(r)
@@ -1354,7 +1354,7 @@ local function buildPreview(r)
     for _, v in pairs(on) do any = any or v end
     on.head = any
     self.pvName:ClearAllPoints(); self.pvName:SetPoint("TOPLEFT", 12, -8)
-    local y, wide = -26, 300
+    local y = -26
     for i = 1, #PREVIEW do
       local show = on[PREVIEW[i].key] and true or false
       self.pvL[i]:SetShown(show); self.pvR[i]:SetShown(show)
@@ -1366,17 +1366,13 @@ local function buildPreview(r)
         self.pvR[i]:SetText(coins and M.CoinIcons and M.CoinIcons(right) or right)
         self.pvL[i]:ClearAllPoints(); self.pvL[i]:SetPoint("TOPLEFT", 12, y)
         self.pvR[i]:ClearAllPoints(); self.pvR[i]:SetPoint("TOPRIGHT", -12, y)
-        if right ~= "" then   -- as wide as its widest line, like the real tooltip
-          wide = math.max(wide, math.ceil((self.pvL[i]:GetStringWidth() or 0) + (self.pvR[i]:GetStringWidth() or 0)) + 24 + 14)
-        end
         y = y - 15
       end
     end
     self.pvOff:SetShown(not any)
     self.pvOff:ClearAllPoints(); self.pvOff:SetPoint("TOPLEFT", 12, -26)
     self.pvH = ((not any) and 15 or (-y - 26)) + 26 + 8
-    self.pvW = wide
-    self.pv:SetSize(wide, self.pvH)
+    self.pv:SetHeight(self.pvH)
     local rng = c.tooltipRange or "30"
     local rtxt = ({ ["7"] = "last week", ["30"] = "last month", ["90"] = "last 3 months", all = "all history" })[rng]
     local kl = ({ SHIFT = "Shift", CTRL = "Ctrl", ALT = "Alt" })[c.tooltipKey]
@@ -1390,7 +1386,7 @@ local function buildPreview(r)
     self:fill()
     self.cap:ClearAllPoints(); self.cap:SetPoint("TOPLEFT", PAD, -RPAD)
     self.pv:ClearAllPoints(); self.pv:SetPoint("TOPLEFT", PAD, -RPAD - lineH(T.SIZE.tiny) - 6)
-    local nx = PAD + self.pvW + 24
+    local nx = PAD + 300 + 24
     self.note:ClearAllPoints(); self.note:SetPoint("TOPLEFT", nx, -RPAD - lineH(T.SIZE.tiny) - 6)
     self.note:SetWidth(math.max(120, w - nx - PAD))
     local h = RPAD + lineH(T.SIZE.tiny) + 6 + math.max(135, self.pvH or 135) + RPAD

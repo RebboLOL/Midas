@@ -223,7 +223,7 @@ function M.SetTipLine(key, on)
 end
 
 -- Settings > "You paid shows" (config.tooltipPaid): nil = your average, "last" =
--- the price of your last buy, "both" = one next to the other
+-- the price of your last buy, "both" = the two in one line
 local function paidKind()
   local cfg = M.db and M.db.config
   local k = cfg and cfg.tooltipPaid
@@ -306,24 +306,23 @@ local function anySuffix(key, unknown)
 end
 
 -- what YOU paid per unit for this item: the average of all your buys, the last
--- one with its age, or both on one line
+-- one with its age, or both in one line
 local function paidLine(tooltip, itemID, suffix)
   local kind = paidKind()
-  local avg, last
-  if kind ~= "last" then
-    local paid, units = M.RealizedBuy(tostring(itemID))
-    if paid and units > 0 then avg = string.format("You paid  %s avg  (%d bought)", M.MoneyTip(paid), units) end
-  end
-  if kind ~= "avg" and M.LastBuy then
+  local paid, units = M.RealizedBuy(tostring(itemID))
+  if not paid or units <= 0 then return end
+  local txt
+  if kind == "avg" then
+    txt = string.format("You paid  %s avg  (%d bought)", M.MoneyTip(paid), units)
+  else
     local unit, at, other = M.LastBuy(tostring(itemID), suffix)
-    if unit then
-      local age = M.NeutralAge(at)
-      last = string.format("%s  %s  (%s)", avg and "Last" or "Last paid", M.MoneyTip(unit), age == "today" and age or age .. " ago")
-      if other then last = last .. "  |cff8C8A82" .. ANY .. "|r" end
-    end
+    local age = M.NeutralAge(at)
+    age = "  (" .. (age == "today" and age or age .. " ago") .. ")"
+    if other then age = age .. "  |cff8C8A82" .. ANY .. "|r" end
+    if kind == "last" then txt = "Last paid  " .. M.MoneyTip(unit) .. age
+    else txt = string.format("You paid  %s avg  \194\183  %s last%s", M.MoneyTip(paid), M.MoneyTip(unit), age) end
   end
-  if avg and last then tooltip:AddDoubleLine(avg, last, 0.78, 0.76, 0.70, 0.78, 0.76, 0.70)
-  elseif avg or last then tooltip:AddLine(avg or last, 0.78, 0.76, 0.70) end
+  tooltip:AddLine(txt, 0.78, 0.76, 0.70)
 end
 
 -- all Midas lines of one item, in order (empty = nothing to show)
