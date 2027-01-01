@@ -527,7 +527,7 @@ end
 local function newCard(h, key, title, colorKey, opts)
   opts = opts or {}
   local c = T.Surface(h.panel, "bg1", "border")
-  for i, a in ipairs({ 0.020, 0.013, 0.007 }) do
+  for i, a in ipairs(T.LOOK.sheen and { 0.020, 0.013, 0.007 } or {}) do
     local sh = c:CreateTexture(nil, "BACKGROUND", nil, 2)
     sh:SetColorTexture(1, 1, 1, a)
     sh:SetPoint("TOPLEFT", 1, -1 - (i - 1) * 8); sh:SetPoint("TOPRIGHT", -1, -1 - (i - 1) * 8); sh:SetHeight(8)

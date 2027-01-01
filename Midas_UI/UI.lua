@@ -114,7 +114,7 @@ function M.EnsureUI()
   M.frame = f
   f:SetSize(980, 560); f:SetPoint("CENTER")
   f:SetBackdrop(T.FLAT)
-  f:SetBackdropColor(C.bg0[1], C.bg0[2], C.bg0[3], 0.97)
+  f:SetBackdropColor(C.bg0[1], C.bg0[2], C.bg0[3], T.LOOK.solid)
   f:SetBackdropBorderColor(T.Unpack(C.borderlt))
   f:SetMovable(true); f:EnableMouse(true); f:RegisterForDrag("LeftButton")
   f:SetScript("OnDragStart", f.StartMoving)
@@ -1486,7 +1486,7 @@ local function ahBookPanel()
   if not AH then return nil end
   ahb = CreateFrame("Frame", "MidasAHBook", AH, "BackdropTemplate")
   ahb:SetBackdrop(T.FLAT)
-  ahb:SetBackdropColor(C.bg0[1], C.bg0[2], C.bg0[3], 0.97)
+  ahb:SetBackdropColor(C.bg0[1], C.bg0[2], C.bg0[3], T.LOOK.solid)
   ahb:SetBackdropBorderColor(C.border[1], C.border[2], C.border[3], 1)
   ahb:SetWidth(320)
   ahb:SetPoint("TOPLEFT", AH, "TOPRIGHT", -2, -12)
@@ -2222,7 +2222,7 @@ local function ahChartPanel()
   ahc = CreateFrame("Frame", "MidasAHChart", AH, "BackdropTemplate")
   ahc._host = AH
   ahc:SetBackdrop(T.FLAT)
-  ahc:SetBackdropColor(C.bg0[1], C.bg0[2], C.bg0[3], 0.97)
+  ahc:SetBackdropColor(C.bg0[1], C.bg0[2], C.bg0[3], T.LOOK.solid)
   ahc:SetBackdropBorderColor(C.border[1], C.border[2], C.border[3], 1)
   ahc:SetWidth(AHC_W)
   ahc:SetFrameLevel(AH:GetFrameLevel() + 10)
@@ -2592,7 +2592,7 @@ local function sellDockPanel(host)
   if not host then return nil end
   sdk = CreateFrame("Frame", "MidasSellDock", host, "BackdropTemplate")
   sdk:SetBackdrop(T.FLAT)
-  sdk:SetBackdropColor(C.bg0[1], C.bg0[2], C.bg0[3], 0.97)
+  sdk:SetBackdropColor(C.bg0[1], C.bg0[2], C.bg0[3], T.LOOK.solid)
   sdk:SetBackdropBorderColor(C.border[1], C.border[2], C.border[3], 1)
   sdk:SetHeight(70)
   sdk.head = T.Text(sdk, T.SIZE.tiny, "muted", T.FONT_MED)
@@ -3277,7 +3277,7 @@ local function CreateRankTab(panel, opts)
       b:SetPoint("TOPLEFT", 8, -46 - (r2 - 1) * 22); b:SetSize(630, 21)
       b:SetFrameLevel(av:GetFrameLevel() + 2)
       local zb = b:CreateTexture(nil, "BACKGROUND")
-      zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, 0.03); zb:SetShown(r2 % 2 == 0)
+      zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, T.LOOK.zebra2); zb:SetShown(r2 % 2 == 0)
       local hl3 = b:CreateTexture(nil, "HIGHLIGHT"); hl3:SetAllPoints(); hl3:SetColorTexture(1, 1, 1, 0.05)
       local c3 = {}
       for i2, d in ipairs(AV_COLS) do
@@ -3720,7 +3720,7 @@ local function CreateRankTab(panel, opts)
     local btn = CreateFrame("Button", nil, panel)
     btn:SetSize(672, CH_ROWH); btn:SetPoint("TOPLEFT", top, "TOPLEFT", 0, -50 - (r - 1) * CH_ROWH)
     btn:RegisterForClicks("LeftButtonUp", "RightButtonUp")
-    local zb = btn:CreateTexture(nil, "BACKGROUND"); zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, 0.02); zb:Hide()
+    local zb = btn:CreateTexture(nil, "BACKGROUND"); zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, T.LOOK.zebra); zb:Hide()
     btn.zb = zb
     -- browse view: a slim gold edge marks items already on the watchlist
     local wb = btn:CreateTexture(nil, "BORDER")
@@ -4755,7 +4755,7 @@ function M.BuildTrades(panel)
   local function mkLogRow(r)
     local btn = CreateFrame("Button", nil, logView)
     btn:SetSize(926, TRADE_ROWH); btn:SetPoint("TOPLEFT", 0, -22 - (r - 1) * TRADE_ROWH)
-    local zb = btn:CreateTexture(nil, "BACKGROUND"); zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, 0.02); zb:Hide(); btn.zb = zb
+    local zb = btn:CreateTexture(nil, "BACKGROUND"); zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, T.LOOK.zebra); zb:Hide(); btn.zb = zb
     local hl = btn:CreateTexture(nil, "HIGHLIGHT"); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.05)
     local fs, cx = {}, 0
     for _, d in ipairs(LOG_COLS) do fs[d.sort] = cell(btn, cx, -3, d.w, d.just, T.SIZE.body); cx = cx + d.w + 4 end
@@ -4855,7 +4855,7 @@ function M.BuildTrades(panel)
   local function mkItemRow(r)
     local btn = CreateFrame("Button", nil, itemView)
     btn:SetSize(686, TRADE_ROWH); btn:SetPoint("TOPLEFT", 0, -22 - (r - 1) * TRADE_ROWH)
-    local zb = btn:CreateTexture(nil, "BACKGROUND"); zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, 0.02); zb:Hide(); btn.zb = zb
+    local zb = btn:CreateTexture(nil, "BACKGROUND"); zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, T.LOOK.zebra); zb:Hide(); btn.zb = zb
     local hl = btn:CreateTexture(nil, "HIGHLIGHT"); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.05)
     local fs, cx = {}, 0
     for i, d in ipairs(ITEM_COLS) do fs[i] = cell(btn, cx, -3, d.w, d.just, T.SIZE.body); cx = cx + d.w + 4 end
@@ -6109,7 +6109,7 @@ function M.BuildWealth(panel)
     local btn = CreateFrame("Button", nil, iv)
     btn:SetSize(804, IV_ROWH)
     btn:SetPoint("TOPLEFT", ivLow, "TOPLEFT", 0, -16 - (r - 1) * IV_ROWH)
-    local zb = btn:CreateTexture(nil, "BACKGROUND"); zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, 0.02); zb:Hide(); btn.zb = zb
+    local zb = btn:CreateTexture(nil, "BACKGROUND"); zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, T.LOOK.zebra); zb:Hide(); btn.zb = zb
     local hl = btn:CreateTexture(nil, "HIGHLIGHT"); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.05)
     local fs, cx = {}, 0
     for i, d in ipairs(IV_COLS) do fs[i] = cell(btn, cx, -3, d.w, d.just, T.SIZE.body); cx = cx + d.w + 6 end
@@ -6592,7 +6592,7 @@ function M.BuildWealth(panel)
     btn:SetHeight(17)
     btn:SetPoint("TOPLEFT", 0, -72 - (r - 1) * 18)
     btn:SetPoint("RIGHT", mo, "RIGHT", -16, 0)
-    local zb = btn:CreateTexture(nil, "BACKGROUND"); zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, 0.02); zb:Hide(); btn.zb = zb
+    local zb = btn:CreateTexture(nil, "BACKGROUND"); zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, T.LOOK.zebra); zb:Hide(); btn.zb = zb
     local hl = btn:CreateTexture(nil, "HIGHLIGHT"); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.05)
     local fs, cx = {}, 0
     for i, d in ipairs(MO_COLS) do fs[i] = cell(btn, cx, -2, d.w, d.just, T.SIZE.body); cx = cx + d.w + 6 end
@@ -7395,7 +7395,7 @@ function M.BuildCharts(panel)
     local b = CreateFrame("Button", nil, list)
     b:SetSize(184, 22); b:SetPoint("TOPLEFT", 2, -50 - (r - 1) * 24)
     if r % 2 == 0 then
-      local zb = b:CreateTexture(nil, "BACKGROUND"); zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, 0.02)
+      local zb = b:CreateTexture(nil, "BACKGROUND"); zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, T.LOOK.zebra)
     end
     local sel = b:CreateTexture(nil, "BACKGROUND"); sel:SetAllPoints()
     sel:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 0.12); sel:Hide()

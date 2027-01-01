@@ -2325,6 +2325,7 @@ local PLAIN = {
   border = { 0.27, 0.22, 0.13 }, borderlt = { 0.45, 0.37, 0.20 }, accent = { 0.91, 0.70, 0.29 },
   green = { 0.36, 0.82, 0.47 }, red = { 0.94, 0.39, 0.35 },
   text = { 0.97, 0.95, 0.90 }, sub = { 0.76, 0.72, 0.62 }, muted = { 0.52, 0.48, 0.39 },
+  hover = { 0.19, 0.165, 0.115 },
 }
 local C = PLAIN
 local kit                   -- MidasAPI.UI, false without the window files
@@ -3137,7 +3138,7 @@ end
 local FACES = {
   off  = { fill = "bg1", edge = "border", big = "muted" },
   wait = { fill = "bg2", edge = "borderlt", big = "sub" },
-  busy = { rgb = { 0.19, 0.165, 0.115 }, edge = "accent", big = "accent" },
+  busy = { fill = "hover", edge = "accent", big = "accent" },
   buy  = { rgb = { 0.09, 0.33, 0.16 }, edge = "green", big = "text" },
   dear = { rgb = { 0.42, 0.23, 0.03 }, edge = "accent", big = "text" },   -- a BUY above Fair
   sell = { rgb = { 0.42, 0.14, 0.11 }, edge = "red", big = "text" },

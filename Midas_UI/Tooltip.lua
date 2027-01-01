@@ -540,7 +540,7 @@ local function chartPanel()
   local T = M.Theme
   tt = CreateFrame("Frame", "MidasTooltipChart", UIParent, "BackdropTemplate")
   tt:SetBackdrop(T.FLAT)
-  tt:SetBackdropColor(T.C.bg0[1], T.C.bg0[2], T.C.bg0[3], 0.97)
+  tt:SetBackdropColor(T.C.bg0[1], T.C.bg0[2], T.C.bg0[3], T.LOOK.solid)
   tt:SetBackdropBorderColor(T.C.border[1], T.C.border[2], T.C.border[3], 1)
   tt:SetSize(250, 104)
   tt:SetFrameStrata("TOOLTIP")
