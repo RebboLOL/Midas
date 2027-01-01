@@ -3606,6 +3606,7 @@ do
     end
     local p = T.Surface(UIParent, "bg1", "borderlt")
     p:SetFrameStrata("HIGH"); p:EnableMouse(true)
+    p:SetFrameLevel(900)   -- above a moved Midas Scan button (ScanButton.lua, SCAN_LIFT)
     p:RegisterForDrag("LeftButton")
     p.bar = p:CreateTexture(nil, "ARTWORK"); p.bar:SetPoint("TOPLEFT", 1, -1); p.bar:SetPoint("BOTTOMLEFT", 1, 1); p.bar:SetWidth(2)
     p.icon = p:CreateTexture(nil, "ARTWORK"); p.icon:SetPoint("LEFT", 11, 0); p.icon:SetSize(30, 30)

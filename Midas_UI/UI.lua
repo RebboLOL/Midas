@@ -4450,7 +4450,7 @@ function M.BuildTrades(panel)
 
   -- Quick Scan: the items of the list on view (History or By Item, as filtered)
   M.ScanSource("Trades", {
-    tip = "Scans the prices of the items in the list: History or By Item, with your search and profession filter (at most 500).",
+    tip = "Scans the prices of the items in the list: History or By Item, with your search and filters (at most 500).",
     keys = function()
       local ks = {}
       if st.view == "item" then
@@ -4469,6 +4469,7 @@ function M.BuildTrades(panel)
     st.view = key; M.tradeView = key
     if M.db and M.db.config then M.db.config.tradeView = key end
     if st.profPop then st.profPop:Hide() end   -- its counts belong to the other view
+    if st.hidePop then st.hidePop:Hide() end
     -- full RefreshUI, not just st.Refresh: the header chart toggles are shown
     -- only in By Item (History has no chart), and the footer hint follows too
     M.RefreshUI()
@@ -4506,6 +4507,12 @@ function M.BuildTrades(panel)
     profBtn.text:SetText(p and M.ProfName(p) or "All professions")
     profPop:Hide()
   end
+  -- entries switched off in the filter beside it (config.tradeHide, set below)
+  local function isHidden(e)
+    local h = M.db and M.db.config and M.db.config.tradeHide
+    return (h and h[e.kind]) and true or false
+  end
+  st.IsHidden = isHidden
   local function profCounts()
     local Rx, realm = M.Recipes(), M.RealmKey()
     local seen, count = {}, {}
@@ -4526,7 +4533,7 @@ function M.BuildTrades(panel)
         if not id and e.name and M.NameToID then
           id = M.NameToID((M.CleanItemName and M.CleanItemName(e.name)) or e.name)
         end
-        add(id)
+        if not isHidden(e) then add(id) end
       end
     end
     return count
@@ -4572,12 +4579,81 @@ function M.BuildTrades(panel)
   end
   st.FillProfPop = fillProfPop
   profBtn:SetScript("OnClick", function()
+    st.hidePop:Hide()
     if profPop:IsShown() then profPop:Hide() else fillProfPop() end
   end)
   if T.HelpTip then
     T.HelpTip(profBtn, "Profession", {
       "Shows only the items a profession makes, in History and By Item, so the sell-through, margin and net of your crafts stand on their own. The number beside a profession is how many of its crafts you traded.",
       "The totals at the top keep counting all your trades." })
+  end
+
+  -- entry filter beside it (both views): auctions that came back can leave the
+  -- History and the transactions of an item in By Item. Display only: every
+  -- total, count and rate still sees them (Trades.lua knows nothing of it).
+  local HIDE_KINDS = { { kind = "cancelled", label = "Hide cancelled", on = "Cancelled hidden" },
+                       { kind = "returned",  label = "Hide returned",  on = "Returned hidden" } }
+  local hideBtn = T.Button(panel, "All entries", 130, 22)
+  hideBtn:SetPoint("LEFT", profBtn, "RIGHT", 6, 0)
+  local hidePop = T.Surface(panel, "bg1", "borderlt")
+  hidePop:SetPoint("TOPLEFT", hideBtn, "BOTTOMLEFT", 0, -2)
+  hidePop:SetFrameStrata("DIALOG"); hidePop:Hide()
+  panel:HookScript("OnHide", function() hidePop:Hide() end)
+  st.hidePop = hidePop
+  local function paintHide()
+    local n, txt = 0, "All entries"
+    for _, h in ipairs(HIDE_KINDS) do
+      if isHidden(h) then n = n + 1; txt = (n > 1) and "2 types hidden" or h.on end
+    end
+    hideBtn.text:SetText(txt)
+    T.FitLabel(hideBtn.text, 120)
+    hideBtn.text:SetTextColor(T.Unpack(n > 0 and C.accent or C.text))
+  end
+  hideBtn:HookScript("OnLeave", paintHide)   -- the button resets its colour there
+  local function fillHidePop()
+    -- how many of them the view has: the whole History, the window of By Item
+    local count, cutoff = {}, (st.view == "item") and (M.GetScanDay() - (M.C.SELL_WINDOW or 60)) or 0
+    for _, e in ipairs(M.TradeLog(M.RealmKey())) do
+      if e.kind and (e.day or 0) >= cutoff then count[e.kind] = (count[e.kind] or 0) + 1 end
+    end
+    local w = 0
+    for i, h in ipairs(HIDE_KINDS) do
+      local b = h.box
+      if not b then
+        b = T.Checkbox(hidePop, h.label, function(on)
+          local cfg = M.db and M.db.config
+          if cfg then
+            cfg.tradeHide = cfg.tradeHide or {}
+            cfg.tradeHide[h.kind] = on or nil
+          end
+          paintHide()
+          -- a shorter History starts at the top again; By Item keeps its place
+          if st.view == "log" and st.LogTop then st.LogTop() end
+          st.Refresh()
+        end)
+        b:Dense()
+        b:SetPoint("TOPLEFT", 8, -5 - (i - 1) * 22)
+        b.n = T.Text(hidePop, T.SIZE.tiny, "muted", T.FONT_MED); T.Dense(b.n)
+        b.n:SetPoint("RIGHT", hidePop, "TOPRIGHT", -8, -14 - (i - 1) * 22)
+        h.box = b
+      end
+      b:SetChecked(isHidden(h))
+      b.n:SetText(tostring(count[h.kind] or 0))
+      w = math.max(w, b:GetWidth() + T.TextWidth(b.n))
+    end
+    hidePop:SetSize(math.max(150, math.ceil(w) + 30), 10 + #HIDE_KINDS * 22)
+    hidePop:Show()
+  end
+  st.FillHidePop = fillHidePop
+  hideBtn:SetScript("OnClick", function()
+    profPop:Hide()
+    if hidePop:IsShown() then hidePop:Hide() else fillHidePop() end
+  end)
+  paintHide()
+  if T.HelpTip then
+    T.HelpTip(hideBtn, "Entries", {
+      "Hides your cancelled auctions, the returned (expired) ones, or both, in History and in the transactions of an item in By Item. The number is how many of them the view has.",
+      "Only the lists get shorter: the totals at the top, net, sell-through and lost deposits stay the same." })
   end
 
   -- summary strip
@@ -4791,6 +4867,8 @@ function M.BuildTrades(panel)
     btn.sub = {}
     for _, c in ipairs(SUB_COLS) do btn.sub[c.key] = cell(btn, c.x, -3, c.w, c.just, T.SIZE.small) end
     for _, f in pairs(btn.sub) do f:Hide() end
+    -- last line of an opened item: how many entries the filter took out
+    btn.note = cell(btn, SUB_COLS[1].x, -3, 634, "LEFT", T.SIZE.small, "muted"); btn.note:Hide()
     btn:EnableMouseWheel(true); btn:SetScript("OnMouseWheel", itemWheel)
     btn:SetScript("OnEnter", function() if btn.key then M.FillChartCard(itemCard, btn.key); ShowTradeTip(btn.key, btn.ev) end end)
     btn:SetScript("OnLeave", HideTip)
@@ -4825,7 +4903,7 @@ function M.BuildTrades(panel)
     local q = st.search or ""
     -- build display rows: clean name, resolve id, per-unit price + vs-median
     -- (same logic as the By-Item detail rows, just flat & chronological)
-    local rows, catCache = {}, {}
+    local rows, catCache, hid = {}, {}, 0
     for _, e in ipairs(data) do
       local nm = (M.CleanItemName and M.CleanItemName(e.name)) or e.name or (e.id and M.ItemName(tostring(e.id))) or "?"
       local nml = nm:lower()
@@ -4837,6 +4915,7 @@ function M.BuildTrades(panel)
         hit = M.TextMatch(cat, q)
       end
       if hit and st.prof and not madeByProf(id, st.prof) then hit = false end
+      if hit and st.IsHidden(e) then hit = false; hid = hid + 1 end
       if hit then
         local cnt = e.count
         if (not cnt or cnt == 0) and e.kind == "sold" and M.AuctionSize then cnt = M.AuctionSize(id, e.gross or 0) end
@@ -4864,7 +4943,7 @@ function M.BuildTrades(panel)
     for _, b in ipairs(logHeaders) do
       if b.field == fld then b.tt:SetTextColor(T.Unpack(C.accent)) else b.tt:SetTextColor(T.Unpack(C.muted)) end
     end
-    st.logData = rows
+    st.logData, st.logHid = rows, hid
   end
 
   function st.FillLog()
@@ -4913,7 +4992,9 @@ function M.BuildTrades(panel)
       end
     end
     local filtered = (st.search or "") ~= "" or st.prof
-    logEmpty:SetText(filtered and "No trades match the filter" or "No trades yet \226\128\147 collect AH mail")
+    local hid = st.logHid or 0
+    logEmpty:SetText(hid > 0 and ("Nothing else to show \226\128\147 " .. hid .. (hid == 1 and " entry" or " entries") .. " hidden by the filter above")
+      or filtered and "No trades match the filter" or "No trades yet \226\128\147 collect AH mail")
     logEmpty:SetShown(total == 0)
   end
 
@@ -5004,11 +5085,14 @@ function M.BuildTrades(panel)
       if st.expanded[e.key] then
         local med = e.m and e.m.fair
         disp[#disp + 1] = { t = "head", e = e }
+        local hid = {}
         for _, ev in ipairs(M.ItemTradeLog(e.key)) do
           if (ev.day or 0) >= cutoff then
-            disp[#disp + 1] = { t = "sub", ev = ev, id = e.s.id, med = med }
+            if st.IsHidden(ev) then hid[ev.kind] = (hid[ev.kind] or 0) + 1
+            else disp[#disp + 1] = { t = "sub", ev = ev, id = e.s.id, med = med } end
           end
         end
+        if next(hid) then disp[#disp + 1] = { t = "note", e = e, hid = hid } end
       end
     end
     st.itemList, st.itemDisp = list, disp
@@ -5028,6 +5112,7 @@ function M.BuildTrades(panel)
         local e = d.e; local s = e.s
         for i = 1, #ITEM_COLS do btn.fs[i]:Show() end
         for _, f in pairs(btn.sub) do f:Hide() end
+        btn.note:Hide()
         btn.zb:SetShown((r % 2) == 0)
         btn.key = s.id and tostring(s.id) or nil
         btn.ev = nil
@@ -5066,6 +5151,7 @@ function M.BuildTrades(panel)
       elseif d and (d.t == "sub" or d.t == "head") then
         for i = 1, #ITEM_COLS do btn.fs[i]:Hide() end
         for _, f in pairs(btn.sub) do f:Show() end
+        btn.note:Hide()
         btn.tri:Hide()
         btn.expandKey = nil
         if d.t == "head" then
@@ -5111,6 +5197,18 @@ function M.BuildTrades(panel)
           put(sub.vsmed, dl and string.format("%+.0f%%", dl * 100) or nil, vcol)
         end
         btn:Show()
+      elseif d and d.t == "note" then
+        for i = 1, #ITEM_COLS do btn.fs[i]:Hide() end
+        for _, f in pairs(btn.sub) do f:Hide() end
+        btn.tri:Hide(); btn.zb:Hide()
+        btn.key, btn.ev, btn.expandKey = nil, nil, nil
+        local parts = {}
+        for _, k in ipairs({ "cancelled", "returned" }) do
+          if d.hid[k] then parts[#parts + 1] = d.hid[k] .. " " .. k end
+        end
+        btn.note:SetText(table.concat(parts, " and ") .. " hidden \194\183 figures unchanged")
+        btn.note:Show()
+        btn:Show()
       else
         btn.key = nil; btn.expandKey = nil; btn:Hide()
       end
@@ -5153,6 +5251,11 @@ function M.BuildTrades(panel)
 
   -- a profession pick starts both lists at the top, and the card follows the
   -- new list instead of keeping an item the filter just removed
+  function st.LogTop()
+    FauxScrollFrame_SetOffset(logScroll, 0)
+    local sb = _G["MidasTradeLogScrollScrollBar"]
+    if sb then sb:SetValue(0) end
+  end
   function st.ResetLists()
     for _, sc in ipairs({ logScroll, itemScroll }) do
       FauxScrollFrame_SetOffset(sc, 0)
@@ -5251,6 +5354,7 @@ function M.BuildTrades(panel)
     if st.view == "log" then st.RefreshLog() else st.RefreshItem() end
     -- new mail while the profession list is open: its counts follow
     if st.profPop and st.profPop:IsShown() then st.FillProfPop() end
+    if st.hidePop and st.hidePop:IsShown() then st.FillHidePop() end
   end
 
   M.RefreshTrades = st.Refresh
