@@ -650,9 +650,14 @@ function M.ScanTradeMail()
             listPrice = listPrice,
             char = char, realm = realm,
           }
-          -- a whole inbox is logged in one second: the arrival tells which buy was
-          -- the last one (M.LastBuy); the variant of gear with a random suffix
-          if kind == "bought" then entry.at, entry.suffix = arrived, suffix end
+          -- a whole inbox is logged in one second: the minutes the mail had waited tell
+          -- which buy was the last one (M.LastBuy). Minutes, not the time itself: the
+          -- saved file holds only so many different numbers, and these repeat.
+          -- suffix: the variant of gear with a random suffix
+          if kind == "bought" then
+            entry.wait = arrived and math.max(0, math.floor((now - arrived) / 60)) or nil
+            entry.suffix = suffix
+          end
           news[#news + 1] = { e = entry, n = #news, sender = sender, at = arrived, day = tday, sized = sized }
           logTrade(t, entry)
           added = added + 1
@@ -1006,8 +1011,8 @@ end
 -- When a buy happened. Older entries of the mailbox know only the day their mail
 -- arrived; ts is when it was seen, which can be days later.
 local function boughtAt(e)
-  if e.at then return e.at end
   local ts = e.ts or 0
+  if e.wait then return ts - e.wait * 60 end
   return e.day and math.min(ts, (e.day + 1) * 86400 + M.C.SCAN_DAY_0 - 1) or ts
 end
 
