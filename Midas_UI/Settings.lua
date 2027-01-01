@@ -362,7 +362,7 @@ local OPTS = {
       if cfg().ahScanMove == true then return GOLD .. "Unlocked|r" .. MUT .. DOT .. "drag the button at the auction house|r" end
       if cfg().ahScanPos ~= nil then return MUT .. "Moved from the top right corner" .. DOT .. "Reset puts it back|r" end
     end,
-    desc = "Unlocks the button: drag it to a free spot at the auction house, then switch this off to lock it there. It keeps its place when the AH window moves.",
+    desc = "Unlocks the button: drag it to a free spot at the auction house, then switch this off to lock it there. It keeps its place when the AH window moves and stays in front of it and of the Midas window.",
     tags = { "move", "unlock", "lock", "drag", "position", "reposition", "place", "overlap", "overlaps", "hidden behind",
       "other addon", "scan button", "move button" } },
   { id = "ahBook", g = "ah", sec = "Docked helpers", title = "Offer book", kind = "switch", def = true,
