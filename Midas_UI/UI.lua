@@ -9917,6 +9917,17 @@ M.On("LOGIN", function(fresh)
   end
 end)
 
+-- The client could not read Midas.lua (Data.lua M.SavedDataLost): the one moment
+-- in which the file can still be rescued, so it takes a button to close.
+StaticPopupDialogs["MIDAS_DATA_LOST"] = {
+  text = "Your saved Midas data could not be loaded.\n\nUnless you deleted the file yourself, it is still on your disk, but the next /reload or logout replaces it. Before that, copy this file to another folder:\n\nWTF\\Account\\<account>\\SavedVariables\\Midas.lua",
+  button1 = OKAY or "Okay",
+  timeout = 0, whileDead = 1, hideOnEscape = false, preferredIndex = 3,
+}
+M.On("DATA_LOST", function()
+  C_Timer.After(2, function() if StaticPopup_Show then StaticPopup_Show("MIDAS_DATA_LOST") end end)
+end)
+
 -- ===== Bus subscribers =======================================================
 -- What the data files announce over the bus (Core.lua, Internal bus) and what
 -- the window does about it. Each function is looked up when the event arrives,
