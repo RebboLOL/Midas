@@ -233,6 +233,10 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    Every line names the **auction house** (Faction or Neutral) and what it kept (**AH Fee**): the cut of a sale,
    or the deposit lost with an auction that came back, next to the price you had asked. Lost deposits count in
    net for auctions posted while Midas is loaded, from version 1.4.12 on.
+   Two filters sit beside the search: one shows only the crafts of a **profession**, the other (*All entries*)
+   hides your **cancelled** auctions, the **returned** ones, or both, in the History and in the transactions of
+   an item. Both start with everything shown; hiding entries changes no total, and an opened item says how
+   many are hidden.
    A summary strip on top shows net P/L, holdings change, gross sells, AH fees, gold spent buying,
    sold/returned counts and overall sell-through over one shared window.
 5. **Ledger (beta)** – every gold and item flow since install as one **Sankey diagram**: where your wealth came
