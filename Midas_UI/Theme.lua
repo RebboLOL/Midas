@@ -204,9 +204,10 @@ T.FONT_SCALE_MIN, T.FONT_SCALE_MAX = 0.9, 1.5
 T.FONT_SCALE_DENSE = 1.3
 local fontReg = setmetatable({}, { __mode = "k" })
 local relayout = {}
-local function scaled(size, dense)
+-- own: a size of the text's own instead of the setting (T.SetTextScale)
+local function scaled(size, dense, own)
   size = size or T.SIZE.body
-  local k = T.fontScale
+  local k = own or T.fontScale
   if dense and k > T.FONT_SCALE_DENSE then k = T.FONT_SCALE_DENSE end
   if k == 1 then return size end
   local s = size * k
@@ -218,7 +219,7 @@ T.Scaled = scaled
 function T.RegFont(fs, font, size, fixed)
   fs._mFont, fs._mSize = font, size
   if fixed then fontReg[fs] = nil else fontReg[fs] = true end
-  fs:SetFont(fixed and font or T.Face(font, fs._mFace), fixed and size or scaled(size, fs._mDense), "")
+  fs:SetFont(fixed and font or T.Face(font, fs._mFace), fixed and size or scaled(size, fs._mDense, fs._mOwn), "")
   -- CJK clients: this font string filters its own text (instance field only,
   -- the shared FontString methods stay untouched)
   if T.CJK and not fs._midasSafe and fs.GetObjectType and fs:GetObjectType() == "FontString" then
@@ -242,24 +243,37 @@ function T.Dense(...)
   for i = 1, select("#", ...) do
     local fs = select(i, ...)
     fs._mDense = true
-    if fontReg[fs] then fs:SetFont(T.Face(fs._mFont, fs._mFace), scaled(fs._mSize, true), "") end
+    if fontReg[fs] then fs:SetFont(T.Face(fs._mFont, fs._mFace), scaled(fs._mSize, true, fs._mOwn), "") end
   end
+end
+-- A frame that follows the text size as a whole (SetScale, the Live Snipe dock)
+-- must not enlarge its texts a second time: every text in it is drawn at k
+-- times its base size instead of the setting; nil gives it back to the setting.
+-- The font itself still follows. Texts added to the frame later need a new call.
+function T.SetTextScale(frame, k)
+  for _, r in ipairs({ frame:GetRegions() }) do
+    if fontReg[r] and r._mOwn ~= k then
+      r._mOwn = k
+      T.RegFont(r, r._mFont, r._mSize)
+    end
+  end
+  for _, c in ipairs({ frame:GetChildren() }) do T.SetTextScale(c, k) end
 end
 -- A figure in a table column of fixed width: above FONT_SCALE_DENSE it steps
 -- back until it fits (never below that size), so no price loses its digits.
 local function fitFigure(fs)
-  local full = scaled(fs._mSize)
+  local full = scaled(fs._mSize, nil, fs._mOwn)
   if fs._mNow ~= full then fs:SetFont(T.Face(fs._mFont, fs._mFace), full, ""); fs._mNow = full end
-  if T.fontScale <= T.FONT_SCALE_DENSE then return end
+  if (fs._mOwn or T.fontScale) <= T.FONT_SCALE_DENSE then return end
   local w = fs:GetWidth() or 0
   local nat = (fs.GetUnboundedStringWidth or fs.GetStringWidth)(fs) or 0
   if w <= 0 or nat <= w then return end
-  local size = math.max(scaled(fs._mSize, true), math.floor(full * w / nat * 2) / 2)
+  local size = math.max(scaled(fs._mSize, true, fs._mOwn), math.floor(full * w / nat * 2) / 2)
   fs:SetFont(T.Face(fs._mFont, fs._mFace), size, ""); fs._mNow = size
 end
 function T.FitFigure(fs)
   if fs._mFigure or not fs._mSize then return end
-  fs._mFigure, fs._mNow = true, scaled(fs._mSize)
+  fs._mFigure, fs._mNow = true, scaled(fs._mSize, nil, fs._mOwn)
   local set = fs.SetText
   fs.SetText = function(self, s) set(self, s); fitFigure(self) end
 end
@@ -294,10 +308,10 @@ function T.OnFontScale(fn) relayout[#relayout + 1] = fn end
 -- neighbour. Call after SetText; it follows later text size changes itself.
 local function fitNow(fs)
   local base, w = fs._mSize, fs._mFit
-  local size = scaled(base, fs._mDense)
+  local size = scaled(base, fs._mDense, fs._mOwn)
   fs._mNow = nil
   fs:SetFont(T.Face(fs._mFont, fs._mFace), size, "")
-  if T.fontScale <= 1 or not w or w <= 0 then return end
+  if (fs._mOwn or T.fontScale) <= 1 or not w or w <= 0 then return end
   local nat = (fs.GetUnboundedStringWidth or fs.GetStringWidth)(fs) or 0
   if nat > w then fs:SetFont(T.Face(fs._mFont, fs._mFace), math.max(base, math.floor(size * w / nat * 2) / 2), "") end
 end
@@ -310,8 +324,8 @@ function T.FitLabel(fs, w)
 end
 
 local function refont()
-  for fs in pairs(fontReg) do fs:SetFont(T.Face(fs._mFont, fs._mFace), scaled(fs._mSize, fs._mDense), "")
-    if fs._mFigure then fs._mNow = scaled(fs._mSize); fitFigure(fs) end
+  for fs in pairs(fontReg) do fs:SetFont(T.Face(fs._mFont, fs._mFace), scaled(fs._mSize, fs._mDense, fs._mOwn), "")
+    if fs._mFigure then fs._mNow = scaled(fs._mSize, nil, fs._mOwn); fitFigure(fs) end
   end
   for _, fn in ipairs(relayout) do
     local ok, err = pcall(fn)

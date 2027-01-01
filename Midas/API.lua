@@ -419,6 +419,7 @@ local FEATURES = {
   tradelog = true, owned = true,
   ["watchlist.add"] = true, clock = true,
   spread = true,
+  ["ui.textsize"] = true,
 }
 
 -- Background searches ----------------------------------------------------------

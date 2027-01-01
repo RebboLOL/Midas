@@ -1622,6 +1622,7 @@ local function fitQty(t, tw)
     row.box:ClearAllPoints()
     row.box:SetPoint("TOPLEFT", x + labels[i], -73)
     row.box:SetWidth(boxes[i])
+    row:Fit()
     x = x + labels[i] + boxes[i] + gaps[i]
   end
   -- the unit letter of Post qty needs a wide field
