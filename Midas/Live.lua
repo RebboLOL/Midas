@@ -107,11 +107,19 @@ if M.MODERN_AH and AH and hooksecurefunc then
   end
 end
 
-local function onBrowse()
+-- The further batches of a list (ADDED) come with their rows: only those are
+-- read. GetBrowseResults copies the whole list each time, 10,000 rows at the end
+-- of another addon's price scan.
+local agg                     -- [item] = { p, q } of the list so far, nil = not followed
+local function onBrowse(added)
   if not (AH and AH.GetBrowseResults) then return end
-  local ok, res = pcall(AH.GetBrowseResults)
-  if not ok or type(res) ~= "table" then return end
-  local agg = {}
+  local res = agg and type(added) == "table" and added
+  if not res then
+    local ok, all = pcall(AH.GetBrowseResults)
+    if not ok or type(all) ~= "table" then return end
+    res, agg = all, {}
+  end
+  local new = {}
   local recipe = keyList and M.IsRecipeItem
   for _, r in ipairs(res) do
     local k = type(r) == "table" and r.itemKey
@@ -122,9 +130,10 @@ local function onBrowse()
       if not a then a = { p = r.minPrice, q = 0 }; agg[id] = a end
       if r.minPrice < a.p then a.p = r.minPrice end
       a.q = a.q + (tonumber(r.totalQuantity) or 0)
+      new[id] = a
     end
   end
-  for id, a in pairs(agg) do
+  for id, a in pairs(new) do
     if browseIsUnit(id) then observe(id, a.p, a.q > 0 and a.q or nil) end
   end
 end
@@ -256,7 +265,8 @@ ev:SetScript("OnEvent", function(_, event, arg1)
     onClassicList()
   elseif event == "AUCTION_HOUSE_BROWSE_RESULTS_UPDATED" or event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" then
     -- Midas' own price scan stores these rows itself (ScannerModern.lua)
-    if not M._priceScan then onBrowse() end
+    if M._priceScan then agg = nil
+    else onBrowse(event == "AUCTION_HOUSE_BROWSE_RESULTS_ADDED" and arg1 or nil) end
   elseif event == "COMMODITY_SEARCH_RESULTS_UPDATED" then
     onCommodity(arg1)
   elseif event == "ITEM_SEARCH_RESULTS_UPDATED" then

@@ -1034,6 +1034,7 @@ function M.EnsureAnalysis()
     fr:SetScript("OnUpdate", function()
       local job = M._analysisJob
       if not job then fr:Hide(); return end
+      if M.Working and M.Working() then return end   -- a scan is being stored: its frames first
       local P, clock = M.perf, rawget(_G, "debugprofilestop")
       local t0 = P and clock and clock()
       local ok, err = coroutine.resume(job)
@@ -1041,6 +1042,12 @@ function M.EnsureAnalysis()
       if not ok then
         M._analysisJob = nil; fr:Hide()
         if M.Print then M.Print("analysis error: " .. tostring(err)) end
+        -- the window left its redraw to this run (UI.lua): once, a redraw asks for the next
+        local gen = M._analysisGen or 0
+        if M._analysisErrGen ~= gen then
+          M._analysisErrGen = gen
+          M.Fire("DATA_CHANGED", "analysis", true)
+        end
       elseif coroutine.status(job) == "dead" then
         M._analysisJob = nil; fr:Hide()
         if P then P.runs = P.runs + 1 end

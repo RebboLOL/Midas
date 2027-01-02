@@ -248,6 +248,7 @@ end
 local ASK_STEP, ASK_MAX = 0.1, 50    -- 50 items asked for every 0.1 s
 local READ_MAX = 1500                -- rows read again per frame
 local STORE_MAX = 400                -- items stored per frame
+local PASS_MS = 4                    -- milliseconds per frame for both
 local WAIT, TRIES = 4, 3             -- seconds until an item is asked for again
 local CHECK = 0.5                    -- seconds between two looks at the list
 local LIMIT = 180                    -- seconds a pass may run
@@ -277,25 +278,42 @@ local function request(id)
   else M.GetItemInfo(id) end          -- asking for it loads it
 end
 
+local store
 local function finish(p, why)
   if active ~= p then return end
   active = nil
   driver:SetScript("OnUpdate", nil)
   driver:UnregisterAllEvents()
   local left = p.dropped + p.open
-  if p.stored > 0 then
-    M.DirtyItems(p.touched, "scan", true)
-    if M.CheckAlerts then M.CheckAlerts() end
-    M.Fire("DATA_CHANGED", "prices", true)
-  end
-  if p.stored > 0 or left > 0 then
-    local msg = string.format("Suffix prices stored: %s variants of %s items.", M.CountText(p.stored), M.CountText(p.items))
-    if left > 0 then
-      msg = msg .. string.format(" %s weapons and armor pieces could not be read%s, they keep their last prices.",
-        M.CountText(left), why == "closed" and " before the auction house closed" or "")
+  -- tens of thousands of variants: in slices
+  M.Work(function(tick)
+    if why ~= "newer" then
+      -- pieces whose rows were all read need neither the list nor the auction house
+      local ids = {}
+      for id, e in pairs(p.list) do
+        if not e.miss and next(e.v) then ids[#ids + 1] = id end
+      end
+      for i = 1, #ids do store(p, ids[i], p.list[ids[i]]); tick() end
     end
-    M.Print(msg)
-  end
+    if p.stored > 0 then
+      local part, n = {}, 0
+      for i = 1, #p.touched do
+        n = n + 1; part[n] = p.touched[i]
+        if n == 500 then M.DirtyItems(part, "scan", true); part, n = {}, 0; tick(10) end
+      end
+      if n > 0 then M.DirtyItems(part, "scan", true) end
+      if M.CheckAlerts then M.CheckAlerts() end
+      M.Fire("DATA_CHANGED", "prices", true, "scan")
+    end
+    if p.stored > 0 or left > 0 then
+      local msg = string.format("Suffix prices stored: %s variants of %s items.", M.CountText(p.stored), M.CountText(p.items))
+      if left > 0 then
+        msg = msg .. string.format(" %s weapons and armor pieces could not be read%s, they keep their last prices.",
+          M.CountText(left), why == "closed" and " before the auction house closed" or "")
+      end
+      M.Print(msg)
+    end
+  end)
 end
 
 -- the open rows of an item once more; all read = ready to be stored
@@ -311,7 +329,7 @@ local function reread(p, id, e)
   return true
 end
 
-local function store(p, id, e)
+store = function(p, id, e)
   local n = M.CommitVariants(id, e.v, p.day, p.ts, p.touched)
   if n > 0 then p.items = p.items + 1; p.stored = p.stored + n end
   p.list[id] = nil
@@ -338,7 +356,10 @@ local function onUpdate(_, elapsed)
   end
   -- 1) rows of items that are loaded by now
   local rows, items = 0, 0
-  while p.readyAt <= #p.ready and rows < READ_MAX and items < STORE_MAX do
+  local clock = debugprofilestop
+  local t0 = clock and clock()
+  while p.readyAt <= #p.ready and rows < READ_MAX and items < STORE_MAX
+      and not (clock and items > 0 and clock() - t0 >= PASS_MS) do
     local id = p.ready[p.readyAt]
     p.readyAt = p.readyAt + 1
     local e = p.list[id]
@@ -405,9 +426,10 @@ function M.VariantPass(src)
       miss[#miss + 1] = i
     end
   end
-  function p.start()
-    M.VariantStop()
-    p.day, p.ts, p.t0 = M.GetScanDay(), time(), GetTime()
+  -- day, now: what the scan was stored under
+  function p.start(day, now)
+    M.VariantStop("newer")
+    p.day, p.ts, p.t0 = day or M.GetScanDay(), now or time(), GetTime()
     if M.ImportMarkSeen then M.ImportMarkSeen() end
     p.touched, p.asked = {}, {}
     p.ready, p.readyAt, p.queue, p.queueAt = {}, 1, {}, 1
@@ -436,6 +458,8 @@ function M.VariantPass(src)
     M.SafeRegister(driver, "GET_ITEM_INFO_RECEIVED")
     driver:SetScript("OnEvent", onEvent)
     driver:SetScript("OnUpdate", onUpdate)
+    -- closed or logged out while the scan was being stored
+    if M._loggingOut or not M.AHOpen then finish(p, "closed") end
   end
   return p
 end

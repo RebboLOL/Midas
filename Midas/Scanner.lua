@@ -5,8 +5,11 @@ if M.MODERN_AH then return end   -- modern client: ScannerModern.lua
 
 -- M.scanning goes with M.scanKind: "full" while a scan runs, nil otherwise
 -- (API.lua reads it for MidasAPI.GetScanState and the SCAN_STARTED event)
-local CHUNK = 3000           -- auctions processed per frame (avoids freezing)
+local CHUNK = 3000           -- auctions processed per frame at most
+local READ_MS = 8            -- milliseconds of reading per frame, a look at the clock every READ_CHECK rows
+local READ_CHECK = 50
 local scanPending = false
+local storing = false        -- a scan that was read is being stored (M.CommitScanSliced)
 local driver, watchdog
 
 local function stopDriver()
@@ -43,7 +46,10 @@ local function processList()
   driver:SetScript("OnUpdate", function(self)
     if not M.AHOpen then abort("Scan aborted (auction house closed)."); return end
     local stop = i + CHUNK; if stop > num then stop = num end
+    local clock = debugprofilestop
+    local t0 = clock and clock()
     while i < stop do
+      if clock and i % READ_CHECK == 0 and clock() - t0 >= READ_MS then break end
       i = i + 1
       local name, _, count, _, _, _, _, _, _, buyout, _, _, _, _, _, _, itemID = GetAuctionItemInfo("list", i)
       if not itemID then
@@ -70,10 +76,17 @@ local function processList()
     M.Fire("SCAN_PROGRESS", i / num, string.format("Scanning %d%%", math.floor(i / num * 100)))
     if i >= num then
       self:SetScript("OnUpdate", nil)
-      M.scanning = false
-      M.scanKind = nil
-      M.Fire("SCAN_STATE", false)
-      if M.CommitScan(acc, pass and pass.open > 0 and { note = " " .. M.VARIANT_NOTE } or nil) and pass then pass.start() end
+      local function ended()
+        storing = false
+        M.scanning = false
+        M.scanKind = nil
+        M.Fire("SCAN_STATE", false)
+      end
+      -- the scan runs until it is stored (several frames)
+      storing = true
+      M.Fire("SCAN_PROGRESS", 1, "Storing prices")
+      M.CommitScanSliced(acc, pass and pass.open > 0 and { note = " " .. M.VARIANT_NOTE } or nil, ended,
+        function(stored, day, now) if stored and pass then pass.start(day, now) end end, ended)
     end
   end)
 end
@@ -118,7 +131,8 @@ ev:SetScript("OnEvent", function(_, event)
   elseif event == "AUCTION_HOUSE_CLOSED" then
     M.AHOpen = false
     M.Fire("AH_CLOSED")
-    if M.scanning or scanPending then abort("Scan aborted (auction house closed).") end
+    -- a scan that is being stored needs the auction house no more
+    if scanPending or (M.scanning and not storing) then abort("Scan aborted (auction house closed).") end
   elseif event == "AUCTION_ITEM_LIST_UPDATE" then
     if scanPending then
       -- a GetAll result delivers everything in one batch: numBatch == total.

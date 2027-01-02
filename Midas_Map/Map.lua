@@ -180,7 +180,7 @@ end
 local function step()
   if not job then worker:Hide(); return end
   if not job.keys then
-    job.keys = api("GetItemKeys") or {}
+    job.keys = api("GetItemKeys", true) or {}
     return                    -- the list alone is enough for one frame
   end
   local clock = debugprofilestop

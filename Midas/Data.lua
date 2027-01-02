@@ -839,12 +839,18 @@ end
 local FOREIGN_SIZE, FOREIGN_FACTOR, FOREIGN_SHARE = 0.80, 1.5, 0.45
 local FOREIGN_MIN_REF, FOREIGN_MIN_COMMON = 500, 50
 
-function M.LooksForeignScan(acc)
+function M.LooksForeignScan(acc, tick)
   local store = M.db and M.db.realms and M.db.realms[M.RealmKey()]
   if type(store) ~= "table" or type(acc) ~= "table" then return false end
   local today = M.GetScanDay()
   local size, ref = { [today] = 0, [today - 1] = 0 }, {}
-  for key, it in pairs(store) do
+  -- the keys first: the store may get new ones between two slices
+  local keys, kn = {}, 0
+  for key in pairs(store) do kn = kn + 1; keys[kn] = key end
+  for i = 1, kn do
+    if tick then tick(0.2) end
+    local key = keys[i]
+    local it = store[key]
     if type(it) == "table" and type(key) == "string" and key:match("^%d+$") then
       local newest
       for d = today - 1, today do
@@ -862,6 +868,7 @@ function M.LooksForeignScan(acc)
   if refSize < FOREIGN_MIN_REF then return false end
   local n, common, off = 0, 0, 0
   for itemID, a in pairs(acc) do
+    if tick then tick(0.2) end
     if type(a) == "table" and a.low then
       n = n + 1
       local cur = ref[tostring(itemID)]
@@ -885,12 +892,14 @@ end
 -- price and units, but no single auctions. Rows, newest scan day and sync as
 -- for a full scan; the offer book stays as the last snapshot left it.
 -- opts.note: text appended to the chat line.
--- Returns true when the scan went into this market's archive.
+-- Returns true when the scan went into this market's archive, and its day and time.
+-- opts.tick, opts.ready: M.CommitScanSliced below.
 function M.CommitScan(acc, opts)
   if not M.db or type(acc) ~= "table" then return end
+  local tick, ready = opts and opts.tick, opts and opts.ready
   local noDepth = opts and opts.noDepth and true or false
   local neutral = M.ScanFromNeutralAH()
-  local foreign = not neutral and M.LooksForeignScan(acc)
+  local foreign = not neutral and M.LooksForeignScan(acc, tick)
   if foreign then
     -- the zone and the auctioneer said "faction AH", the scan says otherwise:
     -- keep it apart, and the rest of this visit with it
@@ -902,7 +911,9 @@ function M.CommitScan(acc, opts)
     local day, now, items = M.GetScanDay(), time(), 0
     for itemID, a in pairs(acc) do
       if a.low then items = items + 1; noteNeutral(itemID, unitPrice(a.low), a.qty, day, now) end
+      if tick then tick() end
     end
+    if ready then ready() end
     if foreign then
       M.Print(string.format("This scan does not look like your %s auction house (%d items, many prices unlike your last scans) - stored apart like a neutral auction house scan. If this was your faction's auction house, please type /midas market here and post the lines in #bug-reports.",
         UnitFactionGroup("player") or "faction", items))
@@ -920,6 +931,7 @@ function M.CommitScan(acc, opts)
   local names = M.db.names
   local items, changed = 0, {}
   for itemID, a in pairs(acc) do
+    if tick then tick() end
     -- remember scanned names for the Charts search - but never for weapons and
     -- armor (class 2/4): their auction names carry a RANDOM suffix ("of the
     -- Whale"), and the gr:-keyed chart titles would append their own on top.
@@ -951,6 +963,17 @@ function M.CommitScan(acc, opts)
       end
     end
   end
+  local depth = not noDepth and M.BuildDepth(acc, tick) or nil
+  -- from here on everything happens in one frame
+  if ready then ready() end
+  -- a full scan is newer than every price the AH showed before it
+  local live = M.db.live and M.db.live[rk]
+  if live then
+    for key, e in pairs(live) do
+      if type(e) ~= "table" or (tonumber(e.ts) or 0) <= now then live[key] = nil end
+    end
+    if next(live) == nil then M.db.live[rk] = nil end
+  end
   -- onboarding milestones count DAYS with at least one own scan - ten scans on
   -- one day are one step, not ten (UI.lua OB_STAGES). lastIngest still holds
   -- the PREVIOUS own scan right here, so it hands us the new-day test for
@@ -969,9 +992,7 @@ function M.CommitScan(acc, opts)
   -- the rows of a price scan stay readable until the next full scan (API.lua
   -- GetLastScanRows, Datalink.lua); a full scan has its offer book for that
   M._lastScanRows = noDepth and { ts = now, market = M.MarketInfo(), acc = acc } or nil
-  -- a full scan is newer than every price the AH showed before it
-  if M.db.live then M.db.live[rk] = nil end
-  if not noDepth then M.CommitDepth(acc, now) end
+  if depth then M.StoreDepth(depth, now, rk) end
   -- today is a full-scan day now: raise the cached newest day instead of
   -- dropping it (the next reader would walk the whole archive for it)
   local ldc = M._lastDayCache
@@ -986,8 +1007,22 @@ function M.CommitScan(acc, opts)
   if M.OnScanCommitted then M.OnScanCommitted(day, changed, now) end
   -- depth = false: a price scan, the offer book is still the last snapshot's
   if M.FireAPIEvent then M.FireAPIEvent("SCAN_COMPLETE", { day = day, items = items, ts = now, market = M.MarketInfo(), depth = not noDepth }) end
-  M.Fire("DATA_CHANGED", "prices", true)
-  return true
+  M.Fire("DATA_CHANGED", "prices", true, "scan")
+  return true, day, now
+end
+
+-- The same spread over several frames (Core.lua M.Work): an auction house of
+-- 7,000 items took 400 ms in one. ready() runs right before the scan is
+-- announced, done(stored, day, now) right after it; failed() instead of both
+-- when storing broke off.
+function M.CommitScanSliced(acc, opts, ready, done, failed)
+  local o = { ready = ready }
+  for k, v in pairs(opts or {}) do o[k] = v end
+  M.Work(function(tick)
+    o.tick = tick
+    local stored, day, now = M.CommitScan(acc, o)
+    if done then done(stored, day, now) end
+  end, failed)
 end
 
 -- Commit a quick scan (ScannerModern: only YOUR items, while the full snapshot
@@ -1681,10 +1716,11 @@ function M.SpreadOfBook(itemID)
   return (M.BookSpread(id)), day
 end
 
-function M.CommitDepth(acc, now)
-  M.db.book = M.db.book or {}
+-- the offer book and the spread of a full scan, not stored yet
+function M.BuildDepth(acc, tick)
   local items, qty, spread = {}, {}, {}
   for itemID, a in pairs(acc) do
+    if tick then tick() end
     if a.lv then
       local prices, total, units = {}, 0, 0
       for p, st in pairs(a.lv) do prices[#prices + 1] = p; total = total + st[2]; units = units + st[1] end
@@ -1704,12 +1740,19 @@ function M.CommitDepth(acc, now)
       qty[itemID] = a.qty          -- ALL listed units, not only the stored levels
     end
   end
-  -- tables now, strings at the logout (M.CompactBook)
-  local rk = M.RealmKey()
-  M.db.book[rk] = { ts = now, market = M.MarketInfo(), items = items, qty = qty }
-  if M.db.depth then M.db.depth[rk] = nil end
-  M.StoreSpread(rk, now, spread)
+  return { items = items, qty = qty, spread = spread }
 end
+
+function M.StoreDepth(d, now, rk)
+  rk = rk or M.RealmKey()
+  M.db.book = M.db.book or {}
+  -- tables now, strings at the logout (M.CompactBook)
+  M.db.book[rk] = { ts = now, market = M.MarketInfo(), items = d.items, qty = d.qty }
+  if M.db.depth then M.db.depth[rk] = nil end
+  M.StoreSpread(rk, now, d.spread)
+end
+
+function M.CommitDepth(acc, now) M.StoreDepth(M.BuildDepth(acc), now) end
 
 -- Depth of one item on the current realm: levels = { {price, qty, auctions, cum}, ... },
 -- plus ts of the scan it comes from and the item's total auction count.

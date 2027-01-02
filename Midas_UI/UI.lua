@@ -10032,7 +10032,13 @@ if M.On and M.SetWants then
 
   -- scope "sync": guild sync merges arrive in bursts, one refresh per 1.5 s;
   -- now: one event, immediate feedback; otherwise the coalesced refresh
-  M.On("DATA_CHANGED", function(scope, now)
+  -- why "scan": every price is new and the analysis is stale, so each list would
+  -- be drawn twice, cold both times. Its end refreshes the window ("analysis").
+  M.On("DATA_CHANGED", function(scope, now, why)
+    if why == "scan" and M.frame and M.frame:IsShown() and M.EnsureAnalysis then
+      M.EnsureAnalysis()
+      if M._analysisJob then return end
+    end
     if scope == "sync" then
       if M.frame and M.frame:IsShown() and M.RefreshUI and not M._commRefresh then
         M._commRefresh = true

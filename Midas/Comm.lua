@@ -207,11 +207,12 @@ local function rowStr(r, prev, withTs)
   return s
 end
 
-local function EncodeChunks(head, rows, withTs)
+local function EncodeChunks(head, rows, withTs, tick)
   table.sort(rows, function(a, b) return a.id < b.id end)
   local out, buf, blen, prev = {}, {}, #head, 0
   local i = 1
   while i <= #rows do
+    if tick then tick(0.5) end
     local s = rowStr(rows[i], prev, withTs)
     if blen + #s + 1 > M.C.COMM_PAYLOAD and #buf > 0 then
       out[#out + 1] = head .. table.concat(buf, ";")
@@ -258,14 +259,20 @@ end
 
 -- ===== local per-day summary (count + order-independent checksum) ===========
 local manCache, manCacheT
-local function LocalManifest()
+local function LocalManifest(tick)
   if manCache and (GetTime() - (manCacheT or 0)) < 60 then return manCache end
   local today = M.GetScanDay()
   local horizon = today - M.C.SYNC_DAYS
   local per = {}
-  for key, it in pairs(M.IterItems()) do
+  -- the keys first: the archive may get new items between two slices
+  local store, keys = M.IterItems(), {}
+  for key in pairs(store) do keys[#keys + 1] = key end
+  for i = 1, #keys do
+    local key = keys[i]
     local id = tonumber(key)
-    if id then
+    local it = id and store[key]
+    if tick then tick(it and 1 or 0.05) end
+    if it then
       for day, rec in pairs(it) do
         -- quick-scan rows (Data.lua M.CommitQuick) are never on offer
         if day >= horizon and day <= today and not rec.quick then
@@ -287,32 +294,34 @@ local lastManifestTx, lastManifestVicinityTx = 0, 0
 local function SendManifest(force)
   if not force and GetTime() - lastManifestTx < 60 then return end
   lastManifestTx = GetTime()
-  local per = LocalManifest()
-  local days = {}
-  for d in pairs(per) do days[#days + 1] = d end
-  if #days == 0 then return end
-  table.sort(days, function(a, b) return a > b end)
-  local head = "M" .. RealmHash() .. "|"
-  local chunks, buf, blen = {}, {}, #head
-  for _, d in ipairs(days) do
-    local e = per[d]
-    local s = enc36(d) .. ":" .. enc36(e.cnt) .. ":" .. enc36(e.ck, 1)
-    if blen + #s + 1 > M.C.COMM_PAYLOAD and #buf > 0 then
-      chunks[#chunks + 1] = head .. table.concat(buf, ",")
-      buf, blen = {}, #head
+  M.Work(function(tick)
+    local per = LocalManifest(tick)
+    local days = {}
+    for d in pairs(per) do days[#days + 1] = d end
+    if #days == 0 then return end
+    table.sort(days, function(a, b) return a > b end)
+    local head = "M" .. RealmHash() .. "|"
+    local chunks, buf, blen = {}, {}, #head
+    for _, d in ipairs(days) do
+      local e = per[d]
+      local s = enc36(d) .. ":" .. enc36(e.cnt) .. ":" .. enc36(e.ck, 1)
+      if blen + #s + 1 > M.C.COMM_PAYLOAD and #buf > 0 then
+        chunks[#chunks + 1] = head .. table.concat(buf, ",")
+        buf, blen = {}, #head
+      end
+      buf[#buf + 1] = s; blen = blen + #s + 1
     end
-    buf[#buf + 1] = s; blen = blen + #s + 1
-  end
-  if #buf > 0 then chunks[#chunks + 1] = head .. table.concat(buf, ",") end
-  logEvent("push", "manifest: " .. #days .. " days on offer")
-  for _, c in ipairs(chunks) do Broadcast(c) end
-  -- Cross-guild discovery beacon: only the FIRST chunk (newest days), on its own
-  -- 120 s throttle so a crowd arriving together doesn't co-time public beacons.
-  if VicinityOn() and #chunks > 0 and GetTime() - lastManifestVicinityTx > 120 then
-    lastManifestVicinityTx = GetTime()
-    BroadcastVicinity(chunks[1])
-    logEvent("push", "beacon to nearby Midas users (" .. (M.db.config.vicinity or "?") .. ")")
-  end
+    if #buf > 0 then chunks[#chunks + 1] = head .. table.concat(buf, ",") end
+    logEvent("push", "manifest: " .. #days .. " days on offer")
+    for _, c in ipairs(chunks) do Broadcast(c) end
+    -- Cross-guild discovery beacon: only the FIRST chunk (newest days), on its own
+    -- 120 s throttle so a crowd arriving together doesn't co-time public beacons.
+    if VicinityOn() and #chunks > 0 and GetTime() - lastManifestVicinityTx > 120 then
+      lastManifestVicinityTx = GetTime()
+      BroadcastVicinity(chunks[1])
+      logEvent("push", "beacon to nearby Midas users (" .. (M.db.config.vicinity or "?") .. ")")
+    end
+  end)
 end
 
 -- ===== backfill: request days we lack, one at a time =========================
@@ -510,11 +519,13 @@ end)
 function M.OnScanCommitted(day, changed, ts)
   if not changed or #changed == 0 then return end
   if not (M.db and M.db.config and M.db.config.share) then return end
-  local chunks = EncodeChunks("S" .. RealmHash() .. "|" .. enc36(day) .. "|" .. enc36(ts) .. "|", changed, false)
-  for _, c in ipairs(chunks) do Broadcast(c) end
-  M.commStats.txRows = M.commStats.txRows + #changed
-  logEvent("push", "your scan: " .. #changed .. " prices shared (" .. dayTxt(day) .. ")")
-  C_Timer.After(5, function() SendManifest(false) end)
+  M.Work(function(tick)
+    local chunks = EncodeChunks("S" .. RealmHash() .. "|" .. enc36(day) .. "|" .. enc36(ts) .. "|", changed, false, tick)
+    for _, c in ipairs(chunks) do Broadcast(c) end
+    M.commStats.txRows = M.commStats.txRows + #changed
+    logEvent("push", "your scan: " .. #changed .. " prices shared (" .. dayTxt(day) .. ")")
+    C_Timer.After(5, function() SendManifest(false) end)
+  end)
 end
 
 function M.CommSync()

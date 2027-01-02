@@ -56,7 +56,9 @@
 --       { ts, depth = false, market = {client, region, realm, faction, ruleset},
 --         items = { [itemID] = { low, qty } } }   low = cheapest unit buyout, qty = units listed;
 --       nil once a full scan followed (its rows are in GetDepthSnapshot) or before the first one
---   MidasAPI.GetItemKeys()            -> array           every archive key, this realm
+--   MidasAPI.GetItemKeys(plain)       -> array           every archive key, this realm;
+---                                        plain = true: item ids only, without the gr: keys of
+---                                        suffixed gear (far fewer, since 1.4.15)
 --   MidasAPI.GetNetWorth()            -> table | nil     account totals:
 --       { total, money, items, auctions, graveyard, graveyardCount,
 --         characters = {{name,total,money,items,auctions}...}, graveyardChars }
@@ -571,10 +573,12 @@ function API.GetHistory(item, days)
   return out
 end
 
-function API.GetItemKeys()
+function API.GetItemKeys(plain)
   if not (M.db and M.IterItems) then return {} end
   local out = {}
-  for key in pairs(M.IterItems()) do out[#out + 1] = key end
+  for key in pairs(M.IterItems()) do
+    if not plain or tonumber(key) then out[#out + 1] = key end
+  end
   table.sort(out)
   return out
 end
@@ -603,14 +607,18 @@ function API.GetSpread(item)
   return { day = day, time = day * 86400 + M.C.SCAN_DAY_0, p25 = q[1], p50 = q[2], p75 = q[3], p95 = q[4] }
 end
 
-function API.GetDepthSnapshot()
+-- tick: the copy for the companion app is made over several frames (M.Work)
+function M.DepthSnapshot(tick)
   -- the stored book (Data.lua: compact strings since 1.3.8, the old tables
   -- until the first full scan or the move at login)
   local d = M.BookOf and M.BookOf()
   if not (d and d.items) then return nil end
-  local mk = d.market or {}
-  local items = {}
-  for id in pairs(d.items) do
+  local mk, ts = d.market or {}, d.ts
+  local items, ids = {}, {}
+  for id in pairs(d.items) do ids[#ids + 1] = id end
+  for k = 1, #ids do
+    local id = ids[k]
+    if tick then tick() end
     local flat, listed = M.BookFlat(id)
     if flat then
       local lv = {}
@@ -619,11 +627,12 @@ function API.GetDepthSnapshot()
     end
   end
   return {
-    ts = d.ts,
+    ts = ts,
     market = { client = mk.client, region = mk.region, realm = mk.realm, faction = mk.faction, ruleset = mk.ruleset },
     items = items,
   }
 end
+function API.GetDepthSnapshot() return M.DepthSnapshot() end
 
 function API.GetLastScanRows()
   local r = M._lastScanRows

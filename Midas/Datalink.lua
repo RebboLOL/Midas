@@ -298,13 +298,14 @@ local function collectNames(s)
 end
 
 -- MidasAPI snapshot -> compact uplink snapshot (nil when nothing usable)
-local function encode(snap)
+local function encode(snap, tick)
   if type(snap) ~= "table" or type(snap.items) ~= "table" or not snap.ts then return nil end
   local mk = snap.market or {}
   if not mk.client or not mk.region or mk.region == "?" or not mk.faction then return nil end
   local items, count = {}, 0
   local parts = {}
   for id, it in pairs(snap.items) do
+    if tick then tick() end
     local itemID = tonumber(id)
     local lv = type(it) == "table" and it.levels
     if itemID and itemID > 0 and itemID <= ITEM_ID_MAX and type(lv) == "table" then
@@ -369,12 +370,11 @@ local function refreshBlock()
   M.Fire("DATALINK_CHANGED")
 end
 
-local function capture(quiet)
+local function captureNow(quiet, tick)
   if passive or not db or not db.enabled then return end
-  if not (MidasAPI and MidasAPI.GetDepthSnapshot) then return end
-  local ok, snap = pcall(MidasAPI.GetDepthSnapshot)
-  if not ok then geterrorhandler()(snap); return end
-  local s = encode(snap)
+  local snap = M.DepthSnapshot(tick)
+  local s = encode(snap, tick)
+  if not (db and db.enabled) then return end       -- switched off meanwhile
   if not s then
     if not quiet then say("no offer book to share yet - run a full scan first.") end
     return
@@ -395,9 +395,15 @@ local function capture(quiet)
   end
 end
 
+-- over several frames: a full book is some 300,000 numbers (Core.lua M.Work)
+local function capture(quiet)
+  if passive or not db or not db.enabled then return end
+  M.Work(function(tick) captureNow(quiet, tick) end)
+end
+
 -- ===== price scans ============================================================
 -- MidasAPI.GetLastScanRows -> price snapshot (nil when nothing usable)
-local function encodePrices(rows)
+local function encodePrices(rows, tick)
   if type(rows) ~= "table" or rows.depth ~= false or type(rows.items) ~= "table" or not tonumber(rows.ts) then
     return nil
   end
@@ -405,6 +411,7 @@ local function encodePrices(rows)
   if not mk.client or not mk.region or mk.region == "?" or not mk.faction then return nil end
   local items, count = {}, 0
   for id, r in pairs(rows.items) do
+    if tick then tick() end
     local itemID = tonumber(id)
     local low = type(r) == "table" and tonumber(r.low)
     if itemID and itemID > 0 and itemID <= ITEM_ID_MAX and itemID % 1 == 0
@@ -450,14 +457,14 @@ end
 local lastPriceSay = 0                  -- price scans come often: one chat line per PQ_SAY_GAP
 
 -- ts = the scan the SCAN_COMPLETE event announced (nil: whatever is newest)
-local function capturePrices(ts)
+local function capturePricesNow(ts, tick)
   if passive or not db or not db.enabled then return end
   if not (MidasAPI and MidasAPI.GetLastScanRows) then return end
   local ok, rows = pcall(MidasAPI.GetLastScanRows)
   if not ok then geterrorhandler()(rows); return end
   if type(rows) ~= "table" or (ts and rows.ts ~= ts) then return end
-  local s = encodePrices(rows)
-  if not s then return end
+  local s = encodePrices(rows, tick)
+  if not s or not (db and db.enabled) then return end
   local now = time()
   if now - s.ts > MAX_AGE or s.ts - now > MAX_AHEAD then return end
   local added = pushPrices(s)
@@ -467,6 +474,10 @@ local function capturePrices(ts)
     lastPriceSay = now
     say(string.format("price scan queued (%d items). The companion app picks it up after the next /reload or logout.", s.count))
   end
+end
+
+local function capturePrices(ts)
+  M.Work(function(tick) capturePricesNow(ts, tick) end)
 end
 
 -- ===== market memory ==========================================================
@@ -993,7 +1004,8 @@ local function onScan(_, payload)
   else
     fn = function() capture(true) end
   end
-  if C_Timer and C_Timer.After then
+  -- (stored by a logout: there is no next frame any more)
+  if C_Timer and C_Timer.After and not M._loggingOut then
     C_Timer.After(0, fn)
   else
     fn()
