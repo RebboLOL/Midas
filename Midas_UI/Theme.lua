@@ -110,6 +110,76 @@ T.C = {
   sub      = { 0.76,  0.72,  0.62  }, -- secondary text / labels
   muted    = { 0.52,  0.48,  0.39  }, -- tertiary / hints
 }
+-- what the palette alone does not reach
+T.C.hover = { 0.19, 0.165, 0.115 }      -- a button under the mouse
+T.LOOK = {
+  zebra = 0.02, zebra2 = 0.03,          -- every second table row (white, alpha)
+  sheen = true,                         -- faint light on the top edge of a Start card
+  solid = 0.97,                         -- fill of the window and the docks
+  glyph = { 0.78, 0.76, 0.70 },         -- plain icons
+  cross = { 0.84, 0.79, 0.66, 0.40 },   -- the chart's hover line
+  skel  = { 0.133, 0.114, 0.082 },      -- loading layer: bars, tiles (rest, lit), chart, icons
+  tile0 = { 0.118, 0.102, 0.075 }, tile1 = { 0.180, 0.149, 0.086 },
+  ghost = { 0.141, 0.118, 0.082 }, tileIcon = { 0.165, 0.141, 0.106 },
+}
+
+-- Settings > Interface > "Theme" (config.theme, nil = gold). A widget takes its
+-- colours once, when it is built, so a theme is chosen here while the files
+-- load and a new choice needs a /reload. The saved data is there already:
+-- Midas_UI loads after Midas. A theme only changes grounds, lines, the three
+-- text steps and the gold; green, red and the chart and class colours keep
+-- their values in every theme.
+-- line = opacity of the Fair and average lines (nil = each chart's own)
+local THEMES = {
+  { key = "gold", label = "Gold" },
+  { key = "contrast", label = "High contrast",
+    C = {
+      bg0 = { 0.020, 0.018, 0.014 }, bg1 = { 0.043, 0.038, 0.029 }, bg2 = { 0.105, 0.092, 0.066 },
+      border = { 0.43, 0.36, 0.22 }, borderlt = { 0.66, 0.55, 0.32 }, accent = { 1.00, 0.79, 0.33 },
+      text = { 1.00, 0.99, 0.96 }, sub = { 0.90, 0.87, 0.79 }, muted = { 0.69, 0.65, 0.56 },
+      hover = { 0.20, 0.175, 0.12 },
+    },
+    LOOK = {
+      zebra = 0.05, zebra2 = 0.06, sheen = false, solid = 1, line = 1,
+      glyph = { 0.90, 0.87, 0.79 }, cross = { 1, 0.96, 0.84, 0.60 },
+      skel = { 0.110, 0.096, 0.070 }, tile0 = { 0.105, 0.092, 0.066 }, tile1 = { 0.190, 0.160, 0.095 },
+      ghost = { 0.110, 0.096, 0.070 }, tileIcon = { 0.160, 0.140, 0.105 },
+    } },
+  { key = "flat", label = "Flat dark",
+    C = {
+      bg0 = { 0.043, 0.047, 0.055 }, bg1 = { 0.078, 0.086, 0.102 }, bg2 = { 0.125, 0.137, 0.161 },
+      border = { 0.17, 0.188, 0.22 }, borderlt = { 0.34, 0.37, 0.43 }, accent = { 1.00, 0.78, 0.30 },
+      text = { 0.98, 0.985, 1.00 }, sub = { 0.80, 0.83, 0.88 }, muted = { 0.60, 0.64, 0.70 },
+      hover = { 0.18, 0.198, 0.232 },
+    },
+    LOOK = {
+      zebra = 0.035, zebra2 = 0.045, sheen = false, solid = 1, line = 1,
+      glyph = { 0.80, 0.83, 0.88 }, cross = { 0.80, 0.84, 0.92, 0.55 },
+      skel = { 0.130, 0.142, 0.166 }, tile0 = { 0.115, 0.126, 0.148 }, tile1 = { 0.195, 0.195, 0.185 },
+      ghost = { 0.135, 0.147, 0.172 }, tileIcon = { 0.165, 0.180, 0.210 },
+    } },
+}
+local function themeByKey(key)
+  for _, t in ipairs(THEMES) do if t.key == key then return t end end
+  return THEMES[1]
+end
+-- the theme the saved settings ask for (an unknown one reads as gold)
+function T.ThemeChosen()
+  local db = rawget(_G, "MidasDB")
+  local cf = type(db) == "table" and db.config
+  return themeByKey(type(cf) == "table" and cf.theme or nil).key
+end
+function T.ThemeList()
+  local out = {}
+  for i, t in ipairs(THEMES) do out[i] = { key = t.key, label = t.label } end
+  return out
+end
+do
+  local t = themeByKey(T.ThemeChosen())
+  T.theme = t.key                       -- the theme on screen until the next /reload
+  for k, c in pairs(t.C or {}) do T.C[k] = c end
+  for k, v in pairs(t.LOOK or {}) do T.LOOK[k] = v end
+end
 T.SIZE = { h1 = 16, h2 = 12, body = 12, small = 11, tiny = 10 }
 
 -- flat backdrop: solid fill + 1px solid border (set colors via SetBackdrop*)
@@ -134,9 +204,10 @@ T.FONT_SCALE_MIN, T.FONT_SCALE_MAX = 0.9, 1.5
 T.FONT_SCALE_DENSE = 1.3
 local fontReg = setmetatable({}, { __mode = "k" })
 local relayout = {}
-local function scaled(size, dense)
+-- own: a size of the text's own instead of the setting (T.SetTextScale)
+local function scaled(size, dense, own)
   size = size or T.SIZE.body
-  local k = T.fontScale
+  local k = own or T.fontScale
   if dense and k > T.FONT_SCALE_DENSE then k = T.FONT_SCALE_DENSE end
   if k == 1 then return size end
   local s = size * k
@@ -148,7 +219,7 @@ T.Scaled = scaled
 function T.RegFont(fs, font, size, fixed)
   fs._mFont, fs._mSize = font, size
   if fixed then fontReg[fs] = nil else fontReg[fs] = true end
-  fs:SetFont(fixed and font or T.Face(font, fs._mFace), fixed and size or scaled(size, fs._mDense), "")
+  fs:SetFont(fixed and font or T.Face(font, fs._mFace), fixed and size or scaled(size, fs._mDense, fs._mOwn), "")
   -- CJK clients: this font string filters its own text (instance field only,
   -- the shared FontString methods stay untouched)
   if T.CJK and not fs._midasSafe and fs.GetObjectType and fs:GetObjectType() == "FontString" then
@@ -172,24 +243,37 @@ function T.Dense(...)
   for i = 1, select("#", ...) do
     local fs = select(i, ...)
     fs._mDense = true
-    if fontReg[fs] then fs:SetFont(T.Face(fs._mFont, fs._mFace), scaled(fs._mSize, true), "") end
+    if fontReg[fs] then fs:SetFont(T.Face(fs._mFont, fs._mFace), scaled(fs._mSize, true, fs._mOwn), "") end
   end
+end
+-- A frame that follows the text size as a whole (SetScale, the Live Snipe dock)
+-- must not enlarge its texts a second time: every text in it is drawn at k
+-- times its base size instead of the setting; nil gives it back to the setting.
+-- The font itself still follows. Texts added to the frame later need a new call.
+function T.SetTextScale(frame, k)
+  for _, r in ipairs({ frame:GetRegions() }) do
+    if fontReg[r] and r._mOwn ~= k then
+      r._mOwn = k
+      T.RegFont(r, r._mFont, r._mSize)
+    end
+  end
+  for _, c in ipairs({ frame:GetChildren() }) do T.SetTextScale(c, k) end
 end
 -- A figure in a table column of fixed width: above FONT_SCALE_DENSE it steps
 -- back until it fits (never below that size), so no price loses its digits.
 local function fitFigure(fs)
-  local full = scaled(fs._mSize)
+  local full = scaled(fs._mSize, nil, fs._mOwn)
   if fs._mNow ~= full then fs:SetFont(T.Face(fs._mFont, fs._mFace), full, ""); fs._mNow = full end
-  if T.fontScale <= T.FONT_SCALE_DENSE then return end
+  if (fs._mOwn or T.fontScale) <= T.FONT_SCALE_DENSE then return end
   local w = fs:GetWidth() or 0
   local nat = (fs.GetUnboundedStringWidth or fs.GetStringWidth)(fs) or 0
   if w <= 0 or nat <= w then return end
-  local size = math.max(scaled(fs._mSize, true), math.floor(full * w / nat * 2) / 2)
+  local size = math.max(scaled(fs._mSize, true, fs._mOwn), math.floor(full * w / nat * 2) / 2)
   fs:SetFont(T.Face(fs._mFont, fs._mFace), size, ""); fs._mNow = size
 end
 function T.FitFigure(fs)
   if fs._mFigure or not fs._mSize then return end
-  fs._mFigure, fs._mNow = true, scaled(fs._mSize)
+  fs._mFigure, fs._mNow = true, scaled(fs._mSize, nil, fs._mOwn)
   local set = fs.SetText
   fs.SetText = function(self, s) set(self, s); fitFigure(self) end
 end
@@ -224,10 +308,10 @@ function T.OnFontScale(fn) relayout[#relayout + 1] = fn end
 -- neighbour. Call after SetText; it follows later text size changes itself.
 local function fitNow(fs)
   local base, w = fs._mSize, fs._mFit
-  local size = scaled(base, fs._mDense)
+  local size = scaled(base, fs._mDense, fs._mOwn)
   fs._mNow = nil
   fs:SetFont(T.Face(fs._mFont, fs._mFace), size, "")
-  if T.fontScale <= 1 or not w or w <= 0 then return end
+  if (fs._mOwn or T.fontScale) <= 1 or not w or w <= 0 then return end
   local nat = (fs.GetUnboundedStringWidth or fs.GetStringWidth)(fs) or 0
   if nat > w then fs:SetFont(T.Face(fs._mFont, fs._mFace), math.max(base, math.floor(size * w / nat * 2) / 2), "") end
 end
@@ -240,8 +324,8 @@ function T.FitLabel(fs, w)
 end
 
 local function refont()
-  for fs in pairs(fontReg) do fs:SetFont(T.Face(fs._mFont, fs._mFace), scaled(fs._mSize, fs._mDense), "")
-    if fs._mFigure then fs._mNow = scaled(fs._mSize); fitFigure(fs) end
+  for fs in pairs(fontReg) do fs:SetFont(T.Face(fs._mFont, fs._mFace), scaled(fs._mSize, fs._mDense, fs._mOwn), "")
+    if fs._mFigure then fs._mNow = scaled(fs._mSize, nil, fs._mOwn); fitFigure(fs) end
   end
   for _, fn in ipairs(relayout) do
     local ok, err = pcall(fn)
@@ -308,7 +392,7 @@ function T.Button(parent, text, w, h)
   fs:SetTextColor(u(T.C.text)); fs:SetText(text or "")
   b.text = fs
   b:SetScript("OnEnter", function(self)
-    self:SetBackdropColor(0.19, 0.165, 0.115, 1)
+    self:SetBackdropColor(u(T.C.hover))
     self:SetBackdropBorderColor(u(T.C.accent))
     fs:SetTextColor(u(T.C.accent))
   end)
@@ -937,7 +1021,7 @@ function T.Input(parent, w, h, placeholder, onChanged, delay)
   local icon = box:CreateTexture(nil, "OVERLAY")
   icon:SetTexture("Interface\\Common\\UI-Searchbox-Icon")
   icon:SetSize(14, 14); icon:SetPoint("LEFT", 7, -1)
-  icon:SetVertexColor(0.78, 0.76, 0.70)
+  icon:SetVertexColor(u(T.LOOK.glyph))
   local edit = CreateFrame("EditBox", nil, box)
   edit:SetPoint("LEFT", icon, "RIGHT", 6, 1); edit:SetPoint("RIGHT", -22, 0)
   edit:SetHeight((h or 22) - 2)

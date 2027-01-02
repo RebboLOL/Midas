@@ -1594,6 +1594,12 @@ end
 --   Text(parent, size?, color?, weight?) -> FontString
 --       size "h1" | "h2" | "body" | "small" | "tiny" or a number 6..40;
 --       color a key of Colors(); weight "regular" | "medium" | "semi"
+--   TextSize() -> number                              the "Text size" setting, 1 = 100 %
+--   OnTextSize(fn)                                    fn(size) after every change of text size or
+--                                                     font; register once, never in a refresh
+--   SetTextSize(frame, size?)                         the texts in the frame are drawn at size
+--                                                     (0.5..2) instead of the setting; nil = the
+--                                                     setting again (all three: Has("ui.textsize"))
 --   Surface(parent, fill?, border?) -> Frame          flat card (color keys)
 --   Button(parent, label 80, width?, height?) -> Button   set OnClick yourself
 --   Chip(parent, height?, compact?) -> Button          chip:Set(label 80, extra 40?, color?, noArrow?)
@@ -1826,6 +1832,21 @@ function UI.Text(parent, size, color, weight)
   local fs = T.Text(parent, (type(size) == "string" and T.SIZE[size]) or size or T.SIZE.body, color or "text", font)
   T.Dense(fs)      -- module layouts are made for texts of up to 130 %
   return fs
+end
+
+-- The "Text size" setting for a module that lays out around it. An EditBox of
+-- its own does not follow by itself, and a window that grows as a whole
+-- (SetScale) keeps its texts from growing twice with SetTextSize.
+function UI.TextSize() return T.fontScale end
+function UI.OnTextSize(fn)
+  if type(fn) ~= "function" then bad("OnTextSize", 1, "a function") end
+  local run = own(fn, {})
+  T.OnFontScale(function() run(T.fontScale) end)
+end
+function UI.SetTextSize(frame, size)
+  if not isFrame(frame) then bad("SetTextSize", 1, "a frame") end
+  optNum(size, "SetTextSize", 2, 0.5, 2)
+  T.SetTextScale(frame, size)
 end
 
 function UI.Surface(parent, fill, border)

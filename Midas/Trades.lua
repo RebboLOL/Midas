@@ -1344,7 +1344,8 @@ end
 
 -- ===== Sellability rating (over the rolling window) =========================
 -- tone names the colour of the label (a key of the theme's colour table); the
--- window picks the colour, so the rating works without the window files too
+-- window picks the colour, so the rating works without the window files too.
+-- rate is nil below SELL_MIN_N auctions; share is sold / n from the first one on
 function M.Sellability(itemKey, realm)
   local C = M.C
   local stats = M.TradeStats(realm)
@@ -1352,16 +1353,17 @@ function M.Sellability(itemKey, realm)
   local sold = (s and s.soldW) or 0
   local ret  = (s and s.retW) or 0
   local n = sold + ret
+  local share = n > 0 and sold / n or nil
   if n < (C.SELL_MIN_N or 3) then
-    return { n = n, rate = nil, label = "Too few", tone = "muted", sold = sold, ret = ret }
+    return { n = n, rate = nil, share = share, label = "Too few", tone = "muted", sold = sold, ret = ret }
   end
-  local rate = sold / n
+  local rate = share
   if rate >= (C.SELL_HOT or 0.85) then
-    return { n = n, rate = rate, label = "Underpriced", tone = "accent", sold = sold, ret = ret }
+    return { n = n, rate = rate, share = share, label = "Underpriced", tone = "accent", sold = sold, ret = ret }
   elseif rate < (C.SELL_COLD or 0.34) then
-    return { n = n, rate = rate, label = "Overpriced", tone = "red", sold = sold, ret = ret }
+    return { n = n, rate = rate, share = share, label = "Overpriced", tone = "red", sold = sold, ret = ret }
   end
-  return { n = n, rate = rate, label = "Well priced", tone = "green", sold = sold, ret = ret }
+  return { n = n, rate = rate, share = share, label = "Well priced", tone = "green", sold = sold, ret = ret }
 end
 
 -- ===== Window summary for the header strip ==================================

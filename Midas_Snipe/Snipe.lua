@@ -2325,6 +2325,7 @@ local PLAIN = {
   border = { 0.27, 0.22, 0.13 }, borderlt = { 0.45, 0.37, 0.20 }, accent = { 0.91, 0.70, 0.29 },
   green = { 0.36, 0.82, 0.47 }, red = { 0.94, 0.39, 0.35 },
   text = { 0.97, 0.95, 0.90 }, sub = { 0.76, 0.72, 0.62 }, muted = { 0.52, 0.48, 0.39 },
+  hover = { 0.19, 0.165, 0.115 },
 }
 local C = PLAIN
 local kit                   -- MidasAPI.UI, false without the window files
@@ -2661,6 +2662,8 @@ local function moneyRow(parent, x, y, title, onChange, spec)
     eb:SetPoint("RIGHT", (spec and spec.bare) and -5 or -15, 0)
     eb:SetHeight(BOX_H - 2)
     if font then eb:SetFont(font, size or 12, flags or "") else eb:SetFontObject("GameFontHighlight") end
+    eb.room = (spec and spec.bare) and 11 or 21      -- the field's width less the room for its digits
+    eb.digits = units and 3 or min(4, def[3])        -- so many shall fit; a longer entry scrolls
     eb:SetTextColor(rgb("text"))
     eb:SetJustifyH("RIGHT")
     eb:SetAutoFocus(false)
@@ -2719,13 +2722,38 @@ local function moneyRow(parent, x, y, title, onChange, spec)
     commit()
   end
   row.boxes = boxes
+  -- An EditBox does not follow the text size by itself: its digits take the size
+  -- of the probe, as far as the fields of the line have room for it.
+  function row:Fit()
+    local file, full, fl = probe:GetFont()
+    if not file or type(full) ~= "number" then return end
+    local s = full
+    for _, eb in ipairs(boxes) do
+      probe:SetText(("8"):rep(eb.digits))
+      local w, bw = probe:GetStringWidth(), eb:GetParent():GetWidth()
+      if type(w) == "number" and type(bw) == "number" and w > bw - eb.room then
+        s = min(s, floor(full * (bw - eb.room) / w * 2) / 2)
+      end
+    end
+    s = max(s, min(full, 12))
+    for _, eb in ipairs(boxes) do eb:SetFont(file, s, fl or "") end
+    -- the dock's names step back in size before they are cut off (a terminal's: Page.lua fitLabel)
+    if not track then return end
+    local tf, ts, tl = t:GetFont()
+    local tw = (t.GetUnboundedStringWidth or t.GetStringWidth)(t)
+    if tf and type(ts) == "number" and type(tw) == "number" and tw > row.labelW then
+      t:SetFont(tf, max(min(ts, 11), floor(ts * row.labelW / tw * 2) / 2), tl or "")
+    end
+  end
+  if kit and kit.OnTextSize then kit.OnTextSize(function() row:Fit() end) end
+  row:Fit()
   return row
 end
 
 -- The free place. Blocked are the auction house window, everything of it that
 -- sticks out (tabs, buttons of Midas and of other addons) and the places Midas
 -- keeps for its own docks, shown or not. All rectangles in the window's units.
-local function freeSlot(host, hl, hr, ht, hb)
+local function dockBlocks(host, hl, hr, ht, hb)
   local hs = host:GetEffectiveScale()
   if type(hs) ~= "number" or hs <= 0 then hs = 1 end
   local screen
@@ -2755,20 +2783,77 @@ local function freeSlot(host, hl, hr, ht, hb)
       end
     end
   end
-  local cands = {}
-  local function add(l, t, h, noList)
-    cands[#cands + 1] = { l = l, r = l + DOCK_W, t = t, b = t - h, noList = noList }
+  return blocks, screen
+end
+
+-- The dock follows Midas' "Text size" as a whole: fields, buttons and texts grow
+-- together, so nothing is cut off. These are the scales to try, the setting
+-- first; where there is no room for it the dock stays smaller.
+function A.dockScales()
+  local want = kit and kit.SetTextSize and kit.TextSize() or 1
+  local out, k = { want }, want
+  while k > 1 do
+    k = max(1, floor((k - 0.05) * 20 + 0.5) / 20)
+    out[#out + 1] = k
   end
+  return out, want
+end
+
+-- In a dock smaller than the setting the texts make up for it, up to the 130 %
+-- its lines have room for.
+function A.scaleDock(k, want)
+  local f = panel
+  f.k, f.want = k, want
+  f:SetScale(k)
+  f.small = k * 1.3 < want
+  if kit and kit.SetTextSize then
+    kit.SetTextSize(f, k >= want and 1 or min(1.3, want / k))
+    for _, row in ipairs({ f.buy, f.sell, f.budget, f.most, f.lot }) do row:Fit() end
+    local fs = f.find.text
+    local file, size, fl = fs:GetFont()
+    local w = fs:GetStringWidth()
+    if file and type(size) == "number" and type(w) == "number" and w > 110 then
+      fs:SetFont(file, max(min(size, 12), floor(size * 110 / w * 2) / 2), fl or "")
+    end
+  end
+end
+
+local function freeSlot(host, hl, hr, ht, hb)
+  local blocks, screen = dockBlocks(host, hl, hr, ht, hb)
   -- first with room for the list of opportunities, then the strip alone
   for pass = 1, 2 do
-    local h, noList = (pass == 1) and (DOCK_H + LIST_H) or DOCK_H, pass == 2
-    add(hl + 12, hb - SELL_ZONE - 4, h, noList)               -- below the auction house
-    add(hr + SIDE_ZONE + 2, ht - 12, h, noList)               -- right of Midas' docks
-    add(hl - 2 - DOCK_W, ht - 12, h, noList)                  -- left of the auction house
-    add(hl, ht + 4 + h, h, noList)                            -- above it
+    for _, k in ipairs((A.dockScales())) do
+      local w, h, noList = DOCK_W * k, ((pass == 1) and (DOCK_H + LIST_H) or DOCK_H) * k, pass == 2
+      local cands = {}
+      local function add(l, t) cands[#cands + 1] = { l = l, r = l + w, t = t, b = t - h, noList = noList, k = k } end
+      add(hl + 12, hb - SELL_ZONE - 4)               -- below the auction house
+      add(hr + SIDE_ZONE + 2, ht - 12)               -- right of Midas' docks
+      add(hl - 2 - w, ht - 12)                       -- left of the auction house
+      add(hl, ht + 4 + h)                            -- above it
+      local _, slot = L.PickSlot(cands, blocks, screen)
+      if slot then return slot end
+    end
   end
-  local _, slot = L.PickSlot(cands, blocks, screen)
-  return slot
+  return nil
+end
+
+-- At the player's own place: the largest scale that stays on the screen and
+-- covers nothing the dock does not cover at 100 % as well.
+function A.ownScale(host, x, y)
+  local scales, want = A.dockScales()
+  local hl, hr, ht, hb = host:GetLeft(), host:GetRight(), host:GetTop(), host:GetBottom()
+  if want <= 1 or not (hl and hr and ht and hb) then return want end
+  local blocks, screen = dockBlocks(host, hl, hr, ht, hb)
+  local function rect(k) return { l = hl + x, r = hl + x + DOCK_W * k, t = ht + y, b = ht + y - DOCK_H * k } end
+  local real = {}
+  for i, b in ipairs(blocks) do
+    -- 2 to 4 are places kept free for Midas' docks, not docks that are there
+    if (i == 1 or i > 4) and not L.Overlaps(rect(1), b) then real[#real + 1] = b end
+  end
+  for _, k in ipairs(scales) do
+    if L.PickSlot({ rect(k) }, real, screen) then return k end
+  end
+  return 1
 end
 
 placePanel = function()
@@ -2777,10 +2862,13 @@ placePanel = function()
   local host = f.host
   f:ClearAllPoints()
   f.tight = false
+  local _, want = A.dockScales()
   local pos = db().pos
   if type(pos) == "table" and type(pos[1]) == "number" and type(pos[2]) == "number" then
     -- the player's own place, kept relative to the auction house window
-    f:SetPoint("TOPLEFT", host, "TOPLEFT", pos[1], pos[2])
+    local k = A.ownScale(host, pos[1], pos[2])
+    A.scaleDock(k, want)
+    f:SetPoint("TOPLEFT", host, "TOPLEFT", pos[1] / k, pos[2] / k)   -- offsets count in the dock's own units
     f.noList = false
     return
   end
@@ -2788,10 +2876,13 @@ placePanel = function()
   local slot
   if hl and hr and ht and hb then slot = freeSlot(host, hl, hr, ht, hb) end
   if slot then
-    f:SetPoint("TOPLEFT", host, "TOPLEFT", floor(slot.l - hl + 0.5), floor(slot.t - ht + 0.5))
+    A.scaleDock(slot.k, want)
+    f:SetPoint("TOPLEFT", host, "TOPLEFT", floor(slot.l - hl + 0.5) / slot.k, floor(slot.t - ht + 0.5) / slot.k)
     f.noList = slot.noList and true or false
   else
-    f:SetPoint("TOPLEFT", host, "BOTTOMLEFT", 12, -(SELL_ZONE + 4))
+    local k = min(1, want)
+    A.scaleDock(k, want)
+    f:SetPoint("TOPLEFT", host, "BOTTOMLEFT", 12 / k, -(SELL_ZONE + 4) / k)
     f.noList = false
     f.tight = (hl and hr and ht and hb) and true or false
   end
@@ -2861,7 +2952,8 @@ local function buildPanel(host)
   f:SetScript("OnDragStop", function(self)
     self:StopMovingOrSizing()
     local l, t, hl, ht = self:GetLeft(), self:GetTop(), host:GetLeft(), host:GetTop()
-    if l and t and hl and ht then db().pos = { floor(l - hl + 0.5), floor(t - ht + 0.5) } end
+    local k = self.k or 1
+    if l and t and hl and ht then db().pos = { floor(l * k - hl + 0.5), floor(t * k - ht + 0.5) } end
     placePanel()
     redraw()
   end)
@@ -2974,7 +3066,7 @@ local function buildPanel(host)
 
   -- the units to buy at most, and the units one post holds
   f.most = moneyRow(f, 466, -46, "Buy", function(n) A.setMost(nil, n) end,
-    { track = true, label = 21, boxes = { 35 }, qty = true, bare = true })
+    { track = true, label = 22, boxes = { 34 }, qty = true, bare = true })
   tipOn(f.most.box, "Units to buy", A.MOST_TIP)
   f.lot = moneyRow(f, 524, -46, "Post", function(n) A.setLot(nil, n) end,
     { track = true, label = 27, boxes = { 33 }, qty = true, bare = true })
@@ -3069,6 +3161,9 @@ local function buildPanel(host)
     fl.rows[i] = b
   end
   fl:Hide()
+  if kit and kit.OnTextSize then
+    kit.OnTextSize(function() placePanel(); if f:IsShown() then redraw() end end)
+  end
 end
 
 local function ageText(ts)
@@ -3137,7 +3232,7 @@ end
 local FACES = {
   off  = { fill = "bg1", edge = "border", big = "muted" },
   wait = { fill = "bg2", edge = "borderlt", big = "sub" },
-  busy = { rgb = { 0.19, 0.165, 0.115 }, edge = "accent", big = "accent" },
+  busy = { fill = "hover", edge = "accent", big = "accent" },
   buy  = { rgb = { 0.09, 0.33, 0.16 }, edge = "green", big = "text" },
   dear = { rgb = { 0.42, 0.23, 0.03 }, edge = "accent", big = "text" },   -- a BUY above Fair
   sell = { rgb = { 0.42, 0.14, 0.11 }, edge = "red", big = "text" },
@@ -3315,6 +3410,7 @@ local function drawDock()
   local others = #runs - (r and 1 or 0)
   if A.keyOn then hint = (#A.keyOn <= 12 and "Hotkey " .. A.keyOn or "Hotkey on") .. ": one press, one step." end
   if wheelOn then hint = "Mouse wheel: one notch per purchase and post." end
+  if panel.small then hint = "Larger text needs room - drag this dock." end
   if others > 0 then hint = others .. " more running - see the Live Snipe tab." end
   if panel.tight then
     hint = "No free place beside the auction house - drag this dock."
