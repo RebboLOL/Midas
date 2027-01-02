@@ -209,7 +209,7 @@ end
 local E = {
   -- Start here ----------------------------------------------------------------
   { id = "s_scan", t = "start", sec = "Get going", kind = "step", num = 1, title = "Scan the auction house",
-    body = "Open the AH and click Midas Scan at its top right. Every scan is kept for good, so each day adds history and sharpens every number. The server allows a full scan about every 15 minutes.",
+    body = "Open the AH and click Midas Scan at its top right. Every scan is kept, so each day adds history and sharpens every number. The server allows a full scan about every 15 minutes.",
     cmd = "/midas scan", go = { { "Auto-scan setting", openSetting("autoScan") } },
     tags = { "first scan", "getting started", "begin", "no data", "how to start" } },
   { id = "s_watch", t = "start", sec = "Get going", kind = "step", num = 2, title = "Pick the items you trade",
@@ -404,7 +404,7 @@ local E = {
 
   -- Scans & data --------------------------------------------------------------
   { id = "d_full", t = "data", sec = "Your scans", title = "Full scan",
-    body = "Open the AH and click Midas Scan \226\128\148 or Scan AH in the window, Shift + right-click on the minimap coin, /midas scan. The server allows one roughly every 15 minutes; that is a game limit, not the addon. Every scan is kept for good.",
+    body = "Open the AH and click Midas Scan \226\128\148 or Scan AH in the window, Shift + right-click on the minimap coin, /midas scan. The server allows one roughly every 15 minutes; that is a game limit, not the addon. Every scan is kept.",
     cmd = "/midas scan", go = { { "Auto-scan", openSetting("autoScan") }, { "Scan button", openSetting("scanBtn") } },
     tags = { "scan", "getall", "cooldown", "15 minutes", "throttle", "scan button" } },
   { id = "d_price", t = "data", sec = "Your scans", title = "Price scan and quick scan", badge = "WOW FOREVER",
@@ -436,9 +436,9 @@ local E = {
     body = "Off by default. Switched on, the app uploads your scans \226\128\148 a full scan with its offer book, on WoW Forever a price scan with its prices \226\128\148 and once the prices of your last 90 days, with realm, faction and game version. Never your characters, guild, gold or bags.",
     cmd = "/midas datalink on||off||status", go = { { "Share setting", openSetting("dlShare") }, { "What leaves your PC", openSetting("privacy") } },
     tags = { "privacy", "upload", "data", "share", "datalink", "what is sent" } },
-  { id = "d_archive", t = "data", sec = "Your archive", title = "Kept for good",
-    body = "Every scanned day is kept per realm and faction; your scans at neutral auction houses stay apart. /midas status shows items, days and the last scan. Keep history (two years unless you pick less) and Keep prices you did not scan (server prices, Auctionator, aux) set how long daily prices stay; by default everything stays, a shorter time is cleaned up at every login, and Archive cleanup runs it now.",
-    cmd = "/midas status", go = { { "Keep history", openSetting("keepDays") }, { "Prices you did not scan", openSetting("keepImported") },
+  { id = "d_archive", t = "data", sec = "Your archive", title = "Your price history",
+    body = "Prices are kept per realm and faction; your scans at neutral auction houses stay apart. Recent prices stand per day, after about four months one per week, after a year one per four weeks; Older prices in Settings keeps every day instead. Imported prices of gear variants go after 30 days unless you watch them. /midas status shows items, days and the last scan. Keep history (two years unless you pick less) and Keep prices you did not scan (server prices, Auctionator, aux) set how long prices stay, and Archive cleanup tidies up now.",
+    cmd = "/midas status", go = { { "Keep history", openSetting("keepDays") }, { "Older prices", openSetting("thinOld") }, { "Prices you did not scan", openSetting("keepImported") },
       { "Archive cleanup", openSetting("prune") } },
     tags = { "archive", "history", "storage", "savedvariables", "neutral", "prune", "keep history", "memory", "database size",
       "companion", "server prices" } },

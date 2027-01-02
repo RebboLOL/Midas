@@ -1460,6 +1460,7 @@ function M.MergeRealm(old)
     end
   end
   local oldKey = resolve(db.realms) or resolve(db.nw) or resolve(db.depth) or resolve(db.book) or resolve(db.alerts)
+    or (type(db.packed) == "table" and resolve(db.packed.realms)) or (type(db.cold) == "table" and resolve(db.cold.r))
     or (type(db.ledger) == "table" and resolve(db.ledger.d))
   if not oldKey then return false, "notfound" end
   if oldKey == new then return false, "same" end

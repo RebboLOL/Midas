@@ -753,14 +753,14 @@ local OPTS = {
     opts = { { key = "week", label = "One per week" }, { key = "day", label = "Every day" } },
     get = function() return cfg().thinOld == false and "day" or "week" end,
     set = function(k) if k == "day" then cfg().thinOld = false else cfg().thinOld = nil end end,
-    desc = "After three months Midas keeps one price per week, the middle one of its days, and after a year one per four weeks. A long chart looks the same and the saved file stays small. Every day keeps them all; what is thinned out already does not come back.",
+    desc = "After about four months Midas keeps one price per week, the middle one of its days, and after a year one per four weeks. A long chart keeps its shape and the saved file stays small. Every day keeps them all; what is thinned out already does not come back.",
     tags = { "thin out", "weekly", "per week", "per month", "compress", "compression", "old prices", "history", "resolution", "memory",
       "file size", "savedvariables", "slow login", "storage", "database size", "retention" } },
   { id = "keepVariants", g = "adv", sec = "Archive", title = "Imported prices of gear variants", kind = "seg", def = "30", badge = "NEW",
     opts = { { key = "30", label = "30 days" }, { key = "all", label = "As long as the rest" } },
     get = function() return cfg().keepVariants == "all" and "all" or "30" end,
     set = function(k) if k == "all" then cfg().keepVariants = "all" else cfg().keepVariants = nil end end,
-    desc = "Auctionator keeps a price history for every suffix of a piece of gear (of the Eagle, of the Bear ...), often more rows than all other items together. Midas keeps those days for 30 days. Variants on your watchlist or with a price alert keep their whole history.",
+    desc = "Auctionator keeps a price history for every suffix of a piece of gear (of the Eagle, of the Bear ...), often more rows than all other items together. Midas keeps those you did not scan yourself for 30 days. Variants on your watchlist or with a price alert keep their whole history.",
     tags = { "suffix", "variant", "of the eagle", "of the bear", "gear", "auctionator", "import", "memory", "file size",
       "savedvariables", "database size", "retention", "slow login" } },
   { id = "prune", g = "adv", sec = "Archive", title = "Archive cleanup", kind = "button", btn = "Clean up", confirm = true,
@@ -772,7 +772,6 @@ local OPTS = {
       if type(c) ~= "table" or type(c.rows) ~= "number" then return nil end
       local num = M.CountText or tostring
       local t = WHT .. num(c.rows) .. "|r prices"
-      if (c.old or 0) > 0 then t = t .. ", " .. WHT .. num(c.old) .. "|r of them older than 3 months" end
       if type(c.noScan) == "number" then t = t .. ", " .. WHT .. num(c.noScan) .. "|r not your own scans" end
       return t
     end,

@@ -649,7 +649,9 @@ function M.UndoCut(key, i)
     for day, r in pairs(c.rows) do
       if type(day) == "number" and type(r) == "table" and type(r.low) == "number" then
         local rec = it[day]
-        if not rec then
+        if not rec and M.ColdCovers and M.ColdCovers(key, day, rk) then
+          -- months ago: the value of its week was made without it (Archive.lua)
+        elseif not rec then
           it[day] = { low = r.low, qty = r.qty or 0, cur = r.cur, ts = r.ts, quick = r.quick }
           -- a full-scan day back: raise the newest one instead of the walk
           local ldc = M._lastDayCache
@@ -2660,13 +2662,16 @@ local function pruneSay(res)
   if res.keepImp < res.keep then
     what = what .. ", prices you did not scan older than " .. M.KeepLabel(res.keepImp)
   end
-  if res.removed > 0 then
-    M.Print(string.format("Archive cleanup: removed %s daily values (%s). The archive holds %s daily values, %s of them not your own scans.",
-      M.CountText(res.removed), what, M.CountText(res.rows), M.CountText(res.noScan)))
-  else
-    M.Print(string.format("Archive cleanup: nothing %s. The archive holds %s daily values, %s of them not your own scans.",
-      what, M.CountText(res.rows), M.CountText(res.noScan)))
+  local var = res.removedVar or 0
+  local did = {}
+  if res.removed > var then did[1] = string.format("removed %s prices (%s)", M.CountText(res.removed - var), what) end
+  if var > 0 then did[#did + 1] = string.format("removed %s imported prices of gear variants", M.CountText(var)) end
+  if (res.moved or 0) > 0 then
+    did[#did + 1] = string.format("%s %s older days", M.ThinOld() and "thinned out" or "packed", M.CountText(res.moved))
   end
+  if not did[1] then did[1] = "nothing " .. what end
+  M.Print(string.format("Archive cleanup: %s. The archive holds %s prices%s.", table.concat(did, ", "), M.CountText(res.rows),
+    res.noScan and string.format(", %s of them not your own scans", M.CountText(res.noScan)) or ""))
 end
 
 local function pruneDone(res, quiet)
@@ -2782,6 +2787,7 @@ function M.LastScanDay(realm)
   -- writers that only add rows raise the cached day (CommitScan, MergeSharedRows,
   -- imports, UndoCut); only a writer that removes rows drops it, through
   -- M.DirtyAnalysis or CutSpikes, and the next reader walks the archive again
+  M._lastDayCache = M._lastDayCache or {}        -- unpacking the market dropped it
   M._lastDayCache[realm] = last
   return last
 end
@@ -2794,7 +2800,9 @@ function M.PrintStatus()
     for _ in pairs(it) do rows = rows + 1 end
   end
   local last = M.LastScanDay(realm)
-  M.Print(string.format("Realm %s: %d items, %d daily values. Last scan day: %s.",
+  local cold = type(M.db.cold) == "table" and type(M.db.cold.r) == "table" and M.db.cold.r[realm]
+  for _, p in pairs(type(cold) == "table" and cold or {}) do rows = rows + (tonumber(p.n) or 0) end
+  M.Print(string.format("Realm %s: %d items, %d prices. Last scan day: %s.",
     realm, items, rows, last >= 0 and M.DayLabel(last) or "-"))
   if M.db.config.lastIngest then
     M.Print("Last scan: " .. date("%Y-%m-%d ", M.db.config.lastIngest) .. M.Clock(M.db.config.lastIngest))

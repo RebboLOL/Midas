@@ -35,7 +35,10 @@
 --   MidasAPI.GetHistory(item, days?)  -> array | nil     ascending {day, time, low, qty, last};
 --                                        `days` caps to the last N calendar days; last = the
 --                                        price of the day's last scan where it differs from
---                                        low (else nil; since 1.4.14)
+--                                        low (else nil; since 1.4.14). Older days come as
+--                                        one entry per week or per four weeks (since 1.4.15):
+--                                        span = 7 | 28 (else nil), day = the middle one, low =
+--                                        their median, qty = their average
 --   MidasAPI.GetTradeStats(item)      -> table | nil     YOUR record for the item:
 --       { itemKey, sold, expired, sellThrough, avgBuyPrice, boughtUnits,
 --         medianSellPrice, soldListings, soldPerDay, sellability, sellRate }

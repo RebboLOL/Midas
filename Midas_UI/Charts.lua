@@ -995,17 +995,25 @@ local function hourLabels(canvas, X, bottom, w0, span)
   end
 end
 
--- Days missing between two points? A value of a week or of four (w, Archive.lua) stands
--- in the middle of its period: up to that distance nothing is missing.
+-- The first and the last day a point stands for: a value of a week or of four
+-- (w, Archive.lua) lies in the middle of its period.
+local function daysOf(p)
+  if not p.w then return p.day, p.day end
+  local from = p.day - (p.w == 28 and 14 or 3)
+  return from, from + p.w - 1
+end
+
+-- days missing between two points?
 local function dayGap(a, b)
-  return b.day - a.day > math.max(1, a.w or 1, b.w or 1)
+  local _, to = daysOf(a)
+  return daysOf(b) - to > 1
 end
 
 -- how the read-out names a point: its day, or the days its value covers
 local function spanLabel(p, label)
   if not p.w then return label(p.day) end
-  local from = p.day - (p.w == 28 and 14 or 3)
-  return M.DayLabel(from) .. " - " .. M.DayLabel(from + p.w - 1)
+  local from, to = daysOf(p)
+  return M.DayLabel(from) .. " - " .. M.DayLabel(to)
 end
 
 local function applyRange(arr, days)
@@ -1117,8 +1125,7 @@ function M.ChartLows(series)
   for day, v in pairs(series) do
     if v.low then
       byDay[day] = v.low
-      -- a value of a week or more is a median already (Archive.lua)
-      if not v.w then rows[#rows + 1] = { t = day, v = v.low, cur = v.cur } end
+      rows[#rows + 1] = { t = day, v = v.low, cur = v.cur, w = v.w }
     end
   end
   table.sort(rows, function(a, b) return a.t < b.t end)
@@ -1135,7 +1142,9 @@ function M.ChartLows(series)
   local open = {}
   for i = 2, n - 1 do
     local r, ref = rows[i], gone[i]
-    if not ref and settled[i].v ~= r.v then
+    -- a value of a week or more is a median already (Archive.lua): a neighbour, no dip
+    if r.w then ref = nil
+    elseif not ref and settled[i].v ~= r.v then
       local b, a = sideLevel(settled, i, -1, DAY_REACH, gone), sideLevel(settled, i, 1, DAY_REACH, gone)
       if a and b and r.v * f < math.min(a, b) then ref = math.min(a, b) end
     end
@@ -1593,7 +1602,7 @@ function M.RenderAllTime(canvas, key)
   -- rule); a far-off day breaks the line below and its read-out says off scale
   local maBy, maDays
   if M.chartMA then
-    maBy, maDays = FloorMA(series)
+    maBy, maDays = FloorMA(M.GetHistory(key) or series)
     for i = 1, n do
       local v = maBy[arr[i].day]
       if v then widen(v / 10000) end
@@ -1831,8 +1840,11 @@ function M.RenderAllTime(canvas, key)
     end
     VolumeBars(canvas, bars, bottom, ph, bw, qmax)
   else
-    for i = 1, n do bars[i] = { x = dayX[i], q = dayQ[i] } end
-    VolumeBars(canvas, bars, bottom, ph, capped and 18 or math.max(1.5, math.min(10, dayW)), qmax)
+    local bw = capped and 18 or math.max(1.5, math.min(10, dayW))
+    for i = 1, n do
+      bars[i] = { x = dayX[i], q = dayQ[i], w = arr[i].w and math.max(bw, arr[i].w * dayW * 0.9) or nil }
+    end
+    VolumeBars(canvas, bars, bottom, ph, bw, qmax)
   end
 
   -- on the Charts tab the button row (ALERT / offer book /
@@ -2771,13 +2783,26 @@ function M.RenderHoldingChart(canvas, key, qty)
       for i = 1, n do unitOf[arr[i].day] = unitNow end
     end
   end
+  -- the recorded quantity at a point: of its day, or the one nearest to the middle of
+  -- the days it stands for (Archive.lua)
+  local function snapAt(p)
+    if not (id and hist) then return nil end
+    local from, to = daysOf(p)
+    for off = 0, math.max(p.day - from, to - p.day) do
+      for s = -1, 1, 2 do
+        local d = p.day + off * s
+        local q = d >= from and d <= to and hist[d] and hist[d].iq and hist[d].iq[id]
+        if q then return q end
+      end
+    end
+  end
   -- per-day quantity, carried backwards across EVERY calendar day: a recorded
   -- snapshot (iq) re-anchors, and trades inside scan gaps still count.
   do
     local q = qty
     for i = n, 1, -1 do
       local d = arr[i].day
-      local snapQ = id and hist and hist[d] and hist[d].iq and hist[d].iq[id]
+      local snapQ = snapAt(arr[i])
       if snapQ ~= nil then q = snapQ end
       if q < 0 then q = 0 end
       arr[i].q = q
@@ -2808,7 +2833,7 @@ function M.RenderHoldingChart(canvas, key, qty)
     local prevQ, prevDay
     for i = 1, n do
       local d = arr[i].day
-      local snapQ = id and hist and hist[d] and hist[d].iq and hist[d].iq[id]
+      local snapQ = snapAt(arr[i])
       if snapQ ~= nil then
         if prevQ ~= nil then
           local expect = prevQ
@@ -2896,8 +2921,9 @@ function M.RenderHoldingChart(canvas, key, qty)
       if hgt > 0.5 then
         local tex = GetTex(canvas, "BACKGROUND")
         tex:SetTexture(WHITE); tex:SetVertexColor(br, bgc, bb, 0.20)
-        tex:ClearAllPoints(); tex:SetSize(bw, hgt)
-        tex:SetPoint("BOTTOMLEFT", canvas, "BOTTOMLEFT", X(p2.day) - bw / 2, bottom)
+        local w = p2.w and math.max(bw, p2.w * dayW * 0.9) or bw
+        tex:ClearAllPoints(); tex:SetSize(w, hgt)
+        tex:SetPoint("BOTTOMLEFT", canvas, "BOTTOMLEFT", X(p2.day) - w / 2, bottom)
       end
     end
   end

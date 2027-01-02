@@ -381,7 +381,7 @@ function M.EnsureUI()
   scanBtn:SetScript("OnClick", function() M.Scan(true); M.RefreshUI() end)
   if T.HelpTip then
     T.HelpTip(scanBtn, "Scan AH", {
-      "Runs a full auction-house scan and stores today's lowest buyout and quantity per item in your permanent archive.",
+      "Runs a full auction-house scan and stores today's lowest buyout and quantity per item in your price history.",
       "Works only while the auction house is open; full (GetAll) scans are rate-limited by the server to roughly one per 15 minutes." })
   end
   -- left of Scan AH (WoW Forever): "Quick Scan" prices just the items the open
