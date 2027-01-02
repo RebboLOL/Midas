@@ -230,6 +230,8 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    The margin follows every purchase through your crafts into the sale, the oldest units first: hover a sale for
    its cost, its profit and the purchases behind it. "~" marks a cost that is partly estimated (materials you
    found, or crafts from before version 1.4.13).
+   *NET P/L* at the top subtracts everything you bought, unsold goods included; the small line under it
+   (*margin on sold*) adds up the margins of all items, so it shows what your sales earned.
    Every line names the **auction house** (Faction or Neutral) and what it kept (**AH Fee**): the cut of a sale,
    or the deposit lost with an auction that came back, next to the price you had asked. Lost deposits count in
    net for auctions posted while Midas is loaded, from version 1.4.12 on.

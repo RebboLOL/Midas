@@ -4673,7 +4673,9 @@ function M.BuildTrades(panel)
   end
   local win = M.C.SELL_WINDOW or 60
   st.sNet   = stat(0,   118, "NET P/L \194\183 " .. win .. "D",
-    { "Realized trading only: sale proceeds after fees, minus what you paid, over the window. Bought units you sold to a vendor count with the gold they brought back. Deposits lost with returned or cancelled auctions count as a loss (auctions posted while Midas is loaded, from version 1.4.12 on)." })
+    { "Realized trading only: sale proceeds after fees, minus what you paid, over the window. Bought units you sold to a vendor count with the gold they brought back. Deposits lost with returned or cancelled auctions count as a loss (auctions posted while Midas is loaded, from version 1.4.12 on).",
+      "Goods you bought and have not sold yet pull it down until they sell.",
+      "The line under it is what you earned on the units you did sell: the Margin column of By Item over all items, last " .. win .. " days. Sales of farmed or looted goods have no purchase to compare and stay out of it. ~ = partly estimated." })
   st.sHold  = stat(124, 118, "HOLDINGS \194\183 " .. win .. "D",
     { "Value change of everything you still HOLD (items only, gold excluded): today's holdings value minus the daily snapshot ~" .. win .. " days back.",
       "NET P/L books every buy as a cost although the items are still there. Bought for 3k and the stock is worth 9k now? That +6k shows HERE.",
@@ -4696,6 +4698,9 @@ function M.BuildTrades(panel)
   -- own consumption, tucked under the BOUGHT stat
   st.sCons = T.Text(panel, T.SIZE.tiny, "muted", T.FONT_MED)
   st.sCons:SetPoint("TOPLEFT", 580, -64); st.sCons:SetWidth(160); st.sCons:SetJustifyH("LEFT"); T.Dense(st.sCons)
+  -- what the sold units earned, tucked under NET P/L
+  st.sSold = T.Text(panel, T.SIZE.tiny, "muted", T.FONT_MED)
+  st.sSold:SetPoint("TOPLEFT", 0, -64); st.sSold:SetWidth(360); st.sSold:SetJustifyH("LEFT"); T.Dense(st.sSold)
 
   local div = T.Divider(panel)
   div:SetPoint("TOPLEFT", 0, -74); div:SetPoint("TOPRIGHT", 0, -74)
@@ -5002,9 +5007,9 @@ function M.BuildTrades(panel)
     buildLog(); st.FillLog()
   end
 
-  local function buildItems()
-    local realm = M.RealmKey()
-    local stats = M.TradeStats(realm)
+  -- cost and realized margin per item, and the margins of all items in one sum
+  -- (nil = no sale with a known cost; second value: a part of it is an estimate)
+  function st.Margins(realm, stats)
     -- every By-Item column covers the same window as TradeStats: Avg Buy from
     -- the window's buys too (one log pass), not the whole retained log
     local cutoff = M.GetScanDay() - (M.C.SELL_WINDOW or 60)
@@ -5018,12 +5023,9 @@ function M.BuildTrades(panel)
       end
     end
     local costs = M.TradeCosts and M.TradeCosts(realm) or {}
-    local list = {}
+    local by, sum, guess = {}, nil, false
     for key, s in pairs(stats) do
-      -- keyed -> per-item odds refinement + the metrics memo (this loop covers every
-      -- traded item in one frame; without the memo it re-prices all of them each refresh)
       local sid = s.id and tostring(s.id)
-      local m = sid and M.Metrics(M.GetSeries(sid) or {}, sid) or nil
       local pb = s.id and paidBy[tonumber(s.id) or s.id]
       local ab = (pb and pb.units > 0) and (pb.paid / pb.units) or nil
       -- realized margin on the SOLD units only: proceeds after the cut minus what
@@ -5044,7 +5046,25 @@ function M.BuildTrades(panel)
       else
         margin = (cost and su > 0) and ((s.gross or 0) - (s.fees or 0) - cost * su) or nil
       end
-      list[#list + 1] = { key = key, s = s, m = m, ab = ab, made = made, margin = margin, about = about,
+      by[key] = { ab = ab, made = made, margin = margin, about = about }
+      if margin then sum = (sum or 0) + margin; guess = guess or (about and true) or false end
+    end
+    return by, sum, guess
+  end
+
+  local function buildItems()
+    local realm = M.RealmKey()
+    local stats = M.TradeStats(realm)
+    local margins = st.Margins(realm, stats)
+    local cutoff = M.GetScanDay() - (M.C.SELL_WINDOW or 60)   -- the unfolded transactions: same window
+    local list = {}
+    for key, s in pairs(stats) do
+      -- keyed -> per-item odds refinement + the metrics memo (this loop covers every
+      -- traded item in one frame; without the memo it re-prices all of them each refresh)
+      local sid = s.id and tostring(s.id)
+      local m = sid and M.Metrics(M.GetSeries(sid) or {}, sid) or nil
+      local c = margins[key]
+      list[#list + 1] = { key = key, s = s, m = m, ab = c.ab, made = c.made, margin = c.margin, about = c.about,
                           sell = M.Sellability(key) }
     end
     local q = st.search
@@ -5323,6 +5343,16 @@ function M.BuildTrades(panel)
     st.sTotal.lbl:SetText("TOTAL" .. span)
     st.sNet:SetText((sm.net >= 0 and "+" or "-") .. M.MoneyPlain(math.abs(sm.net)))
     colorize(st.sNet, sm.net >= 0 and C.green or C.red)
+    -- NET P/L can span fewer days (young net-worth history): then name the days
+    local _, earned, guess = st.Margins(M.RealmKey(), M.TradeStats(M.RealmKey()))
+    if earned then
+      local c, win60 = earned >= 0 and C.green or C.red, M.C.SELL_WINDOW or 60
+      st.sSold:SetText(string.format("\194\187 margin on sold |cff%02x%02x%02x%s%s%s|r%s", c[1] * 255, c[2] * 255, c[3] * 255,
+        guess and "~" or "", earned >= 0 and "+" or "-", M.MoneyPlain(math.abs(earned)),
+        (sm.days or win60) ~= win60 and (" \194\183 " .. win60 .. "D") or ""))
+    else
+      st.sSold:SetText("")
+    end
     if st.sCons then
       if cons and cons >= 10000 then
         st.sCons:SetText("\194\187 consumed " .. M.MoneyPlain(cons))
