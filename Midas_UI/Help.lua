@@ -398,8 +398,9 @@ local E = {
     body = "After a jump to another tab, the Back pill in the window header returns to exactly where you came from: the drill-down, the search, the item. Picking a tab yourself or closing the window ends the trail.",
     tags = { "back", "return", "previous", "go back", "navigation" } },
   { id = "tooltip", t = "items", sec = "Getting there", demo = "tip", title = "Item tooltips",
-    body = "In bags, bank, mail, chat links, at the AH and in the Midas window: the signal, Current and Fair with its odds, sell speed, AH supply, the sell odds at the current price and what you paid. In the Midas window the small price chart shows on the Start tab only.",
-    go = { { "Tooltip setting", openSetting("tooltipMode") } }, tags = { "tooltip", "hover", "mouseover", "item info" } },
+    body = "In bags, bank, mail, chat links, at the AH and in the Midas window: the signal, Current and Fair with its odds, sell speed, AH supply, the sell odds at the current price and what you paid: your average and the price of your last purchase. Settings > Tooltips > You paid shows leaves just one of them. In the Midas window the small price chart shows on the Start tab only.",
+    go = { { "Tooltip setting", openSetting("tooltipMode") }, { "You paid shows", openSetting("tipPaidKind") } },
+    tags = { "tooltip", "hover", "mouseover", "item info", "you paid", "last paid", "last bought", "last price" } },
 
   -- Scans & data --------------------------------------------------------------
   { id = "d_full", t = "data", sec = "Your scans", title = "Full scan",

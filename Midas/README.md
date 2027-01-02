@@ -334,8 +334,8 @@ lists every tile with its size and a switch and puts the page of a fresh install
 changes the page stays exactly as before; the **Classic** view has no tiles.
 
 Also: **item tooltips** show current price, the **Fair price** (with its sell odds), sell speed, a
-quick-sell price, your estimated **sell odds at the current price**, what **you paid on average** for the
-item (from your logged buys), plus current and average quantity in the AH and how much is listed within 10 % of the cheapest price – with a colored marker
+quick-sell price, your estimated **sell odds at the current price**, what **you paid** for the
+item, on average and last time (from your logged buys), plus current and average quantity in the AH and how much is listed within 10 % of the cheapest price – with a colored marker
 (green = below Fair, red = above, the same rule as every table). Pick the style in **Settings** (Full / a two-line Reduced /
 Custom with a switch per line / Off). The lines show in every tab of the Midas window too; the docked price chart shows there on the
 Start tab only.
@@ -572,6 +572,7 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   *Vendor price* (off by default) adds what a merchant pays for one unit, next to what the auction house leaves after its cut.
   *Stack price* (off by default) adds Current and Fair for the stack under the pointer, or for a full stack where the tooltip names no count; with *Vendor price* on, a second vendor line gives the merchant's price and the AH after its cut for that stack. It shows always, or with Shift, Ctrl or Alt chosen only while you hold that key; *Stack price: key hides* turns that around, so the stack lines go while you hold it. *Stack price counts* > All in bags adds up everything your bags hold of the item instead of the one stack. *TSM values* (off by default, offered with TradeSkillMaster installed) adds what TSM holds for the item - min buyout, market value, region market value, region sale rate and sold per day - marked TSM; Midas asks TSM for them while the tooltip shows and neither stores nor shares them, and an item Midas has no price for shows them under the Midas title.
   *Tooltip lines* > Custom shows only the market lines you switch on under *Market lines*: signal and price, sell speed, AH supply, sell odds, what you paid.
+  *You paid shows* (Both by default) picks the price in the line of what you paid: the average of all your buys, the price of the last one with its age, or both. Auctions, merchants and trades count, the neutral auction houses too; for gear with a random suffix Last looks for that variant first.
   *Mob value* (off by default) puts the value of a kill on the tooltip of a creature you can attack: from the moment you switch it on, Midas counts the
   loot of the corpses you loot and your own kills that left nothing, and values it at today's prices (auction house after the cut, or the merchant where he
   pays more). *With drops* lists the three drops that bring the most; *Kills count for* keeps the count per account, per realm and faction or per character.
