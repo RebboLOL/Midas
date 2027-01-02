@@ -572,7 +572,7 @@ local E = {
     body = "Units you bought and sold back to a vendor bring their gold back into your net profit; the item's tooltip in Trades names it as " .. LQ .. "Sold to vendor" .. RQ .. ". Loot you sell to a vendor is no trade, only the Ledger shows it. The game's button that sells all grey items at once is not counted in Trades.",
     tags = { "vendor", "merchant", "sold back", "loss", "refund", "grey items", "junk" } },
   { id = "q_known", t = "faq", sec = "Trades and crafting", title = "Top crafts lists recipes I do not know",
-    body = "Tick Known recipes in the Crafting tab, and pick your profession next to it. Midas learns what a character knows when you open its profession window, so open each one once. A wrong list goes with Settings > Features > Known recipes > Forget; then open the windows again. In the tree a red card marks a recipe none of your characters on this realm and faction knows.",
+    body = "Tick Known recipes in the Crafting tab, and pick your profession next to it. The tick counts for the Best crafts tile on Start too. Midas learns what a character knows when you open its profession window, so open each one once. A wrong list goes with Settings > Features > Known recipes > Forget; then open the windows again. In the tree a red card marks a recipe none of your characters on this realm and faction knows.",
     needs = "Crafting", go = { { "Open Crafting", openTab("Crafting") }, { "Forget recipes", openSetting("craftForget") } },
     tags = { "known recipes", "unknown recipe", "wrong recipes", "filter profession", "red card", "learned", "linked profession" } },
 

@@ -582,7 +582,7 @@ local OPTS = {
       if n == 0 then return "Nothing recorded yet." end
       return string.format("%d recipe%s of %d character%s on record.", n, n == 1 and "" or "s", k, k == 1 and "" or "s")
     end,
-    desc = "Forgets which recipes your characters know, on every realm. Midas learns them again when you open each character's own profession windows.",
+    desc = "Forgets which recipes your characters know, on every realm. Midas learns them again when you open each character's own profession windows. To hide recipes nobody knows, tick Known recipes in the Crafting tab.",
     tags = { "crafting", "recipes", "known recipes", "professions", "reset recipes", "forget", "clear", "relearn", "wrong recipes", "linked profession" } },
   { id = "ledger", g = "feat", sec = "Modules", title = "Ledger recording", kind = "switch", def = true, badge = "BETA",
     get = function() return cfg().ledgerOff ~= true end,
