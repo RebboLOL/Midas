@@ -958,7 +958,7 @@ function M.WorthAttribution(nw, refDayOverride)
     end
     local pR = pcache[id]
     if pR == nil then
-      local series = M.GetSeries and M.GetSeries(key)
+      local series = M.SeriesFrom and M.SeriesFrom(key, refDay - 14)
       pR = (series and M.FairAt and M.FairAt(series, key, refDay)) or false
       pcache[id] = pR
     end

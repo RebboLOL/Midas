@@ -596,7 +596,8 @@ end
 function M.FairSeries(series, key)
   local out = {}
   if not series then return out end
-  local m = M.Metrics(series, key)
+  -- the metrics go by the item's recent days, whatever span the chart asks for
+  local m = M.Metrics(key and M.GetSeries(key) or series, key)
   if not (m and m.rstar and m.fair and m.fair > 0) then return out end
   local days = {}
   for d, v in pairs(series) do if v.low then days[#days + 1] = d end end
@@ -619,7 +620,7 @@ end
 
 -- One point of FairSeries: Fair as it stood on a historic day. nil when not computable.
 function M.FairAt(series, key, day)
-  local m = series and day and M.Metrics(series, key)
+  local m = series and day and M.Metrics(key and M.GetSeries(key) or series, key)
   if not (m and m.rstar) then return nil end
   return fairOnDay(series, day, m.rstar)
 end

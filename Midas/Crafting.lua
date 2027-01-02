@@ -292,7 +292,10 @@ end
 local function unitOn(id)
   local v = M.VendorPrice and M.VendorPrice(id)
   if not (v and v > 0) then v = nil end
-  local s = M.GetSeries and M.GetSeries(tostring(id))
+  local s
+  -- a day of a long chart can lie in the packed part (Archive.lua)
+  if priceDay and M.SeriesFrom then s = M.SeriesFrom(tostring(id), priceDay - DAY_LOOKBACK)
+  else s = M.GetSeries and M.GetSeries(tostring(id)) end
   local p
   if priceTs then
     p = ahAt(id, s)

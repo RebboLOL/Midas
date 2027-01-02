@@ -25,6 +25,7 @@
 Core.lua
 Compat.lua
 Data.lua
+Archive.lua
 Variants.lua
 Import.lua
 Comm.lua

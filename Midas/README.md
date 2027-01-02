@@ -55,7 +55,9 @@ snapshot scan, commodities included):
   corner, **Settings > Auction house** unlocks the button for dragging or hides it.
 - You can also scan with `/midas scan`, the window's "Scan AH" button, or Shift + right-click on the minimap coin.
 - Automatic scanning on AH open is **off by default** – turn it on in **Settings > Auction house** or with `/midas auto`.
-- Every scan is stored permanently, so your history keeps growing.
+- Every scan is stored, so your history keeps growing. Older prices get thinner: one per day for three
+  months, one per week up to a year, one per four weeks after that, until **Keep history** ends them
+  (**Settings > Advanced > Archive**, where **Every day** switches the thinning off).
 - **Between two scans** the current price follows what the auction house shows you: every search in
   the AH window (and every price Auctionator records, if installed) updates the item's current price,
   tooltip and alerts right away. The history and the community sync stay scan-based, and the next full
@@ -63,7 +65,7 @@ snapshot scan, commodities included):
 - **Weapons and armor with a random suffix** ("of the Eagle") get a price per variant from every full
   scan. The game loads these items after the scan, so keep the auction house open until the chat says
   *Suffix prices stored*. Midas keeps the last price of each variant, and a daily history for those on
-  your watchlist or with a price alert (history imported from Auctionator stays). The price of the item
+  your watchlist or with a price alert (history imported from Auctionator stays for 30 days). The price of the item
   without a suffix is the cheapest auction of any variant and reads *(any suffix)*. A price scan has no
   suffixes: the variants keep their last price until the next full scan.
 - **Already scanning with Auctionator or aux?** Midas imports their price history
@@ -155,10 +157,10 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
 - `/midas realmmerge <old name>` – move another stored market's price archive, trades, net worth
   and alerts under the current one (after a realm rename)
 - `/midas vendor` – how many vendor-sold items Midas knows (excluded from picks)
-- `/midas prune` – clean up the price archive now: removes the daily values older than **Keep history**
+- `/midas prune` – clean up the price archive now: removes the prices older than **Keep history**
   and the prices you did not scan older than **Keep prices you did not scan** (Settings > Advanced >
-  Archive). The same clean-up runs by itself at every login once one of the two keeps less than
-  its default.
+  Archive), and thins out the older ones. The same clean-up runs by itself once a week after the login,
+  and at every login once one of the two keeps less than its default.
 - `/midas modules` – the modules Midas has loaded (built in and from other addons) with their errors;
   `modules reset <id>` starts a stopped module again
 - `/midas discord` – invite link to the Midas Discord (help, bugs, ideas) in a copy box

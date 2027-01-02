@@ -1,6 +1,12 @@
 # Midas – Changelog
 
 ## 1.4.15 – 2026-12-30
+- **Your price history stays small, however long you play.**
+  - **Fixed: all data gone after a reload.** With very many prices the saved file grew past a limit of the game, which then loaded none of it. Midas now packs the prices when you log out, to about a third of the size.
+  - **Older prices are thinned out.** After three months Midas keeps one price per week, after a year one per four weeks. Long charts keep their shape. Every day in Settings > Advanced > Archive switches it off.
+  - **Imported prices of gear variants go after 30 days.** These are the "of the Eagle" kind from Auctionator, often more than all other prices together. Variants on your watchlist or with a price alert keep theirs, and Settings > Advanced > Archive keeps them all.
+  - **A week's notice.** The first clean-up runs a week after the update, and the chat says so beforehand. What it removes does not come back.
+  - **Quicker login.** Only the auction house of your character is loaded; the others follow when you look at them.
 - **Clearer wording.** The Market map, the charts and the help now say "more expensive" for every price that is higher.
 - **Fixed: bars across the whole screen at the auction house.** With TradeSkillMaster's tab open first, the buttons on the docked offer book and price chart grew far too wide and raised a TexCoord error.
 

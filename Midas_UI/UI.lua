@@ -4330,7 +4330,7 @@ local function fairOnDay(id, day)
   local ck = key .. ":" .. tostring(day)
   local v = fodCache.v[ck]
   if v == nil then
-    local s = M.GetSeries(key)
+    local s = M.SeriesFrom(key, day and day - 14)
     v = (s and day and M.FairAt and M.FairAt(s, key, day)) or false
     if not v then
       local m = s and M.Metrics(s, key)

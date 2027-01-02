@@ -995,6 +995,19 @@ local function hourLabels(canvas, X, bottom, w0, span)
   end
 end
 
+-- Days missing between two points? A value of a week or of four (w, Archive.lua) stands
+-- in the middle of its period: up to that distance nothing is missing.
+local function dayGap(a, b)
+  return b.day - a.day > math.max(1, a.w or 1, b.w or 1)
+end
+
+-- how the read-out names a point: its day, or the days its value covers
+local function spanLabel(p, label)
+  if not p.w then return label(p.day) end
+  local from = p.day - (p.w == 28 and 14 or 3)
+  return M.DayLabel(from) .. " - " .. M.DayLabel(from + p.w - 1)
+end
+
 local function applyRange(arr, days)
   local n = #arr
   if not days or n == 0 then return arr end
@@ -1104,7 +1117,8 @@ function M.ChartLows(series)
   for day, v in pairs(series) do
     if v.low then
       byDay[day] = v.low
-      rows[#rows + 1] = { t = day, v = v.low, cur = v.cur }
+      -- a value of a week or more is a median already (Archive.lua)
+      if not v.w then rows[#rows + 1] = { t = day, v = v.low, cur = v.cur } end
     end
   end
   table.sort(rows, function(a, b) return a.t < b.t end)
@@ -1338,16 +1352,6 @@ function M.RenderAllTime(canvas, key)
   PlaceSpreadToggle(canvas)
   local series = M.GetSeries(key)
   if not series then return end
-  local arr = {}
-  -- the lows without short dips (M.ChartLows); the spike repair works on the
-  -- stored prices and shows them as they are
-  local lows, dipOf
-  if not canvas._cutDays then lows, dipOf = M.ChartLows(series) end
-  for day, v in pairs(series) do
-    arr[#arr + 1] = { day = day, low = lows and lows[day] or v.low, cur = v.cur, qty = v.qty or 0,
-                      dip = dipOf and dipOf[day] }
-  end
-  table.sort(arr, function(a, b) return a.day < b.day end)
   -- big charts follow the global timeframe, preview cards their own setting;
   -- a canvas can pin its own range ("7"/"30"/"90"/"all" - the tooltip chart)
   local rangeDays
@@ -1360,6 +1364,18 @@ function M.RenderAllTime(canvas, key)
   -- the chart dock at the AH, UI.lua) draws like the big chart on that range
   elseif canvas._ownRange then rangeDays = tonumber(canvas._ownRange)
   else rangeDays = M.ChartRangeDays() end
+  -- past three months a value stands for a week, later for four (Archive.lua, row.w)
+  if not rangeDays or rangeDays >= 90 then series = M.GetHistory(key) end
+  local arr = {}
+  -- the lows without short dips (M.ChartLows); the spike repair works on the
+  -- stored prices and shows them as they are
+  local lows, dipOf
+  if not canvas._cutDays then lows, dipOf = M.ChartLows(series) end
+  for day, v in pairs(series) do
+    arr[#arr + 1] = { day = day, low = lows and lows[day] or v.low, cur = v.cur, qty = v.qty or 0,
+                      dip = dipOf and dipOf[day], w = v.w }
+  end
+  table.sort(arr, function(a, b) return a.day < b.day end)
   -- 1D keeps the last two scan days as backbone: the 24 h window reaches back
   -- into yesterday (big chart only; previews have no 1D)
   local is1D = not canvas._compact and not canvas._rangeOverride and rangeDays == 1
@@ -1854,12 +1870,12 @@ function M.RenderAllTime(canvas, key)
     local priceY = Y(price / 10000)
     local when = lp and intraWhen(lp) or ""
     local reads = { { kind = "price", y = priceY,
-      l1 = M.DayLabelW(d) .. when .. "  \194\183  " .. M.MoneyPlain(price),
-      l2 = lp and lp.srv and SRV_NOTE or nil } }
+      l1 = spanLabel(arr[i], M.DayLabelW) .. when .. "  \194\183  " .. M.MoneyPlain(price),
+      l2 = arr[i].w and (arr[i].w == 7 and "the week's middle price" or "middle price of four weeks") or lp and lp.srv and SRV_NOTE or nil } }
     local q = spread and spread[i]
     if q then
       -- plain: a price that is not the foot of the bar (a dip left out, a newer one)
-      reads[1].head, reads[1].val, reads[1].plain = M.DayLabelW(d) .. when, M.MoneyPlain(price), arr[i].dip and true or price > q[1]
+      reads[1].head, reads[1].val, reads[1].plain = spanLabel(arr[i], M.DayLabelW) .. when, M.MoneyPlain(price), arr[i].dip and true or price > q[1]
     end
     -- a short dip the line leaves out keeps its number in the read-out
     if arr[i].dip and i < n and not reads[1].l2 then
@@ -1890,7 +1906,7 @@ function M.RenderAllTime(canvas, key)
   -- One smooth line through all points; segments that bridge missing days are
   -- dashed ALONG the same curve, so solid<->dashed transitions stay seamless.
   local lr, lg, lb = TC("teal")
-  for i = 1, n do pts[i].dash = (i > 1) and ((arr[i].day - arr[i - 1].day) > 1) or false end
+  for i = 1, n do pts[i].dash = (i > 1) and dayGap(arr[i - 1], arr[i]) or false end
   local trace = GlowWanted() and NewTrace() or nil   -- the drawn price curve, for the glow under it
   -- lineX0: where the price line starts - the Fair and Floor MA lines enter
   -- there (maEdgeY): on day ranges and 1W the plot's left edge, on 1D the
@@ -2688,7 +2704,7 @@ end
 -- dashed across every scan gap (no market data there).
 function M.RenderHoldingChart(canvas, key, qty)
   ResetPools(canvas)
-  local series = key and M.GetSeries(key)
+  local series = key and M.GetHistory(key)
   -- qty 0 is fine when snapshots know the item (a sold-out mover): the
   -- backwards reconstruction re-anchors on iq and shows the former holding
   local hasIq = false
@@ -2705,7 +2721,7 @@ function M.RenderHoldingChart(canvas, key, qty)
   local arr = {}
   local lows, dipOf = M.ChartLows(series)   -- short dips left out, like the market chart
   for day, v in pairs(series) do
-    if v.low then arr[#arr + 1] = { day = day, low = lows[day], dip = dipOf[day] } end
+    if v.low then arr[#arr + 1] = { day = day, low = lows[day], dip = dipOf[day], w = v.w } end
   end
   table.sort(arr, function(x, y) return x.day < y.day end)
   -- daily chart: 1D shows yesterday -> today
@@ -2748,7 +2764,7 @@ function M.RenderHoldingChart(canvas, key, qty)
   local unitOf = {}
   do
     local unitNow = M.ItemValue and M.ItemValue(key)
-    local mNow = M.Metrics(series, key)
+    local mNow = M.Metrics(M.GetSeries(key) or series, key)
     if not unitNow or (mNow and mNow.fair and math.abs(unitNow - mNow.fair) < 0.5) then
       for _, e in ipairs(fairSeries) do unitOf[e.day] = e.fair end
     elseif unitNow > 0 then
@@ -2891,12 +2907,12 @@ function M.RenderHoldingChart(canvas, key, qty)
     local xx = X(p2.day)
     local vy = YV(p2.v / 10000)
     local py = YP(p2.low / 10000)
-    local gap = (i > 1) and ((p2.day - arr[i - 1].day) > 1) or false
+    local gap = (i > 1) and dayGap(arr[i - 1], p2) or false
     ppts[#ppts + 1] = { x = xx, y = py, dash = gap }
     -- value line: solid across gaps when the quantity did not change there
     vpts[#vpts + 1] = { x = xx, y = vy, dash = gap and p2.qChangedInGap or false }
     local reads = {
-      { kind = "price", y = vy, l1 = M.DayLabel(p2.day) .. "  \194\183  " .. M.MoneyPlain(p2.v),
+      { kind = "price", y = vy, l1 = spanLabel(p2, M.DayLabel) .. "  \194\183  " .. M.MoneyPlain(p2.v),
         l2 = "x" .. (p2.q or 0) .. "  @  " .. M.MoneyPlain(p2.unit) },
       { kind = "hprice", y = py, l1 = "Price  " .. M.MoneyPlain(p2.low),
         l2 = p2.dip and ("short dip to " .. M.MoneyPlain(p2.dip) .. "  \194\183  not drawn") or nil },
