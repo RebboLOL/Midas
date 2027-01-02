@@ -733,7 +733,7 @@ local OPTS = {
       local d = tonumber(k)
       cfg().keepDays = (d and d ~= 730) and d or nil
     end,
-    desc = "How long Midas keeps the daily prices of an item, your own scans included. Older ones are removed at the next login or with Clean up below. A shorter history saves memory and makes the login faster.",
+    desc = "How long Midas keeps the prices of an item, your own scans included. Older ones are removed at the next login or with Clean up below. A shorter history saves memory and makes the login faster.",
     tags = { "keep history", "history length", "how long", "retention", "memory", "crash", "stutter", "lag", "database size",
       "file size", "savedvariables", "slow login", "delete old data", "storage", "companion" } },
   { id = "keepImported", g = "adv", sec = "Archive", title = "Keep prices you did not scan", kind = "seg", def = "all", badge = "NEW",
@@ -748,6 +748,21 @@ local OPTS = {
     desc = "Daily prices no scan of yours brought in: the server prices of the companion app, Auctionator, aux and other imports, and rows the guild sync sends without a scan. Older ones are removed at the next login or with Clean up below, and the imports leave them out.",
     tags = { "server prices", "companion", "imported prices", "auctionator", "aux", "import", "memory", "crash", "stutter",
       "lag", "database size", "file size", "savedvariables", "midasmarket", "retention" } },
+  -- Archive.lua: the two steps that make the history thinner with its age
+  { id = "thinOld", g = "adv", sec = "Archive", title = "Older prices", kind = "seg", def = "week", badge = "NEW",
+    opts = { { key = "week", label = "One per week" }, { key = "day", label = "Every day" } },
+    get = function() return cfg().thinOld == false and "day" or "week" end,
+    set = function(k) if k == "day" then cfg().thinOld = false else cfg().thinOld = nil end end,
+    desc = "After about four months Midas keeps one price per week, the middle one of its days, and after a year one per four weeks. A long chart keeps its shape and the saved file stays small. Every day keeps them all; what is thinned out already does not come back.",
+    tags = { "thin out", "weekly", "per week", "per month", "compress", "compression", "old prices", "history", "resolution", "memory",
+      "file size", "savedvariables", "slow login", "storage", "database size", "retention" } },
+  { id = "keepVariants", g = "adv", sec = "Archive", title = "Imported prices of gear variants", kind = "seg", def = "30", badge = "NEW",
+    opts = { { key = "30", label = "30 days" }, { key = "all", label = "As long as the rest" } },
+    get = function() return cfg().keepVariants == "all" and "all" or "30" end,
+    set = function(k) if k == "all" then cfg().keepVariants = "all" else cfg().keepVariants = nil end end,
+    desc = "Auctionator keeps a price history for every suffix of a piece of gear (of the Eagle, of the Bear ...), often more rows than all other items together. Midas keeps those you did not scan yourself for 30 days. Variants on your watchlist or with a price alert keep their whole history.",
+    tags = { "suffix", "variant", "of the eagle", "of the bear", "gear", "auctionator", "import", "memory", "file size",
+      "savedvariables", "database size", "retention", "slow login" } },
   { id = "prune", g = "adv", sec = "Archive", title = "Archive cleanup", kind = "button", btn = "Clean up", confirm = true,
     act = function() if M.Prune then M.Prune() end end,
     status = function()
@@ -756,11 +771,11 @@ local OPTS = {
       local c = M.lastPrune
       if type(c) ~= "table" or type(c.rows) ~= "number" then return nil end
       local num = M.CountText or tostring
-      local t = WHT .. num(c.rows) .. "|r daily values"
+      local t = WHT .. num(c.rows) .. "|r prices"
       if type(c.noScan) == "number" then t = t .. ", " .. WHT .. num(c.noScan) .. "|r not your own scans" end
       return t
     end,
-    desc = "Removes the daily prices older than Keep history, and the prices you did not scan older than their own limit. Runs by itself at every login once one of the two limits above is shorter than its default; Clean up runs it now. Saves memory and login time; it cannot be undone.",
+    desc = "Removes the prices older than Keep history and the ones you did not scan older than their own limit, and thins out the older ones. Runs by itself once a week after the login, and at every login once one of the first two limits above is shorter than its default; Clean up runs it now. Saves memory and login time; it cannot be undone.",
     tags = { "delete old data", "storage", "memory", "savedvariables", "file size", "slow login", "prune", "clean up",
       "crash", "stutter", "lag", "database size", "companion", "server prices" }, cmd = "/midas prune" },
   -- its own row with a chart (buildSpike); title, desc and tags for the search

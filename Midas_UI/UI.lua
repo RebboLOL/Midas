@@ -381,7 +381,7 @@ function M.EnsureUI()
   scanBtn:SetScript("OnClick", function() M.Scan(true); M.RefreshUI() end)
   if T.HelpTip then
     T.HelpTip(scanBtn, "Scan AH", {
-      "Runs a full auction-house scan and stores today's lowest buyout and quantity per item in your permanent archive.",
+      "Runs a full auction-house scan and stores today's lowest buyout and quantity per item in your price history.",
       "Works only while the auction house is open; full (GetAll) scans are rate-limited by the server to roughly one per 15 minutes." })
   end
   -- left of Scan AH (WoW Forever): "Quick Scan" prices just the items the open
@@ -4330,7 +4330,7 @@ local function fairOnDay(id, day)
   local ck = key .. ":" .. tostring(day)
   local v = fodCache.v[ck]
   if v == nil then
-    local s = M.GetSeries(key)
+    local s = M.SeriesFrom(key, day and day - 14)
     v = (s and day and M.FairAt and M.FairAt(s, key, day)) or false
     if not v then
       local m = s and M.Metrics(s, key)
@@ -10049,6 +10049,17 @@ M.On("LOGIN", function(fresh)
       end
     end)
   end
+end)
+
+-- The client could not read Midas.lua (Data.lua M.SavedDataLost): the one moment
+-- in which the file can still be rescued, so it takes a button to close.
+StaticPopupDialogs["MIDAS_DATA_LOST"] = {
+  text = "Your saved Midas data could not be loaded.\n\nUnless you deleted the file yourself, it is still on your disk, but the next /reload or logout replaces it. Before that, copy this file to another folder:\n\nWTF\\Account\\<account>\\SavedVariables\\Midas.lua",
+  button1 = OKAY or "Okay",
+  timeout = 0, whileDead = 1, hideOnEscape = false, preferredIndex = 3,
+}
+M.On("DATA_LOST", function()
+  C_Timer.After(2, function() if StaticPopup_Show then StaticPopup_Show("MIDAS_DATA_LOST") end end)
 end)
 
 -- ===== Bus subscribers =======================================================

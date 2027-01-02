@@ -1,7 +1,7 @@
 # Midas – AH Market Analysis (WoW Classic Era & WoW Forever addon)
 
 In-game market tool: a Start dashboard, a personal watchlist, net-worth tracking and full-history price charts –
-from its **own full auction-house scan** and a **permanent price history**
+from its **own full auction-house scan** and a **price history of up to two years**
 (no 21-day limit, **no Auctionator required**).
 
 ## Community
@@ -55,7 +55,9 @@ snapshot scan, commodities included):
   corner, **Settings > Auction house** unlocks the button for dragging or hides it.
 - You can also scan with `/midas scan`, the window's "Scan AH" button, or Shift + right-click on the minimap coin.
 - Automatic scanning on AH open is **off by default** – turn it on in **Settings > Auction house** or with `/midas auto`.
-- Every scan is stored permanently, so your history keeps growing.
+- Every scan is stored, so your history keeps growing. Older prices get thinner: one per day for about
+  four months, one per week up to a year, one per four weeks after that, until **Keep history** ends them
+  (**Settings > Advanced > Archive**, where **Every day** switches the thinning off).
 - **Between two scans** the current price follows what the auction house shows you: every search in
   the AH window (and every price Auctionator records, if installed) updates the item's current price,
   tooltip and alerts right away. The history and the community sync stay scan-based, and the next full
@@ -63,7 +65,7 @@ snapshot scan, commodities included):
 - **Weapons and armor with a random suffix** ("of the Eagle") get a price per variant from every full
   scan. The game loads these items after the scan, so keep the auction house open until the chat says
   *Suffix prices stored*. Midas keeps the last price of each variant, and a daily history for those on
-  your watchlist or with a price alert (history imported from Auctionator stays). The price of the item
+  your watchlist or with a price alert (for the other variants, days imported from Auctionator go after 30 days). The price of the item
   without a suffix is the cheapest auction of any variant and reads *(any suffix)*. A price scan has no
   suffixes: the variants keep their last price until the next full scan.
 - **Already scanning with Auctionator or aux?** Midas imports their price history
@@ -155,10 +157,10 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
 - `/midas realmmerge <old name>` – move another stored market's price archive, trades, net worth
   and alerts under the current one (after a realm rename)
 - `/midas vendor` – how many vendor-sold items Midas knows (excluded from picks)
-- `/midas prune` – clean up the price archive now: removes the daily values older than **Keep history**
+- `/midas prune` – clean up the price archive now: removes the prices older than **Keep history**
   and the prices you did not scan older than **Keep prices you did not scan** (Settings > Advanced >
-  Archive). The same clean-up runs by itself at every login once one of the two keeps less than
-  its default.
+  Archive), and thins out the older ones. The same clean-up runs by itself once a week after the login,
+  and at every login once one of the two keeps less than its default.
 - `/midas modules` – the modules Midas has loaded (built in and from other addons) with their errors;
   `modules reset <id>` starts a stopped module again
 - `/midas discord` – invite link to the Midas Discord (help, bugs, ideas) in a copy box
@@ -787,7 +789,8 @@ a full **item link**, or a raw archive key (`gr:...` for suffixed gear).
 - `MidasAPI.GetMarketInfo(item)` – one table with fair/current/quick, odds, opportunity score,
   median/min/max, 7-day floor, liquidity class, avg daily quantity and data depth.
 - `MidasAPI.GetHistory(item, days)` – the daily price series `{day, time, low, qty, last}`, oldest first (`last` = the
-  price of the day's last scan where it differs from `low`, since Midas 1.4.14).
+  price of the day's last scan where it differs from `low`, since Midas 1.4.14; `span` = 7 or 28 where one
+  entry covers a week or four, since 1.4.15: the median `low` and average `qty` under the middle day).
 - `MidasAPI.GetIntraday(item, hours)` – your own scans of the item `{time, day, low, qty}`, oldest
   first (a short tail of the last days); `GetServerIntraday(item, hours)` – the same from
   midasmarket.app (median of all scanners per time bucket, with `from`/`to`). Plain item ids only.
@@ -913,14 +916,18 @@ field it refers to, and never prints to chat. Every field with its limits is lis
   stored under, else the realm of its ruleset you played on last); a new account starts as
   "Forever <region> <ruleset>".
   What 1.3.2 stored under an empty realm moves back at login. `/midas market` shows the realm used.
-- **Archive size.** Every daily price of every item is a value of its own in the SavedVariables, and
+- **Archive size.** Every daily price of every item takes room in the SavedVariables, and
   the server prices of the companion app, Auctionator and aux fill up to 90 days per item - a busy
   market can reach more than a million of them, which costs memory and can make the game stutter.
   Settings > Advanced > Archive sets how long Midas keeps them: **Keep history** (2 years, 1 year,
   6 months, 3 months or 2 months) and **Keep prices you did not scan** (as long as your own, 90, 30
-  or 14 days). By default Midas keeps everything as before; once you pick a shorter time, the
-  clean-up runs at every login without a chat line, and **Clean up** (or `/midas prune`) runs it
-  now. What was removed cannot be brought back, and the imports leave those days out. With a large
+  or 14 days). Once you pick a shorter time, the clean-up runs at every login without a chat line,
+  and **Clean up** (or `/midas prune`) runs it now. Since 1.4.15 the history also gets thinner with its
+  age: one price per day for about four months, one per week up to a year (the middle one of its days),
+  one per four weeks after that; **Older prices > Every day** keeps them all. Imported days of gear
+  variants go after 30 days unless the variant is on your watchlist or has a price alert
+  (**Imported prices of gear variants**). The first such clean-up runs a week after the update, or at
+  once with **Clean up**. What was removed cannot be brought back, and the imports leave those days out. With a large
   archive Midas does less work in play: after a quick scan, new mail, a price update or a sync
   message it works out only the items that changed.
 - Accuracy grows with regular scanning incl. weekends.

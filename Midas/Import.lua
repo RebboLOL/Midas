@@ -95,9 +95,9 @@ M.RegisterImportSource({
     -- that look like the documented shape
     if type(v) ~= "table" or (type(v.h) ~= "table" and type(v.l) ~= "table") then return nil end
     local today = M.GetScanDay()
-    -- only days the archive keeps without an own scan (Core.lua M.KeepImportedDays):
+    -- only days the archive keeps without an own scan (Archive.lua M.ImportCut):
     -- what the clean-up removed does not come back
-    local minDay = today - (M.KeepImportedDays and M.KeepImportedDays() or M.C.PRUNE_DAYS or 730)
+    local minDay = M.ImportCut(key)
     local out, any = {}, false
     local function take(dayStr)
       local d = tonumber(dayStr)
@@ -172,7 +172,7 @@ M.RegisterImportSource({
     local npRaw, dmbRaw, points = rec:match("^([^#]*)#([^#]*)#(.*)$")
     if not npRaw then return nil end
     local today = M.GetScanDay()
-    local minDay = today - (M.KeepImportedDays and M.KeepImportedDays() or M.C.PRUNE_DAYS or 730)
+    local minDay = M.ImportCut(id)
     local D0 = M.C.SCAN_DAY_0
     local out, any = {}, false
     local function put(d, low)
@@ -237,9 +237,8 @@ local function runImport(src, handle, fp, force)
   local items, rows = 0, 0
   local dirty, newest = {}, -1   -- keys this import changed, newest day it added
   -- imported rows carry no scan time: only the days the archive keeps of such
-  -- rows (Core.lua M.KeepImportedDays) - for every source, also one an addon
+  -- rows (Archive.lua M.ImportCut) - for every source, also one an addon
   -- registered through MidasAPI
-  local minDay = M.GetScanDay() - (M.KeepImportedDays and M.KeepImportedDays() or M.C.PRUNE_DAYS or 730)
   -- the price seen last (suffix gear), written after the walk: two suffix
   -- numbers can carry the same text and share a row - the cheaper one counts
   local last, counted = {}, {}   -- counted: rows of these items the walk has counted already
@@ -255,6 +254,7 @@ local function runImport(src, handle, fp, force)
       local it = store[itemKey]
       if not it then it = {}; store[itemKey] = it end
       local touched = false
+      local minDay = M.ImportCut(itemKey)
       for day, lq in pairs(days) do
         local rec = it[day]
         local old = type(day) == "number" and day <= minDay
@@ -415,6 +415,7 @@ local function runNext(q, i, force, tries)
   -- the default the fingerprint stays as before, so nothing is read again.
   local kimp = M.KeepImportedDays and M.KeepImportedDays()
   if kimp and kimp < (M.C.PRUNE_DAYS or 730) then fp = tostring(fp) .. ":k" .. kimp end
+  if M.KeepVariantDays() > 30 then fp = tostring(fp) .. ":v" .. M.KeepVariantDays() end
   local per = M.db.config.impSrc and M.db.config.impSrc[src.name]
   local last = per and per[M.RealmKey()]
   if not force and last and last.fp == fp then nextSource(); return end

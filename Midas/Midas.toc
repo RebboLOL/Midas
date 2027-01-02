@@ -4,6 +4,7 @@
 ## Author: Rebo
 ## Version: 1.4.15
 ## SavedVariables: MidasDB, MidasUplinkDB
+## SavedVariablesPerCharacter: MidasGuardDB
 ## AddonCompartmentFunc: Midas_OnCompartmentClick
 ## X-Category: Auction/Economy
 ## Category-enUS: Auctions
@@ -24,6 +25,7 @@
 Core.lua
 Compat.lua
 Data.lua
+Archive.lua
 Variants.lua
 Import.lua
 Comm.lua

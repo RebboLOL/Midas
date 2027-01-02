@@ -4,6 +4,7 @@ local ADDON, M = ...
 -- Realm store inside MidasDB (create if needed)
 local function Store(realm)
   realm = realm or M.RealmKey()
+  if M.db.packed then M.NeedMarket(realm) end
   M.db.realms[realm] = M.db.realms[realm] or {}
   return M.db.realms[realm]
 end
@@ -648,7 +649,9 @@ function M.UndoCut(key, i)
     for day, r in pairs(c.rows) do
       if type(day) == "number" and type(r) == "table" and type(r.low) == "number" then
         local rec = it[day]
-        if not rec then
+        if not rec and M.ColdCovers and M.ColdCovers(key, day, rk) then
+          -- months ago: the value of its week was made without it (Archive.lua)
+        elseif not rec then
           it[day] = { low = r.low, qty = r.qty or 0, cur = r.cur, ts = r.ts, quick = r.quick }
           -- a full-scan day back: raise the newest one instead of the walk
           local ldc = M._lastDayCache
@@ -775,6 +778,431 @@ do
   local lf = CreateFrame("Frame")
   if M.SafeRegister then M.SafeRegister(lf, "PLAYER_LOGOUT") else lf:RegisterEvent("PLAYER_LOGOUT") end
   lf:SetScript("OnEvent", function() M.CompactBook() end)
+end
+
+-- ===== Packed archive (1.4.15) ===============================================
+-- The client reads the SavedVariables file as ONE Lua chunk, and a chunk holds at
+-- most 262,142 different numbers and strings. Past that the whole file fails to
+-- load ("constant table overflow"): the prices, and with them trades, net worth
+-- and watchlist. Two busy markets with a few weeks of history get there.
+-- So at the logout the three big stores - daily rows (MidasDB.realms), intraday
+-- tails (MidasDB.intra2) and offer books (MidasDB.book) - go into the file as a
+-- few hundred long strings in MidasDB.packed, and come back as the plain tables at
+-- the login. While the game runs nothing else sees a difference. Only a file that
+-- gets near the limit is packed (PACK_AT), and it stays packed from then on.
+--   MidasDB.packed = { v = 1, realms = { [realmKey] = { blob, ... } },
+--     intra2 = { [realmKey] = { blob, ... } }, book = { [realmKey] = { ts = , blob, ... } } }
+--   blob = "<entries>;<ts>,<ts>,...#" then "<item key>=<content>#" per item
+--   content of a daily store = "<day>,<low>,<qty>[,<n>[,<cur>]][flags];" per row
+--   n = the row's ts as its place in the list at the top of the blob, 0 = no ts
+--   flags: c = cur is the low, q = quick, v = v is 1
+-- A row with anything else in it stays a plain table in its old place. A blob that
+-- does not read back in full is left where it is and written again as it was.
+-- An older Midas does not know MidasDB.packed: it starts with empty prices and keeps
+-- the field, and what it scans meanwhile is merged at the next login with this one.
+local PACK_V, PACK_AT, PACK_BLOB = 1, 150000, 50000
+local FILE_MAX = 230000              -- above this, packed, the oldest waiting uploads go
+local WHOLE_MAX = 2 ^ 53
+
+local function whole(n)
+  return type(n) == "number" and n >= 0 and n < WHOLE_MAX and n % 1 == 0
+end
+
+-- more than `limit` different numbers and strings in what the file will hold?
+function M.ArchiveCrowded(limit, db)
+  local seen, n = {}, 0
+  local function walk(t)
+    for k, v in pairs(t) do
+      if not seen[k] then seen[k] = true; n = n + 1 end
+      local ty = type(v)
+      if ty == "table" then
+        if walk(v) then return true end
+      elseif (ty == "number" or ty == "string") and v == v and not seen[v] then
+        seen[v] = true; n = n + 1
+      end
+      if n > limit then return true end
+    end
+    return false
+  end
+  local over = walk(db or M.db or {}) or (type(MidasUplinkDB) == "table" and walk(MidasUplinkDB)) or false
+  return over, n
+end
+
+-- collects the items of one store into blobs
+local function blobWriter()
+  local w = { list = {} }
+  local buf, n, size, count, tix, tl = {}, 0, 0, 0, {}, {}
+  local fmt = string.format
+  local function flush()
+    if count > 0 then
+      w.list[#w.list + 1] = count .. ";" .. table.concat(tl, ",") .. "#" .. table.concat(buf, "", 1, n)
+    end
+    n, size, count, tix, tl = 0, 0, 0, {}, {}
+  end
+  w.flush = flush
+  -- one value that is a string already; false = it cannot be packed
+  function w.text(key, s)
+    if key == "" or type(s) ~= "string" or s:find("[=#]") then return false end
+    n = n + 1; buf[n] = key .. "=" .. s .. "#"
+    size, count = size + #buf[n], count + 1
+    if size >= PACK_BLOB then flush() end
+    return true
+  end
+  -- one item's daily rows; returns what has to stay plain (nil = nothing)
+  function w.rows(key, it)
+    if type(key) ~= "string" or key == "" or key:find("[=#]") or type(it) ~= "table" then return it end
+    local from, sz, rows, odd = n, #key + 2, 0, nil
+    n = n + 1; buf[n] = key .. "="
+    for day, r in pairs(it) do
+      local low, qty, cur, ts, fl, ok = nil, nil, nil, nil, "", type(r) == "table" and whole(day)
+      if ok then
+        for k, v in pairs(r) do
+          if k == "low" then low = v
+          elseif k == "qty" then qty = v
+          elseif k == "cur" then cur = v
+          elseif k == "ts" then ts = v
+          elseif k == "quick" and v == true then fl = fl .. "q"
+          elseif k == "v" and v == 1 then fl = fl .. "v"
+          else ok = false; break end
+        end
+        -- the usual row without six calls: a million rows wait for this at the logout
+        ok = ok and type(low) == "number" and type(qty) == "number" and low % 1 == 0 and qty % 1 == 0
+          and low >= 0 and qty >= 0 and low < WHOLE_MAX and qty < WHOLE_MAX
+          and (ts == nil or tix[ts] or whole(ts)) and (cur == nil or cur == low or whole(cur))
+      end
+      local s
+      if not ok then
+        odd = odd or {}
+        odd[day] = r
+      elseif ts or cur then                  -- an import can know a price without its time
+        local i = ts and tix[ts] or 0
+        if ts and i == 0 then i = #tl + 1; tl[i] = fmt("%.0f", ts); tix[ts] = i end
+        if cur == low then s = fmt("%.0f,%.0f,%.0f,%dc%s;", day, low, qty, i, fl)
+        elseif cur then s = fmt("%.0f,%.0f,%.0f,%d,%.0f%s;", day, low, qty, i, cur, fl)
+        else s = fmt("%.0f,%.0f,%.0f,%d%s;", day, low, qty, i, fl) end
+      else
+        s = fmt("%.0f,%.0f,%.0f%s;", day, low, qty, fl)
+      end
+      if s then
+        n = n + 1; buf[n] = s
+        sz, rows = sz + #s, rows + 1
+      end
+    end
+    if odd and rows == 0 then n = from; return odd end
+    n = n + 1; buf[n] = "#"
+    size, count = size + sz, count + rows
+    if rows == 0 then count = count + 1 end       -- an item without a day counts as one entry
+    if size >= PACK_BLOB then flush() end
+    return odd
+  end
+  return w
+end
+
+-- the content of one item of a daily store -> { [day] = row }, number of rows
+local function readRows(content, tl)
+  local it, rows = {}, 0
+  for day, low, qty, i, cur, fl in content:gmatch("(%d+),(%d+),(%d+),?(%d*),?(%d*)(%a*);") do
+    local r = { low = tonumber(low), qty = tonumber(qty) }
+    if i ~= "" then
+      if i ~= "0" then r.ts = assert(tl[tonumber(i)], "no time") end
+      if cur ~= "" then r.cur = tonumber(cur) end
+    end
+    if fl ~= "" then
+      if fl:find("c", 1, true) then r.cur = r.low end
+      if fl:find("q", 1, true) then r.quick = true end
+      if fl:find("v", 1, true) then r.v = 1 end
+    end
+    it[tonumber(day)] = r
+    rows = rows + 1
+  end
+  return it, rows
+end
+
+-- one blob -> { key, content, key, content, ... }; an error when it is not complete
+local function readBlob(b, daily)
+  local count, head, body = b:match("^(%d+);([%d,]*)#(.*)$")
+  assert(count, "no head")
+  local tl, out, n, got = {}, {}, 0, 0
+  for t in head:gmatch("%d+") do tl[#tl + 1] = tonumber(t) end
+  for key, content in body:gmatch("([^=#]+)=([^#]*)#") do
+    if daily then
+      local it, rows = readRows(content, tl)
+      got = got + (rows == 0 and 1 or rows)
+      content = it
+    else
+      got = got + 1
+    end
+    out[n + 1], out[n + 2] = key, content
+    n = n + 2
+  end
+  assert(got == tonumber(count), "incomplete")
+  return out
+end
+
+-- daily rows an older Midas wrote meanwhile: lowest low, highest qty, newest price
+local function mergeRows(dst, it)
+  for day, v in pairs(it) do
+    local r = dst[day]
+    if type(r) ~= "table" then
+      dst[day] = v
+    else
+      if v.low and (not r.low or v.low < r.low) then r.low = v.low end
+      if (v.qty or 0) > (r.qty or 0) then r.qty = v.qty end
+      if (v.ts or 0) > (r.ts or 0) then r.cur, r.ts = v.cur or r.cur, v.ts
+      elseif r.cur == nil then r.cur = v.cur end
+      if not v.quick then r.quick = nil end
+      if not v.v then r.v = nil end
+    end
+  end
+end
+
+-- the format, for the older prices (Archive.lua)
+M.Blob = { writer = blobWriter, read = readBlob, rows = readRows, merge = mergeRows }
+
+local PUT = {
+  realms = function(db, rk, key, it)
+    local s = db.realms[rk]; if type(s) ~= "table" then s = {}; db.realms[rk] = s end
+    if type(s[key]) == "table" then mergeRows(s[key], it) else s[key] = it end
+  end,
+  intra2 = function(db, rk, key, tail)
+    local s = db.intra2[rk]; if type(s) ~= "table" then s = {}; db.intra2[rk] = s end
+    local cur = s[key]
+    if type(cur) == "string" then
+      local st = joinOld(decodeIntra(tail), decodeIntra(cur))
+      while st[INTRA_MAX + 1] do table.remove(st, 1) end
+      tail = encodeIntra(st)
+    end
+    s[key] = tail
+  end,
+  book = function(db, rk, key, v, ts)
+    local b = db.book[rk]                    -- a newer full scan has replaced it: nothing to do
+    if type(b) ~= "table" or b.ts ~= ts then return end
+    if type(b.items) ~= "table" then b.items = {} end
+    local id = tonumber(key)
+    if id and b.items[id] == nil then b.items[id] = v end
+  end,
+}
+
+-- MidasDB.packed -> the plain tables (login, before anything reads the prices).
+-- Returns the number of blobs that could not be read; they stay in MidasDB.packed.
+-- Each blob leaves MidasDB.packed only once its items are in the tables, so an error
+-- at any point (the client stops a script that runs too long) loses nothing.
+-- only: { [realmKey] = true }, the markets to unpack; nil = all of them. The others
+-- stay packed, go into the file again as they are and cost no table until something
+-- asks for them (M.NeedMarket).
+function M.UnpackArchive(only)
+  local db = M.db
+  local pk = db and db.packed
+  if type(pk) ~= "table" then return 0 end
+  M._archivePacked = true                    -- this file stays packed
+  if pk.v ~= PACK_V then return 0 end        -- a newer Midas wrote it: carried along
+  local left, kept = 0, false
+  for store, put in pairs(PUT) do
+    if type(db[store]) ~= "table" then db[store] = {} end
+    for rk, blobs in pairs(type(pk[store]) == "table" and pk[store] or {}) do
+      local now = not only or only[rk]
+      if not now then kept = true end
+      for i = now and #blobs or 0, 1, -1 do
+        local ok = pcall(function()
+          local list = readBlob(blobs[i], store == "realms")
+          for j = 1, #list, 2 do put(db, rk, list[j], list[j + 1], blobs.ts) end
+        end)
+        if ok then table.remove(blobs, i) end
+      end
+      if now then left = left + #blobs end
+      if not blobs[1] then pk[store][rk] = nil end
+    end
+  end
+  if left == 0 and not kept then db.packed = nil end
+  return left
+end
+
+-- A market the login left packed is asked for (its history moves to a renamed
+-- realm, the character's faction or realm key changed): it unpacks now, once.
+local asked = {}
+function M.NeedMarket(rk)
+  local db = M.db
+  local pk = db and db.packed
+  if type(pk) ~= "table" or rk == nil or asked[rk] then return end
+  asked[rk] = true
+  local has = false
+  for store in pairs(PUT) do
+    if type(pk[store]) == "table" and pk[store][rk] then has = true end
+  end
+  if not has then return end
+  M.UnpackArchive({ [rk] = true })
+  if M._lastDayCache then M._lastDayCache[rk] = nil end
+  if M.FoldFutureRows then M.FoldFutureRows(rk) end
+end
+
+-- items and daily values of a market that is still packed (0, 0 = it is not)
+function M.PackedCount(rk)
+  local pk = M.db and M.db.packed
+  local list = type(pk) == "table" and type(pk.realms) == "table" and pk.realms[rk]
+  local items, rows = 0, 0
+  for _, b in ipairs(type(list) == "table" and list or {}) do
+    rows = rows + (tonumber(b:match("^%d+")) or 0)
+    items = items + select(2, b:gsub("=", ""))
+  end
+  return items, rows
+end
+
+-- The plain tables -> MidasDB.packed (PLAYER_LOGOUT). MidasDB becomes a new top
+-- table for the client to write; M.db and its stores stay whole, so whatever else
+-- runs at the logout still reads every price. force: pack a small file too (tests).
+function M.PackArchive(force)
+  local db = M.db
+  if type(db) ~= "table" or MidasDB ~= db then return false end
+  if type(db.packed) == "table" and db.packed.v ~= PACK_V then return false end
+  M.CompactBook()
+  if not (force or M._archivePacked or M.ArchiveCrowded(PACK_AT)) then return false end
+  local out, pk = {}, { v = PACK_V }
+  for k, v in pairs(db) do out[k] = v end
+  out.packed = pk
+  for store in pairs(PUT) do
+    out[store], pk[store] = {}, {}
+    for rk, s in pairs(type(db[store]) == "table" and db[store] or {}) do out[store][rk] = s end
+    -- blobs the login could not read
+    local old = type(db.packed) == "table" and db.packed[store]
+    for rk, blobs in pairs(type(old) == "table" and old or {}) do pk[store][rk] = blobs end
+  end
+  MidasDB = out
+  -- blob by blob: what is not in a finished one when an error stops it stays plain
+  local stopped
+  local ok, err = pcall(function()
+    for store in pairs(PUT) do
+      for rk, s in pairs(type(db[store]) == "table" and db[store] or {}) do
+        local isBook = store == "book"
+        local items = s
+        if isBook then items = type(s) == "table" and s.items end
+        if type(items) == "table" then
+          local w, rest = blobWriter(), {}
+          local safe, wait, blobs = {}, {}, 0     -- keys in finished blobs / in the open one
+          stopped = function()
+            local list = pk[store][rk] or {}
+            if isBook and list.ts ~= s.ts then list = {} end
+            for _, b in ipairs(w.list) do list[#list + 1] = b end
+            local plain = {}
+            for key, v in pairs(items) do
+              if safe[key] then plain[key] = rest[key] else plain[key] = v end
+            end
+            if isBook then
+              list.ts = s.ts
+              local b = {}
+              for k, v in pairs(s) do b[k] = v end
+              b.items = plain
+              plain = b
+            end
+            pk[store][rk], out[store][rk] = list[1] and list or nil, plain
+          end
+          for key, v in pairs(items) do
+            if store == "realms" then
+              rest[key] = w.rows(key, v)
+            elseif type(key) ~= (isBook and "number" or "string") or tostring(key):find("[=#]")
+                or not w.text(tostring(key), v) then
+              rest[key] = v
+            end
+            wait[#wait + 1] = key
+            if #w.list > blobs then
+              for i = 1, #wait do safe[wait[i]] = true end
+              wait, blobs = {}, #w.list
+            end
+          end
+          w.flush()
+          local list = w.list
+          for _, b in ipairs(pk[store][rk] or {}) do
+            if not isBook or pk[store][rk].ts == s.ts then list[#list + 1] = b end
+          end
+          if isBook then
+            list.ts = s.ts
+            local b = {}
+            for k, v in pairs(s) do b[k] = v end
+            b.items = rest
+            rest = b
+          end
+          stopped = nil
+          pk[store][rk], out[store][rk] = list[1] and list or nil, rest
+        end
+      end
+    end
+  end)
+  if not ok and stopped then pcall(stopped) end
+  -- the rest of the file: uploads waiting for the companion app can hold 130,000
+  -- values of their own. The oldest go first, prepared price histories last.
+  local up = MidasUplinkDB
+  for _, name in ipairs(type(up) == "table" and { "queue", "pqueue", "history" } or {}) do
+    local t = up[name]
+    while type(t) == "table" and (name == "history" and next(t) or t[1]) ~= nil and M.ArchiveCrowded(FILE_MAX, out) do
+      if name == "history" then
+        local old, at
+        for k, b in pairs(t) do
+          local c = type(b) == "table" and tonumber(b.created) or 0
+          if not at or c < at then old, at = k, c end
+        end
+        t[old] = nil
+        if type(up.histDone) == "table" then up.histDone[old] = nil end    -- it is prepared again
+      else
+        table.remove(t, 1)
+      end
+    end
+  end
+  return ok, err
+end
+
+-- ===== Saved data that did not load ==========================================
+-- MidasGuardDB (saved per character, so in a file of its own) remembers that there
+-- was data. Nothing in MidasDB although the guard knows of some = the client
+-- could not read Midas.lua. The file is still whole on the disk then, until the next
+-- /reload or logout writes the empty tables over it: the player is told right away.
+function M.SavedDataLost()
+  local g = MidasGuardDB
+  return MidasDB == nil and type(g) == "table" and (tonumber(g.at) or 0) > 0
+end
+
+function M.GuardSaved()
+  if M.db then MidasGuardDB = { at = time(), version = M.version } end
+end
+
+-- The login's part. Armed before the unpacking: whatever stops that, the logout still
+-- packs, and what is left in MidasDB.packed gets further tries in frames of its own.
+-- Unpacked are this character's two markets, its own and the neutral one. The markets of
+-- other factions and realms wait until a character of theirs logs in - unless one of
+-- the one-time repairs, which walk every market, has not run yet.
+function M.LoadArchive()
+  M.ArmLogout()
+  asked = {}
+  if type(M.db.packed) ~= "table" then return end
+  local tries = 0
+  local c, only = type(M.db.config) == "table" and M.db.config or {}, nil
+  if c.gearKeysFolded and c.zeroPriceFix and (not M.MODERN_AH or (c.recipeRowsFixed and c.groupRowsFixed)) then
+    only = { [M.RealmKey()] = true, [M.NeutralKey()] = true }
+  end
+  for rk in pairs(only or {}) do asked[rk] = true end
+  local function again()
+    if type(M.db.packed) ~= "table" or M.db.packed.v ~= PACK_V then return end
+    tries = tries + 1
+    local before = M._archiveLeft
+    local left = M.UnpackArchive(only)
+    if before == 0 and left == 0 then return end
+    M.DirtyAnalysis(false, false, "import")
+    M.Fire("DATA_CHANGED", "prices", true)
+    if left > 0 and tries < 3 then C_Timer.After(1, again)
+    elseif left > 0 then
+      M.Print("Archive: " .. left .. " blocks of stored prices could not be read. They stay in the file, nothing is deleted.")
+    end
+  end
+  C_Timer.After(1, again)
+  M._archiveLeft = nil
+  M._archiveLeft = M.UnpackArchive(only)
+end
+
+-- called at the login, when every other frame has its events: the last to run at the logout
+function M.ArmLogout()
+  if M._packFrame then return end
+  local fr = CreateFrame("Frame")
+  M._packFrame = fr
+  fr:RegisterEvent("PLAYER_LOGOUT")
+  fr:SetScript("OnEvent", function() M.GuardSaved(); M.PackArchive() end)
 end
 
 -- Old tables -> compact strings, a few hundred items per frame (a 50 MB
@@ -1956,8 +2384,10 @@ function M.MergeImport()
   local store = Store(MidasImport.realm or M.RealmKey())
   local newItems, rows = 0, 0
   -- days the archive would not keep without a scan stay out (M.KeepImportedDays)
+  local cutOf = M.ImportCut
   local minDay = M.GetScanDay() - (M.KeepImportedDays and M.KeepImportedDays() or M.C.PRUNE_DAYS)
   for key, days in pairs(MidasImport.items) do
+    if cutOf then minDay = cutOf(key, MidasImport.realm) end
     local it = store[key]
     local fresh = not it
     if fresh then it = {}; store[key] = it; newItems = newItems + 1 end
@@ -1992,12 +2422,13 @@ end
 -- move into today's row (low = MIN, qty = MAX, like every import). Rows with a
 -- scan time (a guild member's scan in a time zone ahead) stay. Returns how
 -- many rows moved.
-function M.FoldFutureRows()
+-- only: one market, when it was unpacked later than the login
+function M.FoldFutureRows(only)
   if not (M.db and type(M.db.realms) == "table") then return 0 end
   local today, n = M.GetScanDay(), 0
   local ahead = today + 1
-  for _, store in pairs(M.db.realms) do
-    if type(store) == "table" then
+  for rk, store in pairs(M.db.realms) do
+    if type(store) == "table" and (only == nil or rk == only) then
       for _, it in pairs(store) do
         local r = type(it) == "table" and it[ahead]
         if type(r) == "table" and not r.ts and type(r.low) == "number" then
@@ -2219,6 +2650,8 @@ function M.PruneWalk(res)
     res.rows = res.rows + mk.rows
     res.noScan = res.noScan + mk.noScan
   end
+  -- what is older than three months, thinner and packed (Archive.lua)
+  if M.TierWalk then M.TierWalk(res) end
   res.at = time()
   return res
 end
@@ -2229,19 +2662,22 @@ local function pruneSay(res)
   if res.keepImp < res.keep then
     what = what .. ", prices you did not scan older than " .. M.KeepLabel(res.keepImp)
   end
-  if res.removed > 0 then
-    M.Print(string.format("Archive cleanup: removed %s daily values (%s). The archive holds %s daily values, %s of them not your own scans.",
-      M.CountText(res.removed), what, M.CountText(res.rows), M.CountText(res.noScan)))
-  else
-    M.Print(string.format("Archive cleanup: nothing %s. The archive holds %s daily values, %s of them not your own scans.",
-      what, M.CountText(res.rows), M.CountText(res.noScan)))
+  local var = res.removedVar or 0
+  local did = {}
+  if res.removed > var then did[1] = string.format("removed %s prices (%s)", M.CountText(res.removed - var), what) end
+  if var > 0 then did[#did + 1] = string.format("removed %s imported prices of gear variants", M.CountText(var)) end
+  if (res.moved or 0) > 0 then
+    did[#did + 1] = string.format("%s %s older days", M.ThinOld() and "thinned out" or "packed", M.CountText(res.moved))
   end
+  if not did[1] then did[1] = "nothing " .. what end
+  M.Print(string.format("Archive cleanup: %s. The archive holds %s prices%s.", table.concat(did, ", "), M.CountText(res.rows),
+    res.noScan and string.format(", %s of them not your own scans", M.CountText(res.noScan)) or ""))
 end
 
 local function pruneDone(res, quiet)
   M._pruneRunning = nil
   M.lastPrune = res   -- the count for the settings row (Settings > Advanced > Archive cleanup)
-  if res.removed > 0 then
+  if res.removed > 0 or (res.moved or 0) > 0 then
     M.DirtyAnalysis(false, false, "prune")
     M.Fire("DATA_CHANGED", "prices", true)
   end
@@ -2263,7 +2699,7 @@ function M.Prune(quiet)
   M._pruneRunning = true
   local function start()
     if not M.db then M._pruneRunning, M._pruneWaiting = nil, nil; return end
-    local res = {}
+    local res = { hand = not quiet or nil }
     local function body() M.PruneWalk(res) end
     local function finish(ok, err)
       if ok then
@@ -2297,10 +2733,12 @@ end
 -- Once per session after the login (Core.lua): waits until the imports of the
 -- login are through, then the same clean-up, silently. Only where Settings keep
 -- less than the default (Keep history under 2 years, or prices you did not scan
--- kept shorter): by default the archive keeps everything and nothing walks it.
+-- kept shorter) - and once a week, when another week of prices got older than
+-- three months (Archive.lua M.TierDue). Otherwise nothing walks the archive.
 function M.PruneAuto(tries)
   if M._pruneAutoDone or not M.db then return end
-  if M.KeepDays() >= (M.C.PRUNE_DAYS or 730) and M.KeepImportedDays() >= M.KeepDays() then
+  if M.KeepDays() >= (M.C.PRUNE_DAYS or 730) and M.KeepImportedDays() >= M.KeepDays()
+     and not (M.TierDue and M.TierDue()) then
     M._pruneAutoDone = true
     return
   end
@@ -2314,13 +2752,23 @@ function M.PruneAuto(tries)
 end
 
 -- Access ---------------------------------------------------------------------
-function M.GetSeries(key, realm)        -- {day = {low,qty}} or nil
-  local store = M.db and M.db.realms[realm or M.RealmKey()]
+-- {day = {low,qty}} or nil: the days of the last three months (everything the metrics
+-- read). M.GetHistory (Archive.lua) adds the older, thinned out ones for a chart.
+function M.GetSeries(key, realm)
+  local db = M.db
+  if not db then return nil end
+  realm = realm or M.RealmKey()
+  if db.packed then M.NeedMarket(realm) end
+  local store = db.realms[realm]
   return store and store[key]
 end
 
 function M.IterItems(realm)             -- returns the store table
-  return (M.db and M.db.realms[realm or M.RealmKey()]) or {}
+  local db = M.db
+  if not db then return {} end
+  realm = realm or M.RealmKey()
+  if db.packed then M.NeedMarket(realm) end
+  return db.realms[realm] or {}
 end
 
 -- highest day in the archive (cached). Quick-scan rows (M.CommitQuick) do not
@@ -2339,6 +2787,7 @@ function M.LastScanDay(realm)
   -- writers that only add rows raise the cached day (CommitScan, MergeSharedRows,
   -- imports, UndoCut); only a writer that removes rows drops it, through
   -- M.DirtyAnalysis or CutSpikes, and the next reader walks the archive again
+  M._lastDayCache = M._lastDayCache or {}        -- unpacking the market dropped it
   M._lastDayCache[realm] = last
   return last
 end
@@ -2351,7 +2800,9 @@ function M.PrintStatus()
     for _ in pairs(it) do rows = rows + 1 end
   end
   local last = M.LastScanDay(realm)
-  M.Print(string.format("Realm %s: %d items, %d daily values. Last scan day: %s.",
+  local cold = type(M.db.cold) == "table" and type(M.db.cold.r) == "table" and M.db.cold.r[realm]
+  for _, p in pairs(type(cold) == "table" and cold or {}) do rows = rows + (tonumber(p.n) or 0) end
+  M.Print(string.format("Realm %s: %d items, %d prices. Last scan day: %s.",
     realm, items, rows, last >= 0 and M.DayLabel(last) or "-"))
   if M.db.config.lastIngest then
     M.Print("Last scan: " .. date("%Y-%m-%d ", M.db.config.lastIngest) .. M.Clock(M.db.config.lastIngest))

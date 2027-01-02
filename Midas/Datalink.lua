@@ -600,7 +600,7 @@ local function priceRows(e, key)
   if not day0 then return nil end
   local base = day0 + 43200 - DAY_0
   local today = scanDay()
-  local minDay = today - ((M.KeepImportedDays and M.KeepImportedDays()) or PRUNE_DAYS)
+  local minDay = (M.ImportCut and M.ImportCut(key)) or (today - PRUNE_DAYS)
   local out, any = {}, false
   for seg in s:gmatch("[^;]+") do
     local o, l, q = seg:match("^%s*(%d+):(%d+):(%d+)%s*$")

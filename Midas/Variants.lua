@@ -197,12 +197,8 @@ function M.VariantUnread(key)
 end
 
 -- ===== storing ===============================================================
--- Variants whose daily history is kept
-local function tracked(key, rk)
-  local db = M.db
-  local al = db.alerts and db.alerts[rk]
-  return ((db.watch and db.watch[key]) or (al and al[key])) and true or false
-end
+-- Variants whose daily history is kept: on the watchlist or with a price alert
+local function tracked(key, rk) return M.VariantTracked(key, rk) end   -- Archive.lua
 
 -- vars = { [suffix text] = { low, qty } } of one item, seen at `now` on `day`.
 -- Same lattice as every scan row (low = MIN, qty = MAX, cur = the newest).

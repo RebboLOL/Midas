@@ -292,13 +292,16 @@ end
 local function unitOn(id)
   local v = M.VendorPrice and M.VendorPrice(id)
   if not (v and v > 0) then v = nil end
-  local s = M.GetSeries and M.GetSeries(tostring(id))
+  local key = tostring(id)
+  local s = M.GetSeries and M.GetSeries(key)
   local p
   if priceTs then
     p = ahAt(id, s)
   elseif s then
     for d = priceDay, priceDay - DAY_LOOKBACK, -1 do
       local r = s[d]
+      -- a day of a long chart can lie in the packed part (Archive.lua)
+      if not r and M.RowOn then r = M.RowOn(key, d) end
       local q = type(r) == "table" and tonumber(r.low)
       if q and q > 0 then p = q; break end
     end

@@ -35,7 +35,10 @@
 --   MidasAPI.GetHistory(item, days?)  -> array | nil     ascending {day, time, low, qty, last};
 --                                        `days` caps to the last N calendar days; last = the
 --                                        price of the day's last scan where it differs from
---                                        low (else nil; since 1.4.14)
+--                                        low (else nil; since 1.4.14). Older days come as
+--                                        one entry per week or per four weeks (since 1.4.15):
+--                                        span = 7 | 28 (else nil), day = the middle one, low =
+--                                        their median, qty = their average
 --   MidasAPI.GetTradeStats(item)      -> table | nil     YOUR record for the item:
 --       { itemKey, sold, expired, sellThrough, avgBuyPrice, boughtUnits,
 --         medianSellPrice, soldListings, soldPerDay, sellability, sellRate }
@@ -558,13 +561,13 @@ end
 function API.GetHistory(item, days)
   if not (M.db and M.GetSeries) then return nil end
   local key = keyOf(item)
-  local series = key and M.GetSeries(key)
-  if not series then return nil end
   local minDay = (type(days) == "number" and days > 0) and (M.GetScanDay() - days) or nil
+  local series = key and M.SeriesFrom(key, minDay or 0)
+  if not series then return nil end
   local out = {}
   for d, v in pairs(series) do
     if v.low and (not minDay or d > minDay) then
-      out[#out + 1] = { day = d, time = d * 86400 + M.C.SCAN_DAY_0, low = v.low, qty = v.qty or 0, last = v.cur }
+      out[#out + 1] = { day = d, time = d * 86400 + M.C.SCAN_DAY_0, low = v.low, qty = v.qty or 0, last = v.cur, span = v.w }
     end
   end
   table.sort(out, function(a, b) return a.day < b.day end)

@@ -186,6 +186,7 @@ end
 -- LEDGER_FLOW (kind, cat, d, id, unit, src), VENDOR_SALE (id, count, gold) (below 0 =
 -- bought back), CONFIG_CHANGED (key), RECIPES_CHANGED,
 -- DATALINK_CHANGED, SYNC_LOG (entry), KEYS_REMAPPED (fn),
+-- DATA_LOST (the saved data did not load, Data.lua M.SavedDataLost),
 -- PRICE_ALERT (key, cur, limit, below, name), MODULE_REGISTERED (id) (API.lua:
 -- MidasAPI.RegisterModule queued a module, Modules.lua builds it),
 -- MODULE_DISABLED (id), MODULE_ENABLED (id) (/midas modules reset).
@@ -1229,6 +1230,7 @@ f:SetScript("OnEvent", function(_, event, ...)
 end)
 
 function M.OnLogin()
+  local lost = M.SavedDataLost and M.SavedDataLost()   -- Data.lua: the file did not load
   MidasDB = MidasDB or { version = 1, realms = {}, config = {} }
   MidasDB.realms = MidasDB.realms or {}
   MidasDB.config = MidasDB.config or {}
@@ -1280,6 +1282,9 @@ function M.OnLogin()
   -- send pump keeps it under the client throttle. "/midas vicinity off" opts out.
   if MidasDB.config.vicinity == nil then MidasDB.config.vicinity = "yell" end
   M.db = MidasDB
+  -- a file near the client's limit holds its prices packed (Data.lua): back into
+  -- plain tables before anything reads them
+  if M.LoadArchive then pcall(M.LoadArchive) end
   -- text size (Settings): before anything builds its font strings
   M.Fire("DB_READY")
   -- WoW Forever hides the realm since 20.11.2026: what 1.3.2 filed under an
@@ -1387,7 +1392,7 @@ function M.OnLogin()
     if rk and young then
       local others = false
       for k, st in pairs(MidasDB.realms) do
-        if k ~= rk and not M.IsNeutralKey(k) and type(st) == "table" and next(st) then others = true; break end
+        if k ~= rk and not M.IsNeutralKey(k) and type(st) == "table" and (next(st) or (M.PackedCount and M.PackedCount(k) > 0)) then others = true; break end
       end
       MidasDB.config.realmHint = MidasDB.config.realmHint or {}
       if others and not MidasDB.config.realmHint[rk] then
@@ -1401,8 +1406,9 @@ function M.OnLogin()
   -- aux) -- fingerprint-gated, background-chunked, idempotent (Import.lua)
   if M.ImportExternal then C_Timer.After(6, M.ImportExternal) end
   -- archive upkeep (Data.lua M.PruneAuto): once per session, silently, after the
-  -- imports above, and only where Settings keep less than the default - it waits
+  -- imports above, where Settings keep less than the default, and once a week - it waits
   -- for them and never runs next to the analysis
+  if M.TierNote then pcall(M.TierNote) end      -- Archive.lua: says once what it will thin out
   if M.PruneAuto then C_Timer.After(15, M.PruneAuto) end
   -- build the whole-archive analysis (Top Picks, ranking) in the background
   -- soon after login: the first open - usually together with the AH - then
@@ -1420,6 +1426,11 @@ function M.OnLogin()
   M.db.config.foreverNote = nil
   -- the window files take it from here (minimap coin, what's new, onboarding)
   M.Fire("LOGIN", fresh)
+  if lost then
+    M.Print("|cffff4040Your saved Midas data could not be loaded.|r Unless you deleted the file yourself, it is still on your disk. Copy it before you /reload or log out: "
+      .. "WTF\\Account\\<account>\\SavedVariables\\Midas.lua")
+    M.Fire("DATA_LOST")
+  end
 end
 
 -- Item info arrived later -> drop the name cache and tell the listeners (the
@@ -1449,10 +1460,14 @@ function M.MergeRealm(old)
     end
   end
   local oldKey = resolve(db.realms) or resolve(db.nw) or resolve(db.depth) or resolve(db.book) or resolve(db.alerts)
+    or (type(db.packed) == "table" and resolve(db.packed.realms)) or (type(db.cold) == "table" and resolve(db.cold.r))
     or (type(db.ledger) == "table" and resolve(db.ledger.d))
   if not oldKey then return false, "notfound" end
   if oldKey == new then return false, "same" end
   if M.IsNeutralKey(oldKey) then return false, "neutral" end   -- kept apart on purpose
+  -- both as plain tables, and the older days (Archive.lua)
+  if M.NeedMarket then M.NeedMarket(oldKey); M.NeedMarket(new) end
+  if M.MergeCold then M.MergeCold(oldKey, new) end
   local moved = { items = 0, trades = 0, days = 0 }
   -- price archive: fill gaps; on a day collision keep min low / max qty, newer cur
   if db.realms and db.realms[oldKey] then
@@ -1964,6 +1979,7 @@ M.RegisterSlash("realms", function(rest)
     if type(st) == "table" then
       local n = 0
       for _ in pairs(st) do n = n + 1 end
+      if M.PackedCount then n = n + (M.PackedCount(k)) end      -- not unpacked at this login
       any = true
       M.Print(string.format("%s%s   \194\183   %d items", k,
         (k == rk) and "  (current)" or (M.IsNeutralKey(k) and "  (neutral auction houses, kept apart)" or ""), n))
