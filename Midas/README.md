@@ -232,6 +232,8 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    The margin follows every purchase through your crafts into the sale, the oldest units first: hover a sale for
    its cost, its profit and the purchases behind it. "~" marks a cost that is partly estimated (materials you
    found, or crafts from before version 1.4.13).
+   *NET P/L* at the top subtracts everything you bought, unsold goods included; the small line under it
+   (*margin on sold*) adds up the margins of all items, so it shows what your sales earned.
    Every line names the **auction house** (Faction or Neutral) and what it kept (**AH Fee**): the cut of a sale,
    or the deposit lost with an auction that came back, next to the price you had asked. Lost deposits count in
    net for auctions posted while Midas is loaded, from version 1.4.12 on.
@@ -321,7 +323,7 @@ like any other; a bar with more tabs than room turns into a carousel without an 
 
 **Arranging the Start page.** The four cards of the Start page are tiles, and more wait off the
 page, one for every other tab: **CHART** (the item whose chart you opened last, with its price now, Fair and a small chart),
-**BEST CRAFTS** (the recipes with the most profit per item right now), **LEDGER** (gold in, gold out
+**BEST CRAFTS** (the recipes with the most profit per item right now; with **Known recipes** ticked in the Crafting tab only what your characters can make), **LEDGER** (gold in, gold out
 and the balance of the last seven days), **TIPS** (one tip at a time, first what fits your latest
 steps, then a random one; a click opens the help page or setting behind it), **QUICK SETTINGS**
 (switches of the Settings tab), **LIVE SNIPE** (profit, budget and running snipes), **SHOPPING
