@@ -287,8 +287,8 @@ local function finish(p, why)
   local left = p.dropped + p.open
   -- tens of thousands of variants: in slices
   M.Work(function(tick)
-    if why == "closed" then
-      -- pieces whose rows were all read need no auction house any more
+    if why ~= "newer" then
+      -- pieces whose rows were all read need neither the list nor the auction house
       local ids = {}
       for id, e in pairs(p.list) do
         if not e.miss and next(e.v) then ids[#ids + 1] = id end
@@ -428,7 +428,7 @@ function M.VariantPass(src)
   end
   -- day, now: what the scan was stored under
   function p.start(day, now)
-    M.VariantStop()
+    M.VariantStop("newer")
     p.day, p.ts, p.t0 = day or M.GetScanDay(), now or time(), GetTime()
     if M.ImportMarkSeen then M.ImportMarkSeen() end
     p.touched, p.asked = {}, {}
