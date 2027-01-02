@@ -186,6 +186,7 @@ end
 -- LEDGER_FLOW (kind, cat, d, id, unit, src), VENDOR_SALE (id, count, gold) (below 0 =
 -- bought back), CONFIG_CHANGED (key), RECIPES_CHANGED,
 -- DATALINK_CHANGED, SYNC_LOG (entry), KEYS_REMAPPED (fn),
+-- DATA_LOST (the saved data did not load, Data.lua M.SavedDataLost),
 -- PRICE_ALERT (key, cur, limit, below, name), MODULE_REGISTERED (id) (API.lua:
 -- MidasAPI.RegisterModule queued a module, Modules.lua builds it),
 -- MODULE_DISABLED (id), MODULE_ENABLED (id) (/midas modules reset).
@@ -1229,6 +1230,7 @@ f:SetScript("OnEvent", function(_, event, ...)
 end)
 
 function M.OnLogin()
+  local lost = M.SavedDataLost and M.SavedDataLost()   -- Data.lua: the file did not load
   MidasDB = MidasDB or { version = 1, realms = {}, config = {} }
   MidasDB.realms = MidasDB.realms or {}
   MidasDB.config = MidasDB.config or {}
@@ -1280,6 +1282,9 @@ function M.OnLogin()
   -- send pump keeps it under the client throttle. "/midas vicinity off" opts out.
   if MidasDB.config.vicinity == nil then MidasDB.config.vicinity = "yell" end
   M.db = MidasDB
+  -- a file near the client's limit holds its prices packed (Data.lua): back into
+  -- plain tables before anything reads them
+  if M.LoadArchive then pcall(M.LoadArchive) end
   -- text size (Settings): before anything builds its font strings
   M.Fire("DB_READY")
   -- WoW Forever hides the realm since 20.11.2026: what 1.3.2 filed under an
@@ -1420,6 +1425,11 @@ function M.OnLogin()
   M.db.config.foreverNote = nil
   -- the window files take it from here (minimap coin, what's new, onboarding)
   M.Fire("LOGIN", fresh)
+  if lost then
+    M.Print("|cffff4040Your saved Midas data could not be loaded.|r Unless you deleted the file yourself, it is still on your disk. Copy it before you /reload or log out: "
+      .. "WTF\\Account\\<account>\\SavedVariables\\Midas.lua")
+    M.Fire("DATA_LOST")
+  end
 end
 
 -- Item info arrived later -> drop the name cache and tell the listeners (the
