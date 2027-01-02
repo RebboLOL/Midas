@@ -57,10 +57,13 @@ end
 
 -- the color of a change: the card's own tone, mixed step by step with Midas'
 -- green (cheaper) or red (more expensive), dark enough for white text on it
+-- the neutral ground of the tiles: the same in every theme of Midas, so a change
+-- keeps its color whatever theme is on
+local BASE1, BASE2 = { 0.096, 0.084, 0.061 }, { 0.126, 0.110, 0.078 }
 local function mix(colors, v, mode)
   local k, cheap = L.Step(v, mode)
-  if not k then return colors.bg1[1], colors.bg1[2], colors.bg1[3] end
-  local a, b = colors.bg2, cheap and colors.green or colors.red
+  if not k then return BASE1[1], BASE1[2], BASE1[3] end
+  local a, b = BASE2, cheap and colors.green or colors.red
   local dim = cheap and 0.64 or 0.72
   local r = {}
   for i = 1, 3 do

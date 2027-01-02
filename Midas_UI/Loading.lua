@@ -26,9 +26,9 @@ local TILE_W, TILE_H, TGAP = 44, 50, 4   -- Home.lua watchlist grid
 local MV_ROWH = 32                       -- Home.lua Next Moves row pitch
 local WHITE = "Interface\\Buttons\\WHITE8X8"
 local GLOW = "Interface\\AddOns\\" .. (ADDON or "Midas") .. "\\Media\\Glow"
-local SK = { 0.133, 0.114, 0.082 }       -- skeleton fill
-local TILE0 = { 0.118, 0.102, 0.075 }    -- watchlist tile at rest
-local TILE1 = { 0.180, 0.149, 0.086 }    -- ...where the wave passes
+local SK = T.LOOK.skel                   -- skeleton fill
+local TILE0 = T.LOOK.tile0               -- watchlist tile at rest
+local TILE1 = T.LOOK.tile1               -- ...where the wave passes
 local KEYS = { "hero", "trading", "map", "moves" }
 
 -- the climbing price line, normalized (x right, y DOWN from the top), sampled
@@ -130,7 +130,7 @@ local function buildHero(c)
   c.ghost = {}
   for i = 1, 30 do
     local b = tex(c, "BORDER", 0, ch)
-    b:SetColorTexture(0.141, 0.118, 0.082, 1)
+    b:SetColorTexture(T.Unpack(T.LOOK.ghost))
     c.ghost[i] = b
   end
   c.area, c.ln, c.gl = {}, {}, {}
@@ -311,8 +311,8 @@ local function layoutMap(c, g)
         tl = { rim = tex(c, "BORDER"), bg = tex(c, "ARTWORK", 1), icon = tex(c, "ARTWORK", 3), lab = tex(c, "ARTWORK", 3) }
         tl.rim:SetColorTexture(C.accent[1], C.accent[2], C.accent[3], 1); tl.rim:SetAlpha(0)
         tl.bg:SetColorTexture(TILE0[1], TILE0[2], TILE0[3], 1)
-        tl.icon:SetColorTexture(0.165, 0.141, 0.106, 1)
-        tl.lab:SetColorTexture(0.165, 0.141, 0.106, 1)
+        tl.icon:SetColorTexture(T.Unpack(T.LOOK.tileIcon))
+        tl.lab:SetColorTexture(T.Unpack(T.LOOK.tileIcon))
         c.tiles[i] = tl
       end
       local col, row = (i - 1) % cols, floor((i - 1) / cols)

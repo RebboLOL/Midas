@@ -293,6 +293,9 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    **Advanced** the sync log, price imports, the archive (how long it keeps prices, cleanup) and a
    performance check.
    `/midas set <word>` opens the tab with that search (`/midas set coin`).
+   **Settings > Interface > Theme** changes the colors of all Midas windows after a reload: **Gold** is
+   the usual look, **High contrast** has darker grounds, brighter small text and clear lines, **Flat
+   dark** is a neutral grey without the brown. Green, red and the Market map keep their colors.
 
 9. **Help** – twelve topics on the left (**Start here, Prices & signals, Spread bars, Selling, The tabs, Item pages,
    Scans & data, Commands & keys, Questions, Troubleshooting, Glossary, Community**), each a few short articles:
