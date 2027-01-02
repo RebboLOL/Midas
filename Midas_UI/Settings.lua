@@ -235,8 +235,17 @@ local OPTS = {
   { id = "tipPaid", g = "tip", sec = "Market lines", title = "What you paid", kind = "switch", def = true, noReset = true, badge = "NEW",
     get = function() return M.TipLineOn and M.TipLineOn("paid") or false end,
     set = function(on) if M.SetTipLine then M.SetTipLine("paid", on) end end,
-    desc = "Your average buying price for the item, from your auction mails.",
+    desc = "What you paid per unit for the item: at the auction house, at merchants and in trades. You paid shows picks the average, the last price or both.",
     tags = { "you paid", "paid", "bought", "cost basis", "purchase price", "tooltip lines", "custom" } },
+  { id = "tipPaidKind", g = "tip", sec = "Market lines", title = "You paid shows", kind = "seg", def = "BOTH", badge = "NEW",
+    opts = { { key = "AVG", label = "Average" }, { key = "LAST", label = "Last" }, { key = "BOTH", label = "Both" } },
+    get = function()
+      local k = cfg().tooltipPaid
+      return k == "last" and "LAST" or k == "avg" and "AVG" or "BOTH"
+    end,
+    set = function(k) cfg().tooltipPaid = (k == "LAST" and "last") or (k == "AVG" and "avg") or nil end,
+    desc = "The price in that line: the average of everything you bought, the price of your last purchase with its age, or both. Gear with a random suffix shows the last price of that suffix, or of any if you never bought it.",
+    tags = { "you paid", "last paid", "last bought", "last price", "last purchase", "latest", "recent", "average", "flip", "flipping", "cost basis", "purchase price", "tooltip lines" } },
 
   -- lines with a switch of their own: they show in every mode but Off
   { id = "craftLines", g = "tip", sec = "Extra lines", title = "Craft cost lines", kind = "switch", def = true,
@@ -582,7 +591,7 @@ local OPTS = {
       if n == 0 then return "Nothing recorded yet." end
       return string.format("%d recipe%s of %d character%s on record.", n, n == 1 and "" or "s", k, k == 1 and "" or "s")
     end,
-    desc = "Forgets which recipes your characters know, on every realm. Midas learns them again when you open each character's own profession windows.",
+    desc = "Forgets which recipes your characters know, on every realm. Midas learns them again when you open each character's own profession windows. To hide recipes nobody knows, tick Known recipes in the Crafting tab.",
     tags = { "crafting", "recipes", "known recipes", "professions", "reset recipes", "forget", "clear", "relearn", "wrong recipes", "linked profession" } },
   { id = "ledger", g = "feat", sec = "Modules", title = "Ledger recording", kind = "switch", def = true, badge = "BETA",
     get = function() return cfg().ledgerOff ~= true end,
@@ -1320,7 +1329,12 @@ local PREVIEW = {
   { "Sells  ~6.0/day \194\183 Steady",               "Quick-sell  9g 80s", key = "sells" },
   { "In AH now:  14",                               "Avg in AH:  11", key = "supply" },
   { "|cff5CD178Sell odds at current price  ~44%|r", "", key = "odds" },
-  { "You paid  8g 20s avg  (12 bought)",            "", key = "paid" },
+  { "You paid  8g 20s avg  \194\183  9g 10s last  (2d ago)", "", key = "paid" },
+}
+-- the line of "What you paid" by the choice of "You paid shows"
+local PREVIEW_PAID = {
+  last = { "Last paid  9g 10s  (2d ago)", "" },
+  avg  = { "You paid  8g 20s avg  (12 bought)", "" },
 }
 
 local function buildPreview(r)
@@ -1357,9 +1371,10 @@ local function buildPreview(r)
       local show = on[PREVIEW[i].key] and true or false
       self.pvL[i]:SetShown(show); self.pvR[i]:SetShown(show)
       if show then
+        local row = PREVIEW[i].key == "paid" and PREVIEW_PAID[c.tooltipPaid] or PREVIEW[i]
         -- without the price line the title stands alone
-        local right = (PREVIEW[i].key == "head" and not on.price) and "" or PREVIEW[i][2]
-        self.pvL[i]:SetText(coins and M.CoinIcons and M.CoinIcons(PREVIEW[i][1]) or PREVIEW[i][1])
+        local left, right = row[1], (PREVIEW[i].key == "head" and not on.price) and "" or row[2]
+        self.pvL[i]:SetText(coins and M.CoinIcons and M.CoinIcons(left) or left)
         self.pvR[i]:SetText(coins and M.CoinIcons and M.CoinIcons(right) or right)
         self.pvL[i]:ClearAllPoints(); self.pvL[i]:SetPoint("TOPLEFT", 12, y)
         self.pvR[i]:ClearAllPoints(); self.pvR[i]:SetPoint("TOPRIGHT", -12, y)

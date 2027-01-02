@@ -3305,7 +3305,7 @@ function M.BuildCrafting(panel)
       "Off: Make or buy counts every recipe, known or not.",
       "Either way a red card in the tree marks a recipe none of your characters on this realm and faction knows. Needs Make or buy." })
     T.HelpTip(knownCb, "Known recipes", {
-      "On: Top crafts and the profession list show only what one of your characters on this realm and faction can make.",
+      "On: Top crafts, the profession list and the Best crafts tile on Start show only what one of your characters on this realm and faction can make.",
       "In the tree a red card marks a recipe none of your characters on this realm and faction knows, whether this is on or off.",
       "Midas reads a character's recipes when you open its profession window, so open each one once." })
   end
@@ -3758,8 +3758,15 @@ if M.RegisterTab then
       title = function(st) return st and st.key and M.ItemName(st.key) or nil end,
     } })
 end
--- an open Crafting tab shows new recipes at once (red cards, costs)
-if M.On then M.On("RECIPES_CHANGED", function() if M.RefreshCrafting then M.RefreshCrafting() end end) end
+-- an open Crafting tab shows new recipes at once (red cards, costs), the Start tile too
+if M.On then
+  M.On("RECIPES_CHANGED", function()
+    if M.RefreshCrafting then M.RefreshCrafting() end
+    if knownOnly() and M.RefreshHome and M.TAB and M.curTab == M.TAB.Start and M.frame and M.frame:IsShown() then
+      M.RefreshHome()
+    end
+  end)
+end
 
 -- ===== Sneak peek: the tree as a small card (Charts tab) ====================
 local function peekFrame()
@@ -3920,7 +3927,8 @@ end, "/midas tree [item]  -  (beta) crafting tree: material cost now / Fair, use
 
 -- ===== The Start tile =========================================================
 -- BEST CRAFTS on the Start page (off until the player puts it on): the
--- recipes with the most profit per item right now; a row opens its tree.
+-- recipes with the most profit per item right now; a row opens its tree. With
+-- "Known recipes" ticked in the Crafting tab only what your characters can make.
 local TC_PAD, TC_HEAD, TC_ROWH, TC_ICON = 12, 30, 20, 16
 
 local function tileRow(c, i)
@@ -3954,14 +3962,27 @@ local function tileRefresh(c, w, hgt)
   local inner = w - 2 * TC_PAD
   local on = not M.CraftingOn or M.CraftingOn()
   local n = math.max(1, floor((hgt - TC_HEAD - 8) / TC_ROWH))
-  local list = on and M.TopCrafts and M.TopCrafts(nil, n, false) or {}
+  local known = knownOnly()
+  -- sorted by profit: a short list of known recipes can end in losses, they stay out
+  local list = {}
+  for _, e in ipairs(on and M.TopCrafts and M.TopCrafts(nil, n, known) or {}) do
+    if e.profit.now <= 0 then break end
+    list[#list + 1] = e
+  end
   local has = #list > 0
   c.empty:SetShown(not has)
-  c.ctx:SetText(has and "profit per item now" or "")
+  c.ctx:SetText(has and (known and "known recipes" or "profit per item now") or "")
   if not has then
     c.empty:SetWidth(inner)
-    c.empty:SetText(on and "No profitable craft yet - a scan of the materials and the results fills this list."
-      or "Crafting is switched off - turn it on in the Crafting tab to see your best crafts here.")
+    local why = "No profitable craft yet - a scan of the materials and the results fills this list."
+    if not on then
+      why = "Crafting is switched off - turn it on in the Crafting tab to see your best crafts here."
+    elseif known and M.CraftKnownHere and M.CraftKnownHere() then
+      why = "None of the recipes your characters here know makes a profit right now."
+    elseif known then
+      why = "No known recipes yet - open each profession window once on every character."
+    end
+    c.empty:SetText(why)
   end
   for i = 1, max(#list, #c.rows) do
     local e = list[i]
@@ -3990,6 +4011,7 @@ if M.RegisterTile then
     sizes = { 1, 2, 3 }, high = true, size = 1, order = 60, tab = "Crafting", go = "crafting",
     origin = "Crafting",
     help = { "Best crafts", { "The recipes with the most profit per item at today's prices, after the AH cut.",
+                              "Tick Known recipes in the Crafting tab to see only what one of your characters on this realm and faction can make, here and there.",
                               "Click a row: its crafting tree." } },
     build = function(c) tileBuild(c) end,
     refresh = function(c, w, hgt) tileRefresh(c, w, hgt) end })

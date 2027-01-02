@@ -398,8 +398,9 @@ local E = {
     body = "After a jump to another tab, the Back pill in the window header returns to exactly where you came from: the drill-down, the search, the item. Picking a tab yourself or closing the window ends the trail.",
     tags = { "back", "return", "previous", "go back", "navigation" } },
   { id = "tooltip", t = "items", sec = "Getting there", demo = "tip", title = "Item tooltips",
-    body = "In bags, bank, mail, chat links, at the AH and in the Midas window: the signal, Current and Fair with its odds, sell speed, AH supply, the sell odds at the current price and what you paid. In the Midas window the small price chart shows on the Start tab only.",
-    go = { { "Tooltip setting", openSetting("tooltipMode") } }, tags = { "tooltip", "hover", "mouseover", "item info" } },
+    body = "In bags, bank, mail, chat links, at the AH and in the Midas window: the signal, Current and Fair with its odds, sell speed, AH supply, the sell odds at the current price and what you paid: your average and the price of your last purchase. Settings > Tooltips > You paid shows leaves just one of them. In the Midas window the small price chart shows on the Start tab only.",
+    go = { { "Tooltip setting", openSetting("tooltipMode") }, { "You paid shows", openSetting("tipPaidKind") } },
+    tags = { "tooltip", "hover", "mouseover", "item info", "you paid", "last paid", "last bought", "last price" } },
 
   -- Scans & data --------------------------------------------------------------
   { id = "d_full", t = "data", sec = "Your scans", title = "Full scan",
@@ -572,7 +573,7 @@ local E = {
     body = "Units you bought and sold back to a vendor bring their gold back into your net profit; the item's tooltip in Trades names it as " .. LQ .. "Sold to vendor" .. RQ .. ". Loot you sell to a vendor is no trade, only the Ledger shows it. The game's button that sells all grey items at once is not counted in Trades.",
     tags = { "vendor", "merchant", "sold back", "loss", "refund", "grey items", "junk" } },
   { id = "q_known", t = "faq", sec = "Trades and crafting", title = "Top crafts lists recipes I do not know",
-    body = "Tick Known recipes in the Crafting tab, and pick your profession next to it. Midas learns what a character knows when you open its profession window, so open each one once. A wrong list goes with Settings > Features > Known recipes > Forget; then open the windows again. In the tree a red card marks a recipe none of your characters on this realm and faction knows.",
+    body = "Tick Known recipes in the Crafting tab, and pick your profession next to it. The tick counts for the Best crafts tile on Start too. Midas learns what a character knows when you open its profession window, so open each one once. A wrong list goes with Settings > Features > Known recipes > Forget; then open the windows again. In the tree a red card marks a recipe none of your characters on this realm and faction knows.",
     needs = "Crafting", go = { { "Open Crafting", openTab("Crafting") }, { "Forget recipes", openSetting("craftForget") } },
     tags = { "known recipes", "unknown recipe", "wrong recipes", "filter profession", "red card", "learned", "linked profession" } },
 
