@@ -546,10 +546,11 @@ function M.ScanTradeMail()
         capName = (capName:gsub("%s*%(%d+%)%s*$", ""))
       end
       -- resolve item id / name / count
-      local id, name, count
+      local id, name, count, suffix
       if kind == "returned" or kind == "cancelled" or kind == "bought" then
         local link = GetInboxItemLink and GetInboxItemLink(i, 1)
         if link then id = tonumber(link:match("item:(%d+)")) end
+        if link and kind == "bought" and M.GearLinkSuffix then suffix = M.GearLinkSuffix(link) end
         local nm, _, _, cnt = GetInboxItem(i, 1)
         name = capName or nm
         -- a multi-stack buy/return arrives as ONE mail with one attachment per
@@ -649,6 +650,14 @@ function M.ScanTradeMail()
             listPrice = listPrice,
             char = char, realm = realm,
           }
+          -- a whole inbox is logged in one second: the minutes the mail had waited tell
+          -- which buy was the last one (M.LastBuy). Minutes, not the time itself: the
+          -- saved file holds only so many different numbers, and these repeat.
+          -- suffix: the variant of gear with a random suffix
+          if kind == "bought" then
+            entry.wait = arrived and math.max(0, math.floor((now - arrived) / 60)) or nil
+            entry.suffix = suffix
+          end
           news[#news + 1] = { e = entry, n = #news, sender = sender, at = arrived, day = tday, sized = sized }
           logTrade(t, entry)
           added = added + 1
@@ -999,12 +1008,26 @@ function M.OutcomeCounts(key, realm)
   return c.s, c.n - c.s
 end
 
--- Your own average BUY price per unit (from "bought" mails): volume-weighted
--- (total paid / total units) over the whole log. For the item tooltip.
-function M.RealizedBuy(key, realm)
+-- When a buy happened. Older entries of the mailbox know only the day their mail
+-- arrived; ts is when it was seen, which can be days later.
+local function boughtAt(e)
+  local ts = e.ts or 0
+  if e.wait then return ts - e.wait * 60 end
+  return e.day and math.min(ts, (e.day + 1) * 86400 + M.C.SCAN_DAY_0 - 1) or ts
+end
+
+-- What you bought of every item id, one walk through the log per change of it:
+--   paid, units  over the whole log
+--   unit, at     the last buy. Of equal times the first entry counts: the inbox
+--                shows the newest mail first.
+--   by           the last buy per variant of gear with a random suffix, under the
+--                suffix text or, in older entries, the full item name
+-- Every buy with a price counts: auctions (the neutral houses too), merchants,
+-- trade window.
+local function boughtOf(key, realm)
   realm = realm or M.RealmKey()
   local id = (M.BaseID and M.BaseID(key)) or tonumber(key)
-  if not id then return nil, 0 end
+  if not id then return nil end
   syncDay()
   M._boughtCache = M._boughtCache or {}
   local cache = M._boughtCache[realm]
@@ -1019,14 +1042,46 @@ function M.RealizedBuy(key, realm)
           if not r then r = { paid = 0, units = 0 }; cache[e.id] = r end
           r.paid = r.paid + e.gross
           r.units = r.units + cnt
+          local at = boughtAt(e)
+          if not r.at or at > r.at then r.unit, r.at = e.gross / cnt, at end
+          local v = e.suffix or (e.name and e.name:find(" of ", 1, true) and e.name)
+          if v then
+            r.by = r.by or {}
+            local o = r.by[v]
+            if not o then r.by[v] = { unit = e.gross / cnt, at = at }
+            elseif at > o.at then o.unit, o.at = e.gross / cnt, at end
+          end
         end
       end
     end
     M._boughtCache[realm] = cache
   end
   local c = cache[id]
-  if not c or c.units <= 0 then return nil, 0 end
+  return c and c.units > 0 and c or nil
+end
+
+-- Your own average BUY price per unit: volume-weighted (total paid / total
+-- units) over the whole log. For the item tooltip.
+function M.RealizedBuy(key, realm)
+  local c = boughtOf(key, realm)
+  if not c then return nil, 0 end
   return c.paid / c.units, c.units
+end
+
+-- The unit price of your last buy and when it was. suffix = the variant asked
+-- for ("of the Bear"); third value true = that one was never bought, the price
+-- is the last one paid for any variant of the item.
+function M.LastBuy(key, suffix, realm)
+  local c = boughtOf(key, realm)
+  if not c then return nil end
+  if not suffix then return c.unit, c.at, false end
+  local hit
+  local tail = " " .. suffix
+  for v, o in pairs(c.by or {}) do
+    if (v == suffix or v:sub(-#tail) == tail) and (not hit or o.at > hit.at) then hit = o end
+  end
+  if hit then return hit.unit, hit.at, false end
+  return c.unit, c.at, true
 end
 
 -- ===== Realized sale price per item (the Fair-price anchor) ==================
@@ -1289,7 +1344,8 @@ end
 
 -- ===== Sellability rating (over the rolling window) =========================
 -- tone names the colour of the label (a key of the theme's colour table); the
--- window picks the colour, so the rating works without the window files too
+-- window picks the colour, so the rating works without the window files too.
+-- rate is nil below SELL_MIN_N auctions; share is sold / n from the first one on
 function M.Sellability(itemKey, realm)
   local C = M.C
   local stats = M.TradeStats(realm)
@@ -1297,16 +1353,17 @@ function M.Sellability(itemKey, realm)
   local sold = (s and s.soldW) or 0
   local ret  = (s and s.retW) or 0
   local n = sold + ret
+  local share = n > 0 and sold / n or nil
   if n < (C.SELL_MIN_N or 3) then
-    return { n = n, rate = nil, label = "Too few", tone = "muted", sold = sold, ret = ret }
+    return { n = n, rate = nil, share = share, label = "Too few", tone = "muted", sold = sold, ret = ret }
   end
-  local rate = sold / n
+  local rate = share
   if rate >= (C.SELL_HOT or 0.85) then
-    return { n = n, rate = rate, label = "Underpriced", tone = "accent", sold = sold, ret = ret }
+    return { n = n, rate = rate, share = share, label = "Underpriced", tone = "accent", sold = sold, ret = ret }
   elseif rate < (C.SELL_COLD or 0.34) then
-    return { n = n, rate = rate, label = "Overpriced", tone = "red", sold = sold, ret = ret }
+    return { n = n, rate = rate, share = share, label = "Overpriced", tone = "red", sold = sold, ret = ret }
   end
-  return { n = n, rate = rate, label = "Well priced", tone = "green", sold = sold, ret = ret }
+  return { n = n, rate = rate, share = share, label = "Well priced", tone = "green", sold = sold, ret = ret }
 end
 
 -- ===== Window summary for the header strip ==================================

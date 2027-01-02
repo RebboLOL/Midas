@@ -233,6 +233,10 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    Every line names the **auction house** (Faction or Neutral) and what it kept (**AH Fee**): the cut of a sale,
    or the deposit lost with an auction that came back, next to the price you had asked. Lost deposits count in
    net for auctions posted while Midas is loaded, from version 1.4.12 on.
+   Two filters sit beside the search: one shows only the crafts of a **profession**, the other (*All entries*)
+   hides your **cancelled** auctions, the **returned** ones, or both, in the History and in the transactions of
+   an item. Both start with everything shown; hiding entries changes no total, and an opened item says how
+   many are hidden.
    A summary strip on top shows net P/L, holdings change, gross sells, AH fees, gold spent buying,
    sold/returned counts and overall sell-through over one shared window.
 5. **Ledger (beta)** – every gold and item flow since install as one **Sankey diagram**: where your wealth came
@@ -287,6 +291,9 @@ keep prices from that list get the scan too; `/run MidasDB.config.shareScan = fa
    **Advanced** the sync log, price imports, the archive (how long it keeps prices, cleanup) and a
    performance check.
    `/midas set <word>` opens the tab with that search (`/midas set coin`).
+   **Settings > Interface > Theme** changes the colors of all Midas windows after a reload: **Gold** is
+   the usual look, **High contrast** has darker grounds, brighter small text and clear lines, **Flat
+   dark** is a neutral grey without the brown. Green, red and the Market map keep their colors.
 
 9. **Help** – twelve topics on the left (**Start here, Prices & signals, Spread bars, Selling, The tabs, Item pages,
    Scans & data, Commands & keys, Questions, Troubleshooting, Glossary, Community**), each a few short articles:
@@ -327,8 +334,8 @@ lists every tile with its size and a switch and puts the page of a fresh install
 changes the page stays exactly as before; the **Classic** view has no tiles.
 
 Also: **item tooltips** show current price, the **Fair price** (with its sell odds), sell speed, a
-quick-sell price, your estimated **sell odds at the current price**, what **you paid on average** for the
-item (from your logged buys), plus current and average quantity in the AH and how much is listed within 10 % of the cheapest price – with a colored marker
+quick-sell price, your estimated **sell odds at the current price**, what **you paid** for the
+item, on average and last time (from your logged buys), plus current and average quantity in the AH and how much is listed within 10 % of the cheapest price – with a colored marker
 (green = below Fair, red = above, the same rule as every table). Pick the style in **Settings** (Full / a two-line Reduced /
 Custom with a switch per line / Off). The lines show in every tab of the Midas window too; the docked price chart shows there on the
 Start tab only.
@@ -505,8 +512,10 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   it to one profession, **Known recipes** in the bar above to what one of your characters on this realm and faction can make.
   Type part of a name into the search box to filter the list; matches that are not in it, materials included, follow below it.
   **Columns** under the list picks what it shows – profession, materials, AH price, profit, profit with every
-  material bought or with make or buy, margin, making saves, units you sold per day (last 14 days), recipe payoff; a column that does not fit next to the
-  item name says "no room" there. Click a column header to sort the list by it, highest first (Payoff: fewest crafts first).
+  material bought or with make or buy, margin, making saves, units you sold per day (last 14 days),
+  **Sell-through**, recipe payoff; a column that does not fit next to the item name says "no room" there. Sell-through is the share of
+  your own auctions of the item that sold in the last 60 days, as in Trades > By Item, with the count below ("7 of 9");
+  it is grey below 3 auctions, a dash without any, and the first column to make room in a narrow window. Click a column header to sort the list by it, highest first (Payoff: fewest crafts first).
 - **Recipe payoff** – for a recipe you learn from an item (Recipe, Pattern, Plans, Formula, Schematic ...): how many
   crafts it takes until their profit after the 5% AH cut has paid for the recipe item, at its cheapest listing
   (or a merchant price Midas knows), now and at Fair. It shows on the recipe item's tooltip (*Payoff*, with the days a
@@ -563,6 +572,7 @@ each from the game's own data tables, so changed Forever recipes show as they ar
   *Vendor price* (off by default) adds what a merchant pays for one unit, next to what the auction house leaves after its cut.
   *Stack price* (off by default) adds Current and Fair for the stack under the pointer, or for a full stack where the tooltip names no count; with *Vendor price* on, a second vendor line gives the merchant's price and the AH after its cut for that stack. It shows always, or with Shift, Ctrl or Alt chosen only while you hold that key; *Stack price: key hides* turns that around, so the stack lines go while you hold it. *Stack price counts* > All in bags adds up everything your bags hold of the item instead of the one stack. *TSM values* (off by default, offered with TradeSkillMaster installed) adds what TSM holds for the item - min buyout, market value, region market value, region sale rate and sold per day - marked TSM; Midas asks TSM for them while the tooltip shows and neither stores nor shares them, and an item Midas has no price for shows them under the Midas title.
   *Tooltip lines* > Custom shows only the market lines you switch on under *Market lines*: signal and price, sell speed, AH supply, sell odds, what you paid.
+  *You paid shows* (Both by default) picks the price in the line of what you paid: the average of all your buys, the price of the last one with its age, or both. Auctions, merchants and trades count, the neutral auction houses too; for gear with a random suffix Last looks for that variant first.
   *Mob value* (off by default) puts the value of a kill on the tooltip of a creature you can attack: from the moment you switch it on, Midas counts the
   loot of the corpses you loot and your own kills that left nothing, and values it at today's prices (auction house after the cut, or the merchant where he
   pays more). *With drops* lists the three drops that bring the most; *Kills count for* keeps the count per account, per realm and faction or per character.

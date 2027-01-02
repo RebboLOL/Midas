@@ -179,7 +179,7 @@ function M.BuildLedger(panel)
   local function mkRow(r)
     local btn = CreateFrame("Button", nil, tbl)
     btn:SetSize(282, LG_ROWH); btn:SetPoint("TOPLEFT", 0, -38 - (r - 1) * LG_ROWH)
-    local zb = btn:CreateTexture(nil, "BACKGROUND"); zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, 0.02); zb:Hide(); btn.zb = zb
+    local zb = btn:CreateTexture(nil, "BACKGROUND"); zb:SetAllPoints(); zb:SetColorTexture(1, 1, 1, T.LOOK.zebra); zb:Hide(); btn.zb = zb
     local hl = btn:CreateTexture(nil, "HIGHLIGHT"); hl:SetAllPoints(); hl:SetColorTexture(1, 1, 1, 0.05)
     btn.c1 = cell(btn, 2, -3, 158, "LEFT", T.SIZE.body)
     btn.c2 = cell(btn, 164, -3, 84, "RIGHT", T.SIZE.body, "text", T.FONT_MED)

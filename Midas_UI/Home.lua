@@ -527,7 +527,7 @@ end
 local function newCard(h, key, title, colorKey, opts)
   opts = opts or {}
   local c = T.Surface(h.panel, "bg1", "border")
-  for i, a in ipairs({ 0.020, 0.013, 0.007 }) do
+  for i, a in ipairs(T.LOOK.sheen and { 0.020, 0.013, 0.007 } or {}) do
     local sh = c:CreateTexture(nil, "BACKGROUND", nil, 2)
     sh:SetColorTexture(1, 1, 1, a)
     sh:SetPoint("TOPLEFT", 1, -1 - (i - 1) * 8); sh:SetPoint("TOPRIGHT", -1, -1 - (i - 1) * 8); sh:SetHeight(8)
@@ -3606,6 +3606,7 @@ do
     end
     local p = T.Surface(UIParent, "bg1", "borderlt")
     p:SetFrameStrata("HIGH"); p:EnableMouse(true)
+    p:SetFrameLevel(900)   -- above a moved Midas Scan button (ScanButton.lua, SCAN_LIFT)
     p:RegisterForDrag("LeftButton")
     p.bar = p:CreateTexture(nil, "ARTWORK"); p.bar:SetPoint("TOPLEFT", 1, -1); p.bar:SetPoint("BOTTOMLEFT", 1, 1); p.bar:SetWidth(2)
     p.icon = p:CreateTexture(nil, "ARTWORK"); p.icon:SetPoint("LEFT", 11, 0); p.icon:SetSize(30, 30)

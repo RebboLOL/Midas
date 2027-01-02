@@ -99,6 +99,9 @@ local function TC(key)
   if c then return c[1], c[2], c[3] else return 0.8, 0.8, 0.8 end
 end
 
+-- The thin lines (Fair, averages) sit back behind the main one; a theme may draw them solid.
+local function lineAlpha(a) return M.Theme and M.Theme.LOOK and M.Theme.LOOK.line or a end
+
 -- Recency fade in the Midas gold: newest week strongest, older weeks fade
 -- toward a muted grey. (Fade behaviour kept by request.)
 local function fadeColor(k, n)
@@ -738,7 +741,8 @@ function M.SetupHover(canvas)
   canvas._hoverWired = true
   canvas:EnableMouse(true)
   canvas._hvline = canvas:CreateTexture(nil, "OVERLAY")
-  canvas._hvline:SetColorTexture(0.84, 0.79, 0.66, 0.40); canvas._hvline:SetWidth(1); canvas._hvline:Hide()
+  local cross = (M.Theme and M.Theme.LOOK and M.Theme.LOOK.cross) or { 0.84, 0.79, 0.66, 0.40 }
+  canvas._hvline:SetColorTexture(cross[1], cross[2], cross[3], cross[4]); canvas._hvline:SetWidth(1); canvas._hvline:Hide()
   canvas:HookScript("OnHide", function(self) hideHover(self) end)
   canvas:SetScript("OnUpdate", function(self)
     local function leave()
@@ -1923,7 +1927,7 @@ function M.RenderAllTime(canvas, key)
     local fr, fg, fb = TC("purple")
     local run = {}
     local function flush()
-      if #run >= 2 then SmoothLine(canvas, run, 1.3, fr, fg, fb, 0.6, bottom, bottom + ph, 0.6) end
+      if #run >= 2 then SmoothLine(canvas, run, 1.3, fr, fg, fb, lineAlpha(0.6), bottom, bottom + ph, 0.6) end
       run = {}
     end
     for i = 1, n do
@@ -2057,7 +2061,7 @@ function M.RenderAllTime(canvas, key)
     local run = {}
     local function flush()
       if #run >= 2 then
-        SmoothLine(canvas, run, 1.4, ar, ag, ab, 0.5, bottom, bottom + ph, 0.5)
+        SmoothLine(canvas, run, 1.4, ar, ag, ab, lineAlpha(0.5), bottom, bottom + ph, 0.5)
         if run[#run].i == n then maLabelY = run[#run].y end
       end
       run = {}
@@ -2926,7 +2930,7 @@ function M.RenderHoldingChart(canvas, key, qty)
   end
   local ar, ag, ab = TC("text")
   local lr, lg, lb = TC("teal")
-  SmoothLine(canvas, ppts, 1.4, ar, ag, ab, 0.75, pZ0, pZ1, 0.4)
+  SmoothLine(canvas, ppts, 1.4, ar, ag, ab, lineAlpha(0.75), pZ0, pZ1, 0.4)
   SmoothLine(canvas, vpts, 1.7, lr, lg, lb, 1, vZ0, vZ1, 0.5)
   -- Floor MA / Fair overlays on the LEFT price scale -- the same three toggles
   -- work here exactly like in the market chart
@@ -2936,7 +2940,7 @@ function M.RenderHoldingChart(canvas, key, qty)
     local r2, g2, b2 = TC("blue")   -- cool blue: gold is reserved for the price line
     local run = {}
     local function flush()
-      if #run >= 2 then SmoothLine(canvas, run, 1.3, r2, g2, b2, 0.5, pZ0, pZ1, 0.4) end
+      if #run >= 2 then SmoothLine(canvas, run, 1.3, r2, g2, b2, lineAlpha(0.5), pZ0, pZ1, 0.4) end
       run = {}
     end
     for i = 1, n do
@@ -2956,7 +2960,7 @@ function M.RenderHoldingChart(canvas, key, qty)
     local r2, g2, b2 = TC("purple")
     local run = {}
     local function flush()
-      if #run >= 2 then SmoothLine(canvas, run, 1.3, r2, g2, b2, 0.6, pZ0, pZ1, 0.6) end
+      if #run >= 2 then SmoothLine(canvas, run, 1.3, r2, g2, b2, lineAlpha(0.6), pZ0, pZ1, 0.6) end
       run = {}
     end
     for _, e in ipairs(fairSeries) do
@@ -3244,7 +3248,7 @@ function M.RenderFairBiasDemo(canvas, hl)
     bpts[i] = { x = X(i), y = Y(base[i]) }
   end
   local pr, pg, pb = TC("purple")
-  SmoothLine(canvas, bpts, 1.3, pr, pg, pb, 0.6, bottom, bottom + ph, 0.6)
+  SmoothLine(canvas, bpts, 1.3, pr, pg, pb, lineAlpha(0.6), bottom, bottom + ph, 0.6)
   -- hover: price, Fair and quantity of each day, as in the big chart
   local volH = ph * 0.40
   local hp = {}
@@ -3540,7 +3544,7 @@ function M.RenderHelpSpreadMonth(canvas)
   local trace = GlowWanted() and NewTrace() or nil
   SmoothLine(canvas, price, 1.6, tr, tg, tb, 1, bottom, bottom + ph, 0.5, trace)
   PriceGlow(canvas, trace, bottom, ph)
-  SmoothLine(canvas, fairPts, 1.3, pr, pg, pb, 0.6, bottom, bottom + ph, 0.6)
+  SmoothLine(canvas, fairPts, 1.3, pr, pg, pb, lineAlpha(0.6), bottom, bottom + ph, 0.6)
   -- right edge: today's price and Fair
   Dot(canvas, price[n].x, price[n].y, 4, tr, tg, tb)
   local yp, yf = price[n].y, fairPts[n].y
@@ -3862,8 +3866,8 @@ function M.RenderHelpLegend(canvas)
   local trace = GlowWanted() and NewTrace() or nil
   SmoothLine(canvas, price, 1.6, tr, tg, tb, 1, bottom, bottom + ph, 0.5, trace)
   PriceGlow(canvas, trace, bottom, ph)
-  SmoothLine(canvas, ma, 1.3, br, bg, bb, 0.7, bottom, bottom + ph, 0.5)
-  SmoothLine(canvas, fairPts, 1.3, pr, pg, pb, 0.7, bottom, bottom + ph, 0.6)
+  SmoothLine(canvas, ma, 1.3, br, bg, bb, lineAlpha(0.7), bottom, bottom + ph, 0.5)
+  SmoothLine(canvas, fairPts, 1.3, pr, pg, pb, lineAlpha(0.7), bottom, bottom + ph, 0.6)
   Label(canvas, (X(7) + X(10)) / 2, Y(101) + 9 * kk, "no scan", "CENTER", mr, mg, mb)
   -- your trades
   for _, t in ipairs(LEGEND_TRADES) do

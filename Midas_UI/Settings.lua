@@ -76,6 +76,18 @@ local OPTS = {
     set = function(k) M.SetFontFace(k) end,
     desc = "The font of all Midas windows. Game is the one your action bars and quests use. A few input fields follow after /reload; item tooltips keep the game font.",
     tags = { "font", "typeface", "rounder", "readable", "readability", "hard to read", "inter", "friz", "arial", "bigger text", "eyes" } },
+  { id = "theme", g = "ui", sec = "Display", title = "Theme", kind = "seg", def = "gold", badge = "NEW",
+    opts = T.ThemeList(),
+    get = function() return T.ThemeChosen() end,
+    set = function(k) cfg().theme = (k == "contrast" or k == "flat") and k or nil end,
+    desc = "The colors of all Midas windows. High contrast: darker grounds, brighter small text and clear lines. Flat dark: neutral grey without the brown. Green, red and the colors of the Market map stay the same.",
+    tags = { "theme", "color", "colour", "colors", "contrast", "high contrast", "dark", "dark mode", "flat", "modern", "skin", "look", "readable", "hard to read", "grey text", "background", "eyes" } },
+  { id = "themeReload", g = "ui", sec = "Display", title = "Theme: reload needed", kind = "button", btn = "Reload now",
+    sub = true, parent = "theme",
+    hidden = function() return T.ThemeChosen() == T.theme end,
+    act = function() if ReloadUI then ReloadUI() end end,
+    desc = "The new theme shows after a reload of the interface. It also comes with your next login.",
+    tags = { "reload", "theme" }, cmd = "/reload" },
   { id = "minimap", g = "ui", sec = "Display", title = "Minimap button", kind = "switch", def = true,
     get = function() return not cfg().minimapHide end,
     set = function(on) if M.SetMinimapShown then M.SetMinimapShown(on) end end,
@@ -223,8 +235,17 @@ local OPTS = {
   { id = "tipPaid", g = "tip", sec = "Market lines", title = "What you paid", kind = "switch", def = true, noReset = true, badge = "NEW",
     get = function() return M.TipLineOn and M.TipLineOn("paid") or false end,
     set = function(on) if M.SetTipLine then M.SetTipLine("paid", on) end end,
-    desc = "Your average buying price for the item, from your auction mails.",
+    desc = "What you paid per unit for the item: at the auction house, at merchants and in trades. You paid shows picks the average, the last price or both.",
     tags = { "you paid", "paid", "bought", "cost basis", "purchase price", "tooltip lines", "custom" } },
+  { id = "tipPaidKind", g = "tip", sec = "Market lines", title = "You paid shows", kind = "seg", def = "BOTH", badge = "NEW",
+    opts = { { key = "AVG", label = "Average" }, { key = "LAST", label = "Last" }, { key = "BOTH", label = "Both" } },
+    get = function()
+      local k = cfg().tooltipPaid
+      return k == "last" and "LAST" or k == "avg" and "AVG" or "BOTH"
+    end,
+    set = function(k) cfg().tooltipPaid = (k == "LAST" and "last") or (k == "AVG" and "avg") or nil end,
+    desc = "The price in that line: the average of everything you bought, the price of your last purchase with its age, or both. Gear with a random suffix shows the last price of that suffix, or of any if you never bought it.",
+    tags = { "you paid", "last paid", "last bought", "last price", "last purchase", "latest", "recent", "average", "flip", "flipping", "cost basis", "purchase price", "tooltip lines" } },
 
   -- lines with a switch of their own: they show in every mode but Off
   { id = "craftLines", g = "tip", sec = "Extra lines", title = "Craft cost lines", kind = "switch", def = true,
@@ -362,7 +383,7 @@ local OPTS = {
       if cfg().ahScanMove == true then return GOLD .. "Unlocked|r" .. MUT .. DOT .. "drag the button at the auction house|r" end
       if cfg().ahScanPos ~= nil then return MUT .. "Moved from the top right corner" .. DOT .. "Reset puts it back|r" end
     end,
-    desc = "Unlocks the button: drag it to a free spot at the auction house, then switch this off to lock it there. It keeps its place when the AH window moves.",
+    desc = "Unlocks the button: drag it to a free spot at the auction house, then switch this off to lock it there. It keeps its place when the AH window moves and stays in front of it and of the Midas window.",
     tags = { "move", "unlock", "lock", "drag", "position", "reposition", "place", "overlap", "overlaps", "hidden behind",
       "other addon", "scan button", "move button" } },
   { id = "ahBook", g = "ah", sec = "Docked helpers", title = "Offer book", kind = "switch", def = true,
@@ -1308,7 +1329,12 @@ local PREVIEW = {
   { "Sells  ~6.0/day \194\183 Steady",               "Quick-sell  9g 80s", key = "sells" },
   { "In AH now:  14",                               "Avg in AH:  11", key = "supply" },
   { "|cff5CD178Sell odds at current price  ~44%|r", "", key = "odds" },
-  { "You paid  8g 20s avg  (12 bought)",            "", key = "paid" },
+  { "You paid  8g 20s avg  \194\183  9g 10s last  (2d ago)", "", key = "paid" },
+}
+-- the line of "What you paid" by the choice of "You paid shows"
+local PREVIEW_PAID = {
+  last = { "Last paid  9g 10s  (2d ago)", "" },
+  avg  = { "You paid  8g 20s avg  (12 bought)", "" },
 }
 
 local function buildPreview(r)
@@ -1345,9 +1371,10 @@ local function buildPreview(r)
       local show = on[PREVIEW[i].key] and true or false
       self.pvL[i]:SetShown(show); self.pvR[i]:SetShown(show)
       if show then
+        local row = PREVIEW[i].key == "paid" and PREVIEW_PAID[c.tooltipPaid] or PREVIEW[i]
         -- without the price line the title stands alone
-        local right = (PREVIEW[i].key == "head" and not on.price) and "" or PREVIEW[i][2]
-        self.pvL[i]:SetText(coins and M.CoinIcons and M.CoinIcons(PREVIEW[i][1]) or PREVIEW[i][1])
+        local left, right = row[1], (PREVIEW[i].key == "head" and not on.price) and "" or row[2]
+        self.pvL[i]:SetText(coins and M.CoinIcons and M.CoinIcons(left) or left)
         self.pvR[i]:SetText(coins and M.CoinIcons and M.CoinIcons(right) or right)
         self.pvL[i]:ClearAllPoints(); self.pvL[i]:SetPoint("TOPLEFT", 12, y)
         self.pvR[i]:ClearAllPoints(); self.pvR[i]:SetPoint("TOPRIGHT", -12, y)
